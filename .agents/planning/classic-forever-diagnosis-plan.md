@@ -11,11 +11,12 @@ Plan de pruebas y correcciones para el login de Classic Forever en
 <https://cdn.gpon.com.co/status.json> para consultar las builds anunciadas y el
 estado del servicio.
 
-La evidencia disponible termina en proceso reconocido, autenticación con resultado
-0, error 309 y `store_not_found`, sin escritura del parche. La prioridad es observar
-la fase de reinos que falta en los diagnósticos actuales. Las diferencias entre el
-scanner de Mali y el puente funcional de RealmDeck justifican propuestas de mejora,
-pero todavía no demuestran la causa del 309.
+La evidencia disponible de Mali termina en proceso reconocido, autenticación con
+resultado 0, error 309 y `store_not_found`, sin escritura del parche. El usuario
+precisa que en las pruebas de referencia el parche se aplicaba justo después de
+pulsar Login con la cuenta. La prioridad es medir esa ventana desde la pulsación
+real y observar la fase de reinos que falta en los diagnósticos actuales. Las
+diferencias entre scanners todavía no demuestran la causa del 309.
 
 **Pendiente de aprobación.** Este documento propone el trabajo; su creación no
 ejecuta pruebas en dispositivos ni modifica la aplicación.
@@ -26,6 +27,7 @@ ejecuta pruebas en dispositivos ni modifica la aplicación.
 
 | Hallazgo | Consecuencia para el plan |
 |---|---|
+| Observación del usuario, 2026-11-07: «en todas nuestras pruebas, el parche se aplicaba justo después de pulsar el botón de login con la cuenta». | La pulsación real de Login es T0 del ensayo. Preparar el lector antes permite observar esa ventana; la ausencia de parche antes del envío no es por sí sola un fallo. |
 | En las últimas pruebas documentadas, discovery devuelve `VALIDATED`, inspect devuelve `NOT_FOUND / store_not_found` y no hay apply. | Distinguir reconocimiento del proceso, almacén validado y escritura verificada en todas las pruebas. |
 | En un intento: Glue 18:42:32.905, auth 0 a las 18:42:35.469, fatal 309 a las 18:42:36.418 y detección del Glue por la app a las 18:42:36.488. | Registrar tiempo del evento y de su lectura: el vaciado tardío del log puede retrasar el gate. |
 | Ya hubo muestras tempranas de memoria anónima RW/RWX y de la imagen PE completa sin claves conocidas. | Adelantar el escaneo o añadir RWX no se presenta como arreglo demostrado; repetir solo con una observación o variable nueva. |
@@ -34,11 +36,15 @@ ejecuta pruebas en dispositivos ni modifica la aplicación.
 | El feed consultado el 2026-11-07, con `updated=2026-11-07T19:11:58Z`, incluye `1.60.1.70862`, `realm.login=true`, `realm.world=true` y `maintenance=false`. | La build está anunciada en esa consulta; no prueba soporte ARM64 ni disponibilidad durante los intentos anteriores. |
 | El árbol de trabajo contiene cambios previos, incluidos el bridge nativo y el reintento de credenciales. El código declara `2.3.3-mali.3`/235; el último apartado de pruebas documenta `.2`/234. | Fijar procedencia del APK realmente probado y reconciliar evidencia antes de editar. No asumir que el reintento sigue sin implementar. |
 
-**Hipótesis principal [ASSUMPTION]:** el cliente falla al obtener/seleccionar reinos
-antes de llegar a la comprobación que necesita el almacén del grupo 8. La asociación
-de 309 con «no realms available» es una pista, no una decodificación demostrada de
-este cliente ni una causa confirmada. La ausencia de un evento en un log que no lo
-emite tampoco demuestra que esa fase no haya ocurrido.
+**Hipótesis a discriminar [ASSUMPTION]:** el envío del login podría hacer disponible
+el almacén, y el scanner de Mali podría observar demasiado tarde esa ventana; otra
+posibilidad es que el flujo falle antes de la fase que lo utiliza. La observación
+del usuario fija la correlación temporal del parche, pero la creación del almacén
+y su dependencia exacta de autenticación/reinos siguen por medir. No se presupone
+que haya que esperar a autenticación completada o conexión al reino para buscarlo.
+La asociación de 309 con «no realms available» es una pista, no una decodificación
+demostrada de este cliente ni una causa confirmada. La ausencia de un evento en un
+log que no lo emite tampoco demuestra que esa fase no haya ocurrido.
 
 ### 2. Integración propuesta del endpoint
 
@@ -127,24 +133,41 @@ ni introducir descargas automáticas nuevas como efecto de consultar el estado.
    cuentas, tokens, direcciones de memoria o contenido del proceso. Mantener un
    resumen del último hito y último error para que los escaneos no los expulsen de
    la lista acotada del overlay.
-4. Separar tiempo del evento en el log, tiempo monotónico de observación y tiempo
-   de inicio/fin del scan. Una llamada nativa larga también puede retrasar la
-   observación: medirlo antes de atribuir el retraso exclusivamente al flush.
+4. Registrar T0 desde la acción que pulsa Login con la cuenta preparada, usando un
+   marcador de control o una anotación con incertidumbre explícita, sin capturar
+   los campos. Distinguirlo del timestamp de Glue y del instante en que se lee.
+   Correlacionar relojes si el marcador procede del host; no restar directamente
+   tiempos de relojes distintos. Registrar inicio/fin de cada scan, primer bloque
+   estrictamente validado, apply y postverificación como deltas respecto de T0.
+   La primera detección acota la aparición del almacén, no mide necesariamente su
+   creación exacta. Una llamada nativa larga también puede retrasar la observación:
+   medirlo antes de atribuir el retraso exclusivamente al flush.
 5. Si el cliente no expone una fase, marcarla `NO_OBSERVABLE`. Ajustar el parser a
    formatos realmente observados y fixtures saneados, sin inventar una línea que
    luego se use para afirmar que faltó la fase.
 
 #### P2 — Ensayo físico discriminante
 
-1. Con feed e instrumentación verificados, ejecutar un intento real en la build
-   instalada, registrando el estado anunciado a esa hora. Mantener inicialmente
-   el worker actual y su ventana de 90 s para obtener una comparación útil.
-2. Correlacionar descubrimiento, cobertura elegible, candidatos, escrituras y
-   eventos de conexión. Registrar «no observado» por separado de «rechazado».
+1. Con feed e instrumentación verificados, preparar un intento con envío controlado
+   desde el formulario y cuenta configurada, registrando el estado anunciado.
+   Observar brevemente antes del envío y pulsar Login una vez, marcando T0. Un
+   autologin previo invalida ese tramo como control «antes del primer login»; usar
+   un lanzamiento de prueba con envío manual conservando las credenciales guardadas,
+   o declarar ese control no disponible si no se puede preparar con el flujo actual.
+   Mantener inicialmente el worker actual y sus 90 s desde la detección de Glue,
+   documentando también esa diferencia respecto de T0.
+2. Correlacionar descubrimiento, cobertura elegible, candidatos, escrituras y eventos
+   de conexión, con especial atención a los primeros segundos después de T0. Si
+   hace falta observar antes del gate actual, preparar una sonda de solo lectura
+   del mismo proceso propio antes de la pulsación y medir su cobertura/cadencia.
+   Esta observación sincronizada tiene un objetivo distinto a repetir los barridos
+   tempranos genéricos ya realizados. Registrar «no observado» por separado de
+   «rechazado»; ausencia antes del envío no cuenta como fracaso del parche.
 3. Aplicar la siguiente decisión según la evidencia:
 
 | Resultado | Siguiente acción |
 |---|---|
+| Se detecta un almacén válido tras T0 y antes de que el worker lea Glue. | Priorizar el retraso del gate y la preparación del scanner; comprobar la vida del candidato y aplicar P3 según lo observado. |
 | Respuesta explícita de reinos vacíos/rechazados antes de conectar al reino. | Investigar producto/build/configuración/subregión/variante y disponibilidad real del servidor; no cambiar las claves para solucionar ese resultado. |
 | Se conecta al reino y aparece rechazo explícito de identidad del grupo 8. | Priorizar scanner/timing y aplicar la propuesta P3 si el candidato no llega a validarse/aplicarse. |
 | Se observa un almacén válido, pero apply no lo usa o llega demasiado tarde. | Comparar retrasos y vida del candidato; corregir el camino inspect→apply. |
@@ -170,7 +193,7 @@ consideran demostración de que el error 309 desaparecerá.
 
 | Diferencia actual | Corrección propuesta | Prueba decisiva |
 |---|---|---|
-| Se espera al Glue leído del log para descubrir y escanear. | Preparar una sesión privada y descubrir/escanear desde el proceso propio validado. La lectura temprana no autoriza por sí misma escritura. | Log tardío con proceso ya presente: el scan progresa; la cancelación o sesión ajena impide apply. |
+| Se espera al Glue leído del log para descubrir y escanear. | Preparar el lector y la identidad del proceso antes del envío para cubrir la ventana Login→almacén. Aplicar al validar el bloque y la sesión, con medición desde T0; la mera pulsación no autoriza una escritura. | Almacén disponible tras Login con Glue leído tarde: medir detección/apply respecto de T0; cancelación o sesión ajena impide apply. |
 | Selección `rw-p` y barridos que recomienzan desde cero. | Scanner progresivo de memoria privada anónima RW/RWX, ordenado por dirección, cursor/solape entre presupuestos y recuperación acotada ante errores de lectura. | Encontrar un bloque tras un límite de lectura y con un hueco ilegible anterior; excluir memoria compartida/de fichero. |
 | Inspect y apply repiten un barrido completo. | Retener el candidato exclusivamente dentro de una sesión nativa y aplicar mediante token, revalidando proceso, mapa y los 480 bytes en el instante de uso. | Cambio de mapa/preimagen o PID reutilizado rechaza el candidato; apply no necesita otro barrido global. |
 | La escritura depende de completar todo el barrido. | Adoptar el contrato de candidato local del puente funcional, con cobertura explícita y rechazo de ambigüedad observada. No basta con eliminar el chequeo de `complete`. | Un hueco ajeno no invalida automáticamente un candidato local revalidado; candidatos ambiguos o caducados no escriben. No se afirma unicidad global. |
@@ -185,12 +208,14 @@ intacta y la escritura limitada a la clave 8. Reutilizar las partes pertinentes 
 todo el launcher ni sustituir la identificación corregida por una búsqueda genérica.
 
 Para el primer A/B de esta ruta, proponer pases de hasta 5 s, pausa de 1 s entre
-pases de búsqueda y revalidación de mantenimiento cada 5 s. La búsqueda sin parche
-termina como máximo a los 180 s del primer Glue observado, o antes si acaba/cancela
-la sesión; espera previa al login limitada a 10 min. Tras verificar el parche,
-el mantenimiento continúa durante P4. Estos son límites de ensayo. La política de
-producción que sustituya a los 90 s se decide con los tiempos medidos y se añade
-al plan antes de integrar esa decisión.
+pases de búsqueda y revalidación de mantenimiento cada 5 s. Revisar esa pausa según
+la ventana post-Login medida, evitando añadir una espera antes de observar el envío.
+La búsqueda sin parche termina como máximo a los 180 s de T0 medido, o antes si
+acaba/cancela la sesión; espera previa al login limitada a 10 min. Si T0 no se puede
+medir, declarar el origen temporal alternativo y no presentarlo como latencia desde
+la pulsación. Tras verificar el parche, el mantenimiento continúa durante P4. Estos
+son límites de ensayo. La política de producción que sustituya a los 90 s se decide
+con los tiempos medidos y se añade al plan antes de integrar esa decisión.
 
 #### P4 — Reintento y validación de extremo a extremo
 
@@ -214,12 +239,12 @@ al plan antes de integrar esa decisión.
 | F4 | Sin acceso a Blizzard, pero `.build.info` válida; producto equivocado o fila ambigua. | Comparación local disponible en el primer caso y desconocida en los demás. |
 | F5 | Cambiar modo/carpeta, autoarranque, cancelar consulta y refrescar repetidamente. | Sin resultados cruzados ni llamadas duplicadas; arranque independiente del feed. |
 | F6 | Nueva build latest no anunciada; feed incluye URLs de otros launchers. | Actualización al último cliente sigue disponible; ninguna URL ajena se usa para APK, cliente o contrato. |
-| D1 | Eventos de conexión nuevos, fragmentados, rotados, antiguos y de otro portal. | Solo eventos actuales atribuibles al intento privado; tiempos de evento/lectura diferenciados y salida saneada. |
+| D1 | Marcador de pulsación y eventos de conexión nuevos, fragmentados, rotados, antiguos y de otro portal. | T0, timestamp de Glue y lectura diferenciados; solo eventos atribuibles al intento privado y salida saneada. |
 | D2 | Glue y fatal en lotes distintos; segundo login en el mismo proceso. | Observación continua y error asociado al intento correcto. |
 | N1 | Candidato válido RW/RWX, cruce de chunk/presupuesto, hueco ilegible y cambio de mapas. | Progreso, validación íntegra, cobertura honesta y caducidad de candidatos. |
 | N2 | Cancelación, sesión sustituida, proceso cambiado, candidato ambiguo o preimagen alterada. | Cero escrituras nuevas no autorizadas. |
 | N3 | Apply correcto, ya parcheado, escritura parcial y postimagen alterada. | Solo 32 bytes cambian; idempotencia y bloqueo tras error incierto. |
-| E1 | Ensayo real instrumentado con el worker original. | Cronología suficiente para seleccionar la rama diagnóstica o declarar el resultado inconcluso. |
+| E1 | Ensayo real con tramo previo al envío, pulsación Login y worker original, contrastado con observación de solo lectura cuando sea necesaria. | Medir T0→primer almacén→apply y T0→lectura de Glue; ausencia pre-Login no es fallo y los huecos de cobertura quedan explícitos. |
 | E2 | Reintento tras parche, ventana cambiada y recreación del almacén. | Mismo proceso y destino correcto; una sesión inválida pierde la autorización de reenvío, conservando las credenciales guardadas. |
 | E3 | Entrada al mundo y arranque frío posterior, si se alcanza ese punto. | Éxito reproducido y evidencia acotada al hardware/build/runtime ensayados. |
 
@@ -298,8 +323,9 @@ guardadas, retirando únicamente el login transitorio según el flujo existente.
 3. **Baseline pendiente antes de editar:** confirmar cuál de los cambios previos
    y APKs representa el estado a continuar. Si no se puede separar trabajo ajeno
    con seguridad, pedir su resolución; no incorporarlo a un commit por conveniencia.
-4. **Dato técnico pendiente:** comportamiento real de lista/conexión de reinos y
-   disponibilidad de un control positivo con la misma build. Lo resolverán P1/P2;
-   el feed por sí solo no lo resuelve.
+4. **Dato técnico pendiente:** latencia desde pulsar Login hasta detectar/aplicar el
+   almacén, relación con autenticación/reinos y disponibilidad de un control positivo
+   con la misma build. La observación «justo después» no se convierte en un umbral
+   numérico sin medición. Lo resolverán P1/P2; el feed por sí solo no lo resuelve.
 5. **Decisión condicionada a P3:** duración/cadencia final de búsqueda en producción.
    Los límites del A/B no se convierten automáticamente en política del launcher.
