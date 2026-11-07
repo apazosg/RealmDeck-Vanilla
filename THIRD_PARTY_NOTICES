@@ -6,6 +6,23 @@ the notices below are inherited from GameNative and apply to this fork as well.
 
 ---
 
+## Mali port: RealmDeck, Mesa PanVK and no-OpenGL control
+
+The Mali graphics configuration and data-only no-OpenGL control are adapted from
+[RealmDeck](https://github.com/apazosg/realmdeck-android), under GPL-3.0.
+The control's source is included as `tools/no_opengl_shim.c`.
+
+The optional bundled PanVK driver is obtained from
+https://github.com/zenithblue-oss/panvk-kbase-android, release
+`g615-v11-csf-v0.1.0-beta.17`, source revision
+`5a07217f034b3e50d8c7c7794f97a2df1742613b` as recorded in its producer metadata.
+Mesa and its contributors retain their copyrights and applicable Mesa component
+licenses; see that source tree's `docs/license.rst` and individual source headers.
+The driver is fetched during local builds, not checked into this repository.
+See `MALI_PORT.md` for exact inputs and compatibility limitations.
+
+---
+
 ## Scope and Completeness
 
 This list is **not exhaustive**. GameNative builds on the broader open-source

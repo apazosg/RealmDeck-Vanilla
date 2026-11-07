@@ -1,14 +1,22 @@
-# WoW Forever for Android
+# WoW Forever Mali
 
-Play **World of Warcraft: Forever** on Snapdragon Android handhelds as a normal Android app. You tap the icon, press Play, and the game runs.
+Mali/PanVK fork of [WoW Forever for Android](https://github.com/jaredgei/wow-forever-android), porting the graphics configuration used in [RealmDeck](https://github.com/apazosg/realmdeck-android).
 
-This uses Blizzard's own **Windows ARM64** WoW client, so the game itself runs natively on the phone's CPU. Wine translates the Windows calls, and DXVK plus a patched Turnip Vulkan driver render the game on the Adreno GPU. Nothing is emulated as x86.
+The **Windows ARM64** client runs through Proton 11 ARM64EC and DXVK 2.4.1. Mali uses a pinned private PanVK beta17 driver through Wine's Vulkan wrapper, not Turnip or a system-driver replacement. Adreno keeps the upstream Turnip profiles. No root is required.
+
+**Experimental port:** RealmDeck reached login and in-game on POCO xaga / Mali-G610 / Android 14 with an earlier Classic Forever client. This fork passes a launcher smoke test on that device, but its graphics route and the newer upstream client still require in-game validation. Neither result establishes support for every Mali GPU, stable gameplay, FPS, audio, or controls. See [MALI_PORT.md](MALI_PORT.md).
+
+The app is named **WoW Forever Mali**, package `app.wowforever.mali`, so it installs alongside the upstream app. App update checks use this fork, not upstream Snapdragon APKs. Game files and credentials are not migrated automatically.
 
 > Unofficial community project. Not affiliated with or endorsed by Blizzard Entertainment. You need your own Battle.net account with WoW Forever access. This repo and its releases contain **no** Blizzard game files.
 
 ---
 
 ## Supported devices
+
+The Mali candidate targets the **kbase/CSF** stack exercised on Mali-G610, not arbitrary Mali/Valhall/Bifrost devices. Kernel UAPI and Android compatibility matter; an unsupported kernel may fail even when the GPU is detected as Mali. No device is yet qualified for this fork.
+
+### Upstream Adreno results (not re-tested in this fork)
 
 | Device | Status |
 | :--- | :--- |
@@ -23,8 +31,8 @@ This uses Blizzard's own **Windows ARM64** WoW client, so the game itself runs n
 
 Requirements:
 
-- Snapdragon 8 series (Adreno 7xx or Adreno 8xx). The app bundles both the Adreno 740 driver and the Turnip v32 driver for Snapdragon 8 Elite / Adreno 8xx, automatically detecting the GPU and applying the optimal driver and environment flags.
-- Android 10 or newer, 64-bit.
+- Mali with a compatible kbase/CSF kernel (experimental), or upstream Snapdragon 8 series / Adreno 7xx or 8xx.
+- Android 10 or newer for upstream Adreno; the RealmDeck Mali control ran on Android 14, while the PanVK producer declares API 35. Earlier Android versions are not qualified for Mali.
 - About **60 GB** free for the game data (internal storage or SD card), plus about 4 GB of internal storage for the app and its Windows environment.
 - Wi-Fi. A computer is optional: it only speeds up the first install by copying the game data over instead of streaming it.
 
@@ -34,7 +42,7 @@ Requirements:
 
 ### 1. Install the app
 
-Download `WoW-Forever.apk` from the [latest release](https://github.com/jaredgei/wow-forever-android/releases/latest) and install it on your device. The app's package name is `app.wowforever`, so it can sit alongside GameNative or Winlator.
+Build this fork using the instructions below, or check [this fork's releases](https://github.com/apazosg/wow-forever-mali/releases) for published APKs. Upstream APKs do **not** include this Mali port. The package name is `app.wowforever.mali`, installable alongside upstream, GameNative, and Winlator.
 
 ### 2. Install the game
 
@@ -84,7 +92,7 @@ Once your game files and Battle.net credentials are configured, the app automati
 - **Setup screen:** to access folder settings, forget credentials, check environment status, or view updates, hold **Start + Select + L2 + R2** (or tap the back button) during the loading splash to cancel boot and return to the setup screen.
 - The app creates a basic `WTF/Config.wtf` on first run and always sets `gxApi "D3D11"`, the renderer that works with DXVK.
 - **Region:** tap **Region** on the setup screen to choose Americas, Europe, Korea or Taiwan. The game logs straight into that region without showing its region picker. New installs default to a guess based on the phone's country.
-- **Resolution:** tap **Resolution** on the setup screen to choose 720p or 1080p. Adreno 740 devices default to 1080p and Adreno 8xx devices to 720p, which runs much smoother there. The game's resolution is set from this on every launch and reshaped to fit non-16:9 screens.
+- **Resolution:** tap **Resolution** on the setup screen to choose 720p or 1080p. Mali and Adreno 8xx default to 720p; Adreno 740 defaults to 1080p. The game's resolution is set from this on every launch and reshaped to fit non-16:9 screens.
 
 ### Controls and signing in
 
@@ -125,17 +133,21 @@ Whenever Blizzard patches the game:
 
 ## Building from source
 
-Requirements: JDK 17 and the Android SDK (with build-tools and platform-tools).
+Requirements: JDK 17+, Android SDK (platform 36, build-tools and platform-tools), Python 3.10+, curl, unzip, and **NDK 24.0.8215888 on Linux x86_64** to reproduce the pinned no-OpenGL control. Set `ANDROID_HOME` to the SDK directory (or `ANDROID_NDK_HOME` to that NDK).
 
 ```bash
-tools/fetch_components.sh           # Wine/Proton, DXVK and Turnip archives (~130 MB, not in git)
+printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+tools/fetch_mali_components.sh      # Verified Wine/DXVK/Turnip + pinned PanVK and no-OpenGL control
 ./gradlew assembleModernRelease     # app/build/outputs/apk/modern/release/app-modern-release.apk
 ./gradlew assembleModernDebug       # unminified debug build, faster to iterate on
+./gradlew :app:testModernDebugUnitTest --tests 'app.gamenative.ui.screen.wow.WowGraphicsProfileTest'
 ```
 
 Release builds are signed with `app/keystores/keystore.properties` when it exists (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Otherwise they fall back to the debug key. Builds signed with different keys can't update each other, so switching between them means uninstalling first.
 
-`fetch_components.sh` downloads the three runtime archives from this repo's `components-v1` release and checks them against `tools/components.sha256`. If you already have them, pass a folder instead: `tools/fetch_components.sh /path/to/components`.
+`fetch_components.sh` downloads the upstream Wine/DXVK/Turnip runtime archives and checks them against `tools/components.sha256`. If you already have them, pass a folder instead: `tools/fetch_components.sh /path/to/components`.
+
+`fetch_mali_components.sh` also verifies the PanVK producer's beta17 ZIP and stages a deterministic `panvk-mali.zip`. To reuse RealmDeck's local controls instead, run `python3 tools/stage_mali_components.py /path/to/libvulkan_panfrost.so /path/to/libGL.so.1` after fetching the upstream components. Both payloads must match the pinned hashes. Generated archives stay ignored; no game files are included.
 
 ---
 
@@ -158,9 +170,9 @@ Full third-party license details are in [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTI
 
 GameNative is a general game library with Steam, GOG, Epic, Amazon, EA and Rockstar stores, mod management, VR support and per-game container settings. This fork turns it into a launcher for one pre-configured container:
 
-- **Standalone identity:** package `app.wowforever`, WoW name, icons, banners and splash screen, installable next to GameNative.
+- **Standalone identity:** package `app.wowforever.mali`, WoW name, icons, banners and splash screen, installable next to upstream and GameNative.
 - **Direct launch & instant boot:** the app opens to a WoW splash screen (`ui/screen/wow/WoWForeverScreen.kt`) and automatically boots straight into the game once configured. Holding **Start + Select + L2 + R2** or pressing Back on the loading screen cancels boot to return to the setup screen.
-- **Pre-configured container:** bionic, Proton 11 ARM64EC, Turnip through the Vulkan wrapper, DXVK 2.4.1 aarch64, WINEESYNC off, all 8 cores, 1920x1080, and `G:` mapped to `/storage/emulated/0/WoW Forever`.
+- **Pre-configured container:** bionic, Proton 11 ARM64EC, private PanVK on Mali or Turnip on Adreno through the Vulkan wrapper, DXVK 2.4.1 aarch64, WINEESYNC off, and `G:` mapped to `/storage/emulated/0/WoW Forever`.
 - **Native ARM64 launch:** GameNative wraps every Windows program in `winhandler.exe`, an x86-64 helper that needs x86 emulation. ARM64 executables now launch directly, so the game never goes through FEX, and the working directory is set from the mapped drive.
 - **Game file setup:** the launcher installs the client from Blizzard's CDN or upgrades a beta install in place, writes `_forever_/.flavor.info` and a basic `WTF/Config.wtf` if they're missing, forces `gxApi "D3D11"` (so a copied Mac config that says Metal can't break it), and refuses to start without `.build.info`.
 - **Package-name fixes:** several paths were hard-coded to `app.gamenative`: the bionic library path rewrite (`WINEMU_HOST_PKG` / `HOST_PKG`), the gamepad shared-memory files, the DXVK state cache and the default drives. The controller path was the reason controllers didn't work.

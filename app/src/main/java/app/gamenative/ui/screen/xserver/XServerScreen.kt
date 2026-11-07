@@ -4741,7 +4741,8 @@ private suspend fun extractGraphicsDriverFiles(
                 Log.d("XServerDisplayActivity", "First time container boot, extracting extra_libs.tzst")
                 extractGraphicsDriverComponent(context, "extra_libs", rootDir!!)
                 val renderer = GPUInformation.getRenderer(null, null)
-                if (container.wineVersion.contains("arm64ec") && renderer?.contains("Mali") != true) {
+                if (container.wineVersion.contains("arm64ec") && renderer?.contains("Mali") != true &&
+                    !container.graphicsDriverVersion.equals("PanVK-Mali-beta17", ignoreCase = true)) {
                     extractGraphicsDriverComponent(
                         context,
                         "zink_dlls",

@@ -25,6 +25,7 @@ import com.winlator.container.ContainerOverlay;
 import com.winlator.container.Shortcut;
 import com.winlator.contents.ContentProfile;
 import com.winlator.contents.ContentsManager;
+import app.gamenative.ui.screen.wow.WowGraphicsProfile;
 import com.winlator.core.Callback;
 import com.winlator.core.DefaultVersion;
 import com.winlator.core.envvars.EnvVarRedaction;
@@ -371,6 +372,7 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
         if (this.envVars != null) {
             envVars.putAll(this.envVars);
         }
+        applyMaliNoOpenGLPath(envVars, ldLibraryPath);
 
         if (BuildConfig.XR_BUILD) {
             String shimPath = context.getApplicationInfo().nativeLibraryDir + "/libkgslshim.so";
@@ -585,6 +587,7 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
         }
         if (extraEnv != null) envVars.putAll(extraEnv);
         if (unsetEnv != null) for (String name : unsetEnv) envVars.remove(name);
+        applyMaliNoOpenGLPath(envVars, ldLibraryPath);
 
         String finalCommand = getFinalCommand(winePath, emulator, envVars, imageFs.getBinDir(), command);
 
@@ -596,6 +599,13 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
         Log.d("BionicProgramLauncherComponent", "Shell command is " + finalCommand);
         return ProcessHelper.execWithOutput(finalCommand, envVars.toStringArray(),
                 workingDir != null ? workingDir : imageFs.getRootDir(), includeStderr);
+    }
+
+    private void applyMaliNoOpenGLPath(EnvVars envVars, String runtimeLibraryPath) {
+        if (container == null || !WowGraphicsProfile.PANVK_DRIVER.equals(container.getGraphicsDriverVersion())) return;
+        File noOpenGLDir = new File(environment.getContext().getFilesDir(),
+                "contents/adrenotools/" + WowGraphicsProfile.PANVK_DRIVER + "/no-opengl");
+        envVars.put("LD_LIBRARY_PATH", WowGraphicsProfile.maliLibraryPath(noOpenGLDir.getAbsolutePath(), runtimeLibraryPath));
     }
 
     public void restartWineServer() {
