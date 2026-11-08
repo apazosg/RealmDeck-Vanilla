@@ -10,6 +10,9 @@ import java.util.Locale
  */
 object LocaleHelper {
 
+    fun localize(english: String, spanish: String): String =
+        if (Locale.getDefault().language == "es") spanish else english
+
     /**
      * Supported languages in the app.
      * Key is the language code, value is the display name.

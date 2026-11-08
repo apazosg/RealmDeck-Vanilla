@@ -42,7 +42,7 @@ android {
 
         minSdk = 26
 
-        manifestPlaceholders["screenOrientation"] = "unspecified"
+        manifestPlaceholders["screenOrientation"] = "sensorLandscape"
         buildConfigField("boolean", "XR_BUILD", "false")
 
         versionCode = 235
@@ -62,25 +62,7 @@ android {
             //abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a"))
         }
 
-        // Localization support - specify which languages to include
-        resourceConfigurations += listOf(
-            "en",      // English (default)
-            "es",      // Spanish
-            "da",      // Danish
-            "pt-rBR",  // Portuguese (Brazilian)
-            "zh-rTW",  // Traditional Chinese
-            "zh-rCN",  // Simplified Chinese
-            "fr",      // French
-            "de",      // German
-            "uk",      // Ukrainian
-            "it",      // Italian
-            "ro",      // Română
-            "pl",      // Polish
-            "ru",      // Russian
-            "ko",      // Korean
-            "ja",      // Japanese
-            // TODO: Add more languages here using the ISO 639-1 locale code with regional qualifiers (e.g., "pt-rPT" for European Portuguese)
-        )
+        resourceConfigurations += listOf("en", "es")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

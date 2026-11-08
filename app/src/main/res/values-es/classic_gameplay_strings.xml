@@ -1,0 +1,20 @@
+<resources>
+    <string name="cf_game_login_cf">Iniciar sesión CF</string>
+    <string name="cf_game_drag_to_move">Arrastrar para mover</string>
+    <string name="cf_game_add">Añadir</string>
+    <string name="cf_game_edit">Editar</string>
+    <string name="cf_game_delete">Eliminar</string>
+    <string name="cf_game_copy_from">Copiar de</string>
+    <string name="cf_game_save">Guardar</string>
+    <string name="cf_game_close">Cerrar</string>
+    <string name="cf_game_controller_slots">Ranuras de mandos</string>
+    <string name="cf_game_connected_controllers">Mandos conectados</string>
+    <string name="cf_game_none_detected">No se detectó ninguno</string>
+    <string name="cf_game_booting_into_wow">Iniciando World of Warcraft...</string>
+    <string name="cf_game_downloading_first_time_files">Descargando archivos iniciales</string>
+    <string name="cf_game_mailbox">Buzón</string>
+    <string name="cf_game_off">Desactivado</string>
+    <string name="cf_game_initializing">Inicializando...</string>
+    <string name="cf_game_return_to_setup_hint">Pulsa Start + Select + L2 + R2 para volver a la configuración</string>
+    <string name="cf_game_dropdown_arrow">Flecha desplegable</string>
+</resources>

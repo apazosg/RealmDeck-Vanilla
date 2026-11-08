@@ -10,6 +10,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import app.gamenative.R
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -181,36 +183,91 @@ internal object ClassicForeverPatchDebug {
 /** Mount from the game overlay; status remains visible even without a live Classic Forever session. */
 @Composable
 fun ClassicForeverPatchDebugPanel(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     val snapshot by ClassicForeverPatchDebug.snapshots.collectAsState()
     Column(modifier = modifier.fillMaxWidth().padding(8.dp)) {
-        Text("Diagnóstico de parche Classic Forever", style = MaterialTheme.typography.titleSmall)
+        Text(context.getString(R.string.cf_wow_diagnostic_title), style = MaterialTheme.typography.titleSmall)
         Text(
-            if (snapshot.sessionId == null) "Sin sesión Classic Forever activa" else snapshot.phase.statusText(),
+            if (snapshot.sessionId == null) context.getString(R.string.cf_wow_no_session) else snapshot.phase.statusText(context),
             style = MaterialTheme.typography.bodyMedium,
         )
         ClassicForeverLoginFlowPanel(snapshot)
-        Text("Autenticación observable; lista de reinos / conexión: NO_OBSERVABLE (formato sin evidencia)", style = MaterialTheme.typography.bodySmall)
+        Text(context.getString(R.string.cf_wow_observable_auth), style = MaterialTheme.typography.bodySmall)
         snapshot.loginMarker?.let {
-            Text("T0 estimado (no es captura del clic Login): ${it.label}; fuente ${it.source}; incertidumbre: ${it.uncertainty}", style = MaterialTheme.typography.bodySmall)
-        } ?: Text("T0 real no disponible (no se capturó el clic Login)", style = MaterialTheme.typography.bodySmall)
-        snapshot.latestMilestone?.let { Text("Último hito: $it", style = MaterialTheme.typography.bodySmall) }
-        snapshot.latestLoginError?.let { Text("Último error de login: $it", style = MaterialTheme.typography.bodySmall) }
-        snapshot.scanRequestMark?.let { Text("Solicitud de escaneo +${it.elapsedMillis} ms (origen diagnóstico; no T0)", style = MaterialTheme.typography.bodySmall) }
-        snapshot.loginEnterMark?.let { Text("Fin del despacho Enter ${it.outcome} +${it.elapsedMillis} ms (no T0 del cliente)", style = MaterialTheme.typography.bodySmall) }
+            Text(context.getString(R.string.cf_wow_estimated_t0, localizedDebugText(it.label), localizedDebugText(it.source), localizedDebugText(it.uncertainty)), style = MaterialTheme.typography.bodySmall)
+        } ?: Text(context.getString(R.string.cf_wow_no_real_t0), style = MaterialTheme.typography.bodySmall)
+        snapshot.latestMilestone?.let { Text(context.getString(R.string.cf_wow_latest_milestone, localizedDebugText(it)), style = MaterialTheme.typography.bodySmall) }
+        snapshot.latestLoginError?.let { Text(context.getString(R.string.cf_wow_latest_login_error, it), style = MaterialTheme.typography.bodySmall) }
+        snapshot.scanRequestMark?.let { Text(context.getString(R.string.cf_wow_scan_request, it.elapsedMillis), style = MaterialTheme.typography.bodySmall) }
+        snapshot.loginEnterMark?.let { Text(context.getString(R.string.cf_wow_enter_dispatch, localizedDebugText(it.outcome), it.elapsedMillis), style = MaterialTheme.typography.bodySmall) }
         ClassicForeverLoginRetryPanel(snapshot)
         snapshot.entries.forEach { entry ->
-            Text("+${entry.elapsedMillis} ms  ${entry.message}", style = MaterialTheme.typography.bodySmall)
+            Text("+${entry.elapsedMillis} ms  ${localizedDebugText(entry.message)}", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
 
-private fun ClassicForeverPatchDebug.Phase.statusText(): String = when (this) {
-    ClassicForeverPatchDebug.Phase.NOT_PATCHED -> "SIN PARCHEAR — esperando inicio del proceso"
-    ClassicForeverPatchDebug.Phase.WAITING_FOR_LOGIN -> "ESPERANDO LOGIN — SIN PARCHEAR"
-    ClassicForeverPatchDebug.Phase.SEARCHING -> "BUSCANDO — SIN PARCHEAR"
-    ClassicForeverPatchDebug.Phase.STORE_FOUND -> "ALMACÉN VALIDADO — SIN PARCHEAR"
-    ClassicForeverPatchDebug.Phase.APPLYING -> "APLICANDO — AÚN NO VERIFICADO"
-    ClassicForeverPatchDebug.Phase.PATCHED -> "PARCHEADO Y VERIFICADO"
-    ClassicForeverPatchDebug.Phase.ERROR -> "ERROR — PARCHE NO VERIFICADO"
-    ClassicForeverPatchDebug.Phase.ENDED -> "FINALIZADO — PARCHE NO VERIFICADO"
+private fun ClassicForeverPatchDebug.Phase.statusText(context: android.content.Context): String = context.getString(when (this) {
+    ClassicForeverPatchDebug.Phase.NOT_PATCHED -> R.string.cf_wow_phase_not_patched
+    ClassicForeverPatchDebug.Phase.WAITING_FOR_LOGIN -> R.string.cf_wow_phase_waiting
+    ClassicForeverPatchDebug.Phase.SEARCHING -> R.string.cf_wow_phase_searching
+    ClassicForeverPatchDebug.Phase.STORE_FOUND -> R.string.cf_wow_phase_found
+    ClassicForeverPatchDebug.Phase.APPLYING -> R.string.cf_wow_phase_applying
+    ClassicForeverPatchDebug.Phase.PATCHED -> R.string.cf_wow_phase_patched
+    ClassicForeverPatchDebug.Phase.ERROR -> R.string.cf_wow_phase_error
+    ClassicForeverPatchDebug.Phase.ENDED -> R.string.cf_wow_phase_ended
+})
+
+private fun localizedDebugText(value: String): String {
+    if (java.util.Locale.getDefault().language != "es") return value
+    fun tr(en: String, es: String) = app.gamenative.utils.LocaleHelper.localize(en, es)
+    val localized = when {
+        value == "manual estimate" -> "estimación manual"
+        value == "reference marker" -> "marca de referencia"
+        value == "host" -> "anfitrión"
+        value == "instrumented" -> "instrumentado"
+        value == "unknown" -> "desconocida"
+        value == "accepted" -> "aceptado"
+        value == "rejected" -> "rechazado"
+        value == "not accepted" -> "no aceptado"
+        value == "not attempted" -> "no intentado"
+        value == "Waiting for explicit login action; memory scan not started" -> tr(value, "Esperando la acción explícita de inicio de sesión; el escaneo de memoria no ha comenzado")
+        value == "Memory store validated" -> tr(value, "Almacén de memoria validado")
+        value == "Patch verified" -> tr(value, "Parche verificado")
+        value == "Memory scan requested by explicit login action" -> tr(value, "Escaneo de memoria solicitado mediante la acción explícita de inicio de sesión")
+        value.startsWith("Login Enter dispatch ended: ") -> "Finalizó el envío de Enter para Login: ${localizedDebugText(value.substringAfter(": "))}"
+        value.startsWith("Private Glue observed") -> tr(value, "Private Glue detectado${value.removePrefix("Private Glue observed")}")
+        value.startsWith("Authentication result ") -> value.replaceFirst("Authentication result", "Resultado de autenticación")
+        value.startsWith("Realm-list event observed") -> tr(value, "Evento de lista de reinos detectado${value.removePrefix("Realm-list event observed")}")
+        value.startsWith("Realm connection observed") -> tr(value, "Conexión con el reino detectada${value.removePrefix("Realm connection observed")}")
+        value.startsWith("Server identity rejection, group ") -> tr(value, value.replaceFirst("Server identity rejection, group", "Rechazo de identidad del servidor, grupo"))
+        value.startsWith("Fatal login error ") -> tr(value, value.replaceFirst("Fatal login error", "Error fatal de inicio de sesión"))
+        value.startsWith("T0 unavailable; ") -> value.replaceFirst("T0 unavailable", "T0 no disponible")
+            .replace("manual estimate", "estimación manual").replace("reference marker", "marca de referencia")
+            .replace("(host;", "(anfitrión;").replace("(instrumented;", "(instrumentado;")
+            .replace("uncertainty: unknown", "incertidumbre: desconocida").replace("uncertainty:", "incertidumbre:")
+        value.startsWith("process discovery: ") -> tr(value, "detección del proceso: ${value.substringAfter(": ")}")
+        value.startsWith("Worker error: ") -> tr(value, "Error del proceso de trabajo: ${value.substringAfter(": ")}")
+        value.startsWith("Game process found; ") -> tr(value, "Proceso del juego encontrado; ${value.substringAfter("Game process found; ")}")
+        value.startsWith("Compatible memory store validated") -> tr(value, value.replace("Compatible memory store validated", "Almacén de memoria compatible validado"))
+        value.startsWith("Process discovery START") -> tr(value, value.replace("Process discovery START", "INICIO de detección del proceso"))
+        value == "Classic Forever discovery rejected the executable; no patch was applied." -> tr(value, "Classic Forever rechazó el ejecutable; no se aplicó ningún parche.")
+        value == "Classic Forever discovery failed; no patch was applied." -> tr(value, "Falló la detección de Classic Forever; no se aplicó ningún parche.")
+        value.startsWith("Classic Forever patch is no longer verified (") -> tr(value, value.replace("Classic Forever patch is no longer verified", "El parche de Classic Forever ya no está verificado"))
+        value.startsWith("Classic Forever patch inspection timed out") -> tr(value, "Se agotó el tiempo de inspección del parche de Classic Forever dentro de los 10 minutos desde la solicitud de escaneo.")
+        value.startsWith("Classic Forever patch failed (") -> tr(value, value.replace("Classic Forever patch failed", "Falló el parche de Classic Forever").replace("; credentials were not logged.", "; las credenciales no se registraron."))
+        value.startsWith("Classic Forever patch verified (") -> tr(value, value.replace("Classic Forever patch verified", "Parche de Classic Forever verificado"))
+        value.startsWith("Classic Forever patch inspection failed (") -> tr(value, value.replace("Classic Forever patch inspection failed", "Falló la inspección del parche de Classic Forever").replace("; no patch was applied.", "; no se aplicó ningún parche."))
+        value == "Classic Forever patch worker failed." -> tr(value, "Falló el proceso de trabajo del parche de Classic Forever.")
+        value.contains(" result: ") && value.contains("; error=") -> tr(value, value.replace(" result: ", " resultado: ").replace("; error=", "; error=").replace("; readBytes=", "; bytesLeídos=").replace("; readErrors=", "; erroresLectura=").replace("; complete=", "; completo="))
+        value.startsWith("find ") || value.startsWith("inspect ") || value.startsWith("apply ") -> value
+            .replaceFirst(value.substringBefore(' '), when (value.substringBefore(' ')) { "find" -> "búsqueda"; "inspect" -> "inspección"; else -> "aplicación" })
+            .replace(" begin", " iniciada").replace(" end; duration ", " finalizada; duración ")
+        value.startsWith("FIND ") || value.startsWith("INSPECT ") || value.startsWith("APPLY ") -> {
+            val op = value.substringBefore(' ')
+            tr(value, value.replaceFirst(op, when (op) { "FIND" -> "BUSCAR"; "INSPECT" -> "INSPECCIONAR"; else -> "APLICAR" }))
+        }
+        else -> value
+    }
+    return localized.replace(Regex("\\(event (\\d+), read (\\d+)\\)"), "(evento $1, lectura $2)")
 }

@@ -2212,7 +2212,7 @@ fun XServerScreen(
                                 Timber.e(cleanupEx, "Error cleaning up environment after setup failure")
                             }
                             PluviaApp.xEnvironment = null
-                            onGameLaunchError?.invoke("Failed to setup wine: ${e.message}")
+                            onGameLaunchError?.invoke(app.gamenative.utils.LocaleHelper.localize("Failed to setup wine: ${e.message}", "Error al configurar Wine: ${e.message}"))
                         } finally {
                             setupExecutor.shutdown()
                         }
@@ -2942,28 +2942,28 @@ private fun EditModeToolbar(
             // Drag handle indicator
             Icon(
                 imageVector = Icons.Default.Menu,
-                contentDescription = "Drag to move",
+                contentDescription = stringResource(R.string.cf_game_drag_to_move),
                 tint = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.7f),
                 modifier = Modifier.padding(end = 4.dp)
             )
 
             // Add button
             TextButton(onClick = onAdd) {
-                Icon(Icons.Default.Add, contentDescription = "Add", tint = androidx.compose.ui.graphics.Color.White)
+                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.cf_game_add), tint = androidx.compose.ui.graphics.Color.White)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(stringResource(R.string.add), color = androidx.compose.ui.graphics.Color.White)
             }
 
             // Edit button
             TextButton(onClick = onEdit) {
-                Icon(Icons.Default.Edit, contentDescription = "Edit", tint = androidx.compose.ui.graphics.Color.White)
+                Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.cf_game_edit), tint = androidx.compose.ui.graphics.Color.White)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(stringResource(R.string.edit), color = androidx.compose.ui.graphics.Color.White)
             }
 
             // Delete button
             TextButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = androidx.compose.ui.graphics.Color.White)
+                Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.cf_game_delete), tint = androidx.compose.ui.graphics.Color.White)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(stringResource(R.string.delete), color = androidx.compose.ui.graphics.Color.White)
             }
@@ -2971,7 +2971,7 @@ private fun EditModeToolbar(
             // Duplicate button with dropdown
             Box {
                 TextButton(onClick = { duplicateProfileOpen = !duplicateProfileOpen }) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy From", tint = androidx.compose.ui.graphics.Color.White)
+                    Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.cf_game_copy_from), tint = androidx.compose.ui.graphics.Color.White)
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(stringResource(R.string.copy_from), color = androidx.compose.ui.graphics.Color.White)
                 }
@@ -2997,14 +2997,14 @@ private fun EditModeToolbar(
 
             // Save button
             TextButton(onClick = onSave) {
-                Icon(Icons.Default.Check, contentDescription = "Save", tint = androidx.compose.ui.graphics.Color.White)
+                Icon(Icons.Default.Check, contentDescription = stringResource(R.string.cf_game_save), tint = androidx.compose.ui.graphics.Color.White)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(stringResource(R.string.save), color = androidx.compose.ui.graphics.Color.White)
             }
 
             // Close button
             TextButton(onClick = onClose) {
-                Icon(Icons.Default.Close, contentDescription = "Close", tint = androidx.compose.ui.graphics.Color.White)
+                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.cf_game_close), tint = androidx.compose.ui.graphics.Color.White)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(stringResource(R.string.close), color = androidx.compose.ui.graphics.Color.White)
             }
@@ -3122,6 +3122,7 @@ private fun ControllerSlotStatusOverlay(
         areControlsVisible,
         refreshKey,
         listenerRefreshKey,
+        java.util.Locale.getDefault().language,
     ) {
         buildControllerStatusSnapshot(
             controllerManager = controllerManager,
@@ -3154,7 +3155,7 @@ private fun ControllerSlotStatusOverlay(
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = "Controller slots",
+                    text = stringResource(R.string.cf_game_controller_slots),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -3177,14 +3178,14 @@ private fun ControllerSlotStatusOverlay(
             HorizontalDivider(color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.16f))
 
             Text(
-                text = "Connected controllers",
+                text = stringResource(R.string.cf_game_connected_controllers),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.86f),
             )
             if (snapshot.connectedControllers.isEmpty()) {
                 Text(
-                    text = "None detected",
+                    text = stringResource(R.string.cf_game_none_detected),
                     style = MaterialTheme.typography.bodySmall,
                     color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.64f),
                 )
@@ -3202,7 +3203,7 @@ private fun ControllerSlotStatusOverlay(
 @Composable
 private fun ControllerSlotRow(slot: ControllerSlotUiState) {
     val accent = when {
-        slot.status == "Connected" -> androidx.compose.ui.graphics.Color(0xFF8BD67D)
+        slot.status == app.gamenative.utils.LocaleHelper.localize("Connected", "Conectado") -> androidx.compose.ui.graphics.Color(0xFF8BD67D)
         slot.enabled -> androidx.compose.ui.graphics.Color(0xFFFFC857)
         else -> androidx.compose.ui.graphics.Color.White.copy(alpha = 0.44f)
     }
@@ -3310,38 +3311,38 @@ private fun buildControllerStatusSnapshot(
             assignedDevice != null -> ControllerSlotUiState(
                 slotIndex = slot,
                 enabled = enabled,
-                status = "Connected",
+                status = app.gamenative.utils.LocaleHelper.localize("Connected", "Conectado"),
                 controllerName = assignedDevice.name,
                 deviceId = "deviceId=${assignedDevice.id}",
                 androidInputSource = describeControllerSources(assignedDevice),
-                guestInputMethod = "Physical controller -> $guestApi",
+                guestInputMethod = app.gamenative.utils.LocaleHelper.localize("Physical controller -> $guestApi", "Control físico -> $guestApi"),
             )
             virtualGamepadActive -> ControllerSlotUiState(
                 slotIndex = slot,
                 enabled = enabled,
-                status = "Connected",
-                controllerName = PluviaApp.inputControlsView?.profile?.name ?: "On-screen controls",
+                status = app.gamenative.utils.LocaleHelper.localize("Connected", "Conectado"),
+                controllerName = PluviaApp.inputControlsView?.profile?.name ?: app.gamenative.utils.LocaleHelper.localize("On-screen controls", "Controles en pantalla"),
                 deviceId = "virtual",
-                androidInputSource = "Touch controls",
-                guestInputMethod = "Virtual gamepad -> $guestApi",
+                androidInputSource = app.gamenative.utils.LocaleHelper.localize("Touch controls", "Controles táctiles"),
+                guestInputMethod = app.gamenative.utils.LocaleHelper.localize("Virtual gamepad -> $guestApi", "Gamepad virtual -> $guestApi"),
             )
             enabled -> ControllerSlotUiState(
                 slotIndex = slot,
                 enabled = true,
-                status = "Waiting",
-                controllerName = "No controller assigned",
+                status = app.gamenative.utils.LocaleHelper.localize("Waiting", "En espera"),
+                controllerName = app.gamenative.utils.LocaleHelper.localize("No controller assigned", "Ningún control asignado"),
                 deviceId = "empty",
-                androidInputSource = "No active input",
-                guestInputMethod = "Provisioned for $guestApi",
+                androidInputSource = app.gamenative.utils.LocaleHelper.localize("No active input", "Sin entrada activa"),
+                guestInputMethod = app.gamenative.utils.LocaleHelper.localize("Provisioned for $guestApi", "Preparado para $guestApi"),
             )
             else -> ControllerSlotUiState(
                 slotIndex = slot,
                 enabled = false,
-                status = "Disabled",
-                controllerName = "Slot disabled",
+                status = app.gamenative.utils.LocaleHelper.localize("Disabled", "Desactivado"),
+                controllerName = app.gamenative.utils.LocaleHelper.localize("Slot disabled", "Ranura desactivada"),
                 deviceId = "empty",
-                androidInputSource = "No active input",
-                guestInputMethod = "No guest input",
+                androidInputSource = app.gamenative.utils.LocaleHelper.localize("No active input", "Sin entrada activa"),
+                guestInputMethod = app.gamenative.utils.LocaleHelper.localize("No guest input", "Sin entrada en el juego"),
             )
         }
     }
@@ -3350,7 +3351,7 @@ private fun buildControllerStatusSnapshot(
         ConnectedControllerUiState(
             name = device.name,
             deviceId = "deviceId=${device.id}",
-            slotLabel = if (slot >= 0) "P${slot + 1}" else "Free",
+            slotLabel = if (slot >= 0) "P${slot + 1}" else app.gamenative.utils.LocaleHelper.localize("Free", "Libre"),
             androidInputSource = describeControllerSources(device),
         )
     }
@@ -3365,13 +3366,13 @@ private fun describePreferredInputApi(container: Container): String {
     val inputType = container.inputType
     val api = PreferredInputApi.values().getOrElse(inputType) { PreferredInputApi.BOTH }
     val apiLabel = when (api) {
-        PreferredInputApi.AUTO -> "Auto"
+        PreferredInputApi.AUTO -> app.gamenative.utils.LocaleHelper.localize("Auto", "Automático")
         PreferredInputApi.DINPUT -> "DirectInput"
         PreferredInputApi.XINPUT -> "XInput"
         PreferredInputApi.BOTH -> "XInput + DirectInput"
     }
     val transport = if (container.containerVariant.equals(Container.BIONIC, ignoreCase = true)) {
-        "shared memory"
+        app.gamenative.utils.LocaleHelper.localize("shared memory", "memoria compartida")
     } else {
         "WinHandler"
     }
@@ -3381,9 +3382,9 @@ private fun describePreferredInputApi(container: Container): String {
 private fun describeControllerSources(device: InputDevice): String {
     val sources = mutableListOf<String>()
     if (device.supportsSource(InputDevice.SOURCE_GAMEPAD)) sources += "Gamepad"
-    if (device.supportsSource(InputDevice.SOURCE_JOYSTICK)) sources += "Joystick"
-    if (device.supportsSource(InputDevice.SOURCE_KEYBOARD)) sources += "Keyboard"
-    if (device.supportsSource(InputDevice.SOURCE_DPAD)) sources += "D-pad"
+    if (device.supportsSource(InputDevice.SOURCE_JOYSTICK)) sources += app.gamenative.utils.LocaleHelper.localize("Joystick", "Palanca")
+    if (device.supportsSource(InputDevice.SOURCE_KEYBOARD)) sources += app.gamenative.utils.LocaleHelper.localize("Keyboard", "Teclado")
+    if (device.supportsSource(InputDevice.SOURCE_DPAD)) sources += app.gamenative.utils.LocaleHelper.localize("D-pad", "Cruceta")
     return if (sources.isEmpty()) {
         "sources=0x${device.sources.toString(16)}"
     } else {
@@ -3624,7 +3625,7 @@ private fun setupXEnvironment(
                 container.saveData()
             }
             if (!isExiting.get()) {
-                PluviaApp.events.emit(AndroidEvent.SetBootingSplashText("Launching game..."))
+                PluviaApp.events.emit(AndroidEvent.SetBootingSplashText(app.gamenative.utils.LocaleHelper.localize("Launching game...", "Iniciando el juego...")))
             }
         }
 
@@ -3711,7 +3712,7 @@ private fun setupXEnvironment(
     val gameTerminationCallback = Callback<Int> { status ->
         if (status != 0) {
             Timber.e("Guest program terminated with status: $status")
-            onGameLaunchError?.invoke("Game terminated with error status: $status")
+            onGameLaunchError?.invoke(app.gamenative.utils.LocaleHelper.localize("Game terminated with error status: $status", "El juego terminó con el estado de error: $status"))
         }
         PluviaApp.events.emit(AndroidEvent.GuestProgramTerminated)
     }
@@ -3930,7 +3931,7 @@ private suspend fun setupWineSystemFiles(
     }
 
     check(ContainerOverlayMigrator.migrateIfNeeded(context, contentsManager, container)) {
-        "No base prefix for ${container.wineVersion}, cannot launch thin container ${container.id}"
+        app.gamenative.utils.LocaleHelper.localize("No base prefix for ${container.wineVersion}, cannot launch thin container ${container.id}", "No hay prefijo base para ${container.wineVersion}; no se puede iniciar el contenedor ligero ${container.id}")
     }
 
     // Always refresh components files
@@ -4063,7 +4064,7 @@ private suspend fun applyGeneralPatches(
         }
         Timber.i("Extracting WFM from container_pattern_common.tzst")
         check(containerManager.extractContainerPatternCommonWfm(rootDir, onExtractFileListener)) {
-            "Failed to extract WFM from container_pattern_common.tzst"
+            app.gamenative.utils.LocaleHelper.localize("Failed to extract WFM from container_pattern_common.tzst", "No se pudo extraer WFM de container_pattern_common.tzst")
         }
     } else if (!container.isOverlay) {
         Timber.i("Extracting container_pattern_common.tzst")
@@ -4071,7 +4072,7 @@ private suspend fun applyGeneralPatches(
     }
     if (container.isOverlay) {
         check(ContainerOverlayMigrator.migrateIfNeeded(context, contentsManager, container)) {
-            "No base prefix for ${container.wineVersion}, cannot switch thin container ${container.id}"
+            app.gamenative.utils.LocaleHelper.localize("No base prefix for ${container.wineVersion}, cannot switch thin container ${container.id}", "No hay prefijo base para ${container.wineVersion}; no se puede cambiar el contenedor ligero ${container.id}")
         }
     } else {
         Timber.i("Attempting to extract _container_pattern.tzst with wine version " + container.wineVersion)
@@ -4677,7 +4678,7 @@ private suspend fun extractGraphicsDriverFiles(
                     container.saveData()
                 } catch (e: Exception) {
                     throw IllegalStateException(
-                        "Failed to install graphics driver '$wrapperComponentId'. An internet connection is required the first time this driver is used.",
+                        app.gamenative.utils.LocaleHelper.localize("Failed to install graphics driver '$wrapperComponentId'. An internet connection is required the first time this driver is used.", "No se pudo instalar el controlador gráfico '$wrapperComponentId'. Se necesita conexión a Internet la primera vez que se utiliza este controlador."),
                         e,
                     )
                 }

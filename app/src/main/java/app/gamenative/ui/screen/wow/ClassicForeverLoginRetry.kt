@@ -8,14 +8,17 @@ import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.material3.Button
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import app.gamenative.PluviaApp
+import app.gamenative.ui.theme.WowGold
+import app.gamenative.utils.LocaleHelper
 import com.winlator.xserver.Window
 import com.winlator.xserver.XServer
 import kotlinx.coroutines.delay
@@ -145,9 +150,14 @@ internal fun ClassicForeverLoginFlowPanel(snapshot: ClassicForeverPatchDebug.Sna
             hideAt = SystemClock.elapsedRealtime() + 120_000L
             status = startSavedLogin(context, snapshot)
         },
-        modifier = Modifier.size(40.dp),
+        modifier = Modifier.size(40.dp).border(1.dp, Color(0xFFC69A48), RoundedCornerShape(5.dp)),
+        shape = RoundedCornerShape(5.dp),
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = Color(0xE8161A1D),
+            contentColor = WowGold,
+        ),
     ) {
-        Icon(Icons.AutoMirrored.Filled.Login, contentDescription = "Enviar login y escanear")
+        Icon(Icons.Default.Key, contentDescription = context.getString(app.gamenative.R.string.cf_wow_send_login_scan))
     }
     status?.let {
         Text(
@@ -161,23 +171,23 @@ internal fun ClassicForeverLoginFlowPanel(snapshot: ClassicForeverPatchDebug.Sna
 }
 
 private fun startSavedLogin(context: Context, snapshot: ClassicForeverPatchDebug.Snapshot): String {
-    val id = snapshot.sessionId ?: return "Sesión no disponible."
+    val id = snapshot.sessionId ?: return localize("Session unavailable.", "Sesión no disponible.")
     var accountStrokes: MutableList<Pair<Int, Int>>? = null
     var passwordStrokes: MutableList<Pair<Int, Int>>? = null
     try {
         val login = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.CLASSIC_FOREVER)
-            ?: return "No hay credenciales Classic Forever guardadas."
+            ?: return localize("No saved Classic Forever credentials.", "No hay credenciales Classic Forever guardadas.")
         val account = login.email.toCharArray()
         val password = login.password.toCharArray()
         try {
             accountStrokes = encode(account)
             passwordStrokes = encode(password)
         } finally { account.fill('\u0000'); password.fill('\u0000') }
-        val accountKeys = accountStrokes ?: return "Credenciales ausentes o caracteres no admitidos; no se envió ninguna tecla."
-        val passwordKeys = passwordStrokes ?: return "Credenciales ausentes o caracteres no admitidos; no se envió ninguna tecla."
-        if (accountKeys.isEmpty() || passwordKeys.isEmpty()) return "Credenciales ausentes; no se envió ninguna tecla."
-        val target = activeTarget(context) ?: return "Ventana de juego no enfocada con seguridad."
-        if (!currentSession(id)) return "La sesión cambió; no se envió ninguna tecla."
+        val accountKeys = accountStrokes ?: return localize("Credentials missing or contain unsupported characters; no keys were sent.", "Credenciales ausentes o caracteres no admitidos; no se envió ninguna tecla.")
+        val passwordKeys = passwordStrokes ?: return localize("Credentials missing or contain unsupported characters; no keys were sent.", "Credenciales ausentes o caracteres no admitidos; no se envió ninguna tecla.")
+        if (accountKeys.isEmpty() || passwordKeys.isEmpty()) return localize("Credentials missing; no keys were sent.", "Credenciales ausentes; no se envió ninguna tecla.")
+        val target = activeTarget(context) ?: return localize("Game window is not safely focused.", "Ventana de juego no enfocada con seguridad.")
+        if (!currentSession(id)) return localize("Session changed; no keys were sent.", "La sesión cambió; no se envió ninguna tecla.")
         var enterRecorded = false
         val result = runClassicForeverLoginSequence(
             sessionId = id,
@@ -199,14 +209,14 @@ private fun startSavedLogin(context: Context, snapshot: ClassicForeverPatchDebug
             ClassicForeverPatchDebug.recordLoginEnter(id, "not attempted")
         }
         return when (result) {
-            ClassicForeverSequenceResult.SENT -> "Login enviado; parcheo solicitado."
-            ClassicForeverSequenceResult.BEGIN_REJECTED -> "Ya hay una secuencia de login en curso."
-            ClassicForeverSequenceResult.ENTER_REJECTED -> "Enter no fue aceptado; el parcheo no se solicitó."
-            ClassicForeverSequenceResult.SCAN_REJECTED_AFTER_ENTER -> "Login enviado, pero no se pudo iniciar el parcheo."
-            else -> "Secuencia detenida antes de enviar Login; el parcheo no se solicitó."
+            ClassicForeverSequenceResult.SENT -> localize("Login sent; patching requested.", "Login enviado; parcheo solicitado.")
+            ClassicForeverSequenceResult.BEGIN_REJECTED -> localize("A login sequence is already in progress.", "Ya hay una secuencia de login en curso.")
+            ClassicForeverSequenceResult.ENTER_REJECTED -> localize("Enter was not accepted; patching was not requested.", "Enter no fue aceptado; el parcheo no se solicitó.")
+            ClassicForeverSequenceResult.SCAN_REJECTED_AFTER_ENTER -> localize("Login sent, but patching could not be started.", "Login enviado, pero no se pudo iniciar el parcheo.")
+            else -> localize("Sequence stopped before sending Login; patching was not requested.", "Secuencia detenida antes de enviar Login; el parcheo no se solicitó.")
         }
     } catch (error: Exception) {
-        return "No se pudo completar la secuencia: ${error.javaClass.simpleName}."
+        return localize("Could not complete sequence: ${error.javaClass.simpleName}.", "No se pudo completar la secuencia: ${error.javaClass.simpleName}.")
     } finally {
         accountStrokes?.fill(0 to 0)
         passwordStrokes?.fill(0 to 0)
@@ -227,14 +237,14 @@ internal fun ClassicForeverLoginRetryPanel(snapshot: ClassicForeverPatchDebug.Sn
     var status by remember { mutableStateOf<String?>(null) }
     val enabled = snapshot.phase == ClassicForeverPatchDebug.Phase.PATCHED && snapshot.sessionId != null && activeTarget(context) != null
     if (snapshot.phase != ClassicForeverPatchDebug.Phase.PATCHED) ClassicForeverLoginRetry.reset()
-    Button(enabled = enabled, onClick = { expanded = !expanded }) { Text("Reintentar login guardado") }
-    if (!enabled) Text("Disponible con el parche verificado y la ventana de WoW activa.")
+    Button(enabled = enabled, onClick = { expanded = !expanded }) { Text(LocaleHelper.localize("Retry saved login", "Reintentar login guardado")) }
+    if (!enabled) Text(LocaleHelper.localize("Available with the verified patch and active WoW window.", "Disponible con el parche verificado y la ventana de WoW activa."))
     if (enabled && expanded) Column {
-        Text("No se detectan los campos ni posibles diálogos del juego. Cierra esta superposición, selecciona el campo de cuenta VACÍO y vuelve aquí para confirmar. Repite con la contraseña. No se usa Tab ni Enter automático. No captures ni compartas la pantalla mientras introduces la cuenta.")
-        TextButton(onClick = { status = sendCredential(context, snapshot, account = true) }) { Text("Rellenar cuenta (ya seleccioné el campo)") }
-        TextButton(onClick = { status = sendCredential(context, snapshot, account = false) }) { Text("Rellenar contraseña (ya seleccioné el campo)") }
-        TextButton(onClick = { status = submit(context, snapshot) }) { Text("Enviar login") }
-        TextButton(onClick = { ClassicForeverLoginRetry.reset(); status = "Confirmaciones canceladas. Borra ambos campos antes de volver a iniciar." }) { Text("Cancelar / reiniciar") }
+        Text(LocaleHelper.localize("Game fields and possible dialogs are not detected. Close this overlay, select the EMPTY account field, and return here to confirm. Repeat for the password. No Tab or automatic Enter is used. Do not capture or share the screen while entering the account.", "No se detectan los campos ni posibles diálogos del juego. Cierra esta superposición, selecciona el campo de cuenta VACÍO y vuelve aquí para confirmar. Repite con la contraseña. No se usa Tab ni Enter automático. No captures ni compartas la pantalla mientras introduces la cuenta."))
+        TextButton(onClick = { status = sendCredential(context, snapshot, account = true) }) { Text(LocaleHelper.localize("Fill account (field already selected)", "Rellenar cuenta (ya seleccioné el campo)")) }
+        TextButton(onClick = { status = sendCredential(context, snapshot, account = false) }) { Text(LocaleHelper.localize("Fill password (field already selected)", "Rellenar contraseña (ya seleccioné el campo)")) }
+        TextButton(onClick = { status = submit(context, snapshot) }) { Text(LocaleHelper.localize("Submit login", "Enviar login")) }
+        TextButton(onClick = { ClassicForeverLoginRetry.reset(); status = LocaleHelper.localize("Confirmations cancelled. Clear both fields before starting again.", "Confirmaciones canceladas. Borra ambos campos antes de volver a iniciar.") }) { Text(LocaleHelper.localize("Cancel / reset", "Cancelar / reiniciar")) }
     }
     status?.let { Text(it) }
 }
@@ -253,25 +263,25 @@ private fun activeTarget(context: Context): Target? {
 private fun Context.activity(): Activity? { var c: Context = this; while (c is ContextWrapper) { if (c is Activity) return c; c = c.baseContext }; return null }
 
 private fun sendCredential(context: Context, snapshot: ClassicForeverPatchDebug.Snapshot, account: Boolean): String {
-    val id = snapshot.sessionId ?: return "Retry unavailable."
-    val target = activeTarget(context) ?: return "Retry unavailable: the game window is not safely focused."
-    if (!livePatched(id)) return "Retry stopped: the patched session changed."
-    val login = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.CLASSIC_FOREVER) ?: return "No saved Classic Forever login is available."
+    val id = snapshot.sessionId ?: return localize("Retry unavailable.", "Reintento no disponible.")
+    val target = activeTarget(context) ?: return localize("Retry unavailable: the game window is not safely focused.", "Reintento no disponible: la ventana del juego no está enfocada de forma segura.")
+    if (!livePatched(id)) return localize("Retry stopped: the patched session changed.", "Reintento detenido: la sesión parcheada cambió.")
+    val login = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.CLASSIC_FOREVER) ?: return localize("No saved Classic Forever login is available.", "No hay un login de Classic Forever guardado.")
     val chars = (if (account) login.email else login.password).toCharArray()
     val strokes = try { encode(chars) } finally { chars.fill('\u0000') }
-    if (strokes == null || strokes.isEmpty()) return "Saved credential contains unsupported characters; nothing was sent."
-    val targetAgain = activeTarget(context) ?: return "Retry stopped: game focus changed."
-    if (targetAgain.server !== target.server || targetAgain.window !== target.window || !livePatched(id)) return "Retry stopped: game session or window changed."
-    if (!ClassicForeverLoginRetry.beginField(id, target.server, target.window, account)) return "Sequence rejected. Clear both fields and reset before starting again."
+    if (strokes == null || strokes.isEmpty()) return localize("Saved credential contains unsupported characters; nothing was sent.", "La credencial guardada contiene caracteres no admitidos; no se envió nada.")
+    val targetAgain = activeTarget(context) ?: return localize("Retry stopped: game focus changed.", "Reintento detenido: cambió el foco del juego.")
+    if (targetAgain.server !== target.server || targetAgain.window !== target.window || !livePatched(id)) return localize("Retry stopped: game session or window changed.", "Reintento detenido: cambió la sesión o ventana del juego.")
+    if (!ClassicForeverLoginRetry.beginField(id, target.server, target.window, account)) return localize("Sequence rejected. Clear both fields and reset before starting again.", "Secuencia rechazada. Borra ambos campos y reinicia antes de volver a empezar.")
     var success = false
     try {
         for ((code, meta) in strokes) {
-            if (!sameTarget(target, id)) return "Retry stopped. Clear both fields, reset, and start over."
-            if (!dispatch(target.server, code, meta)) return "Retry stopped. Clear both fields, reset, and start over."
+            if (!sameTarget(target, id)) return localize("Retry stopped. Clear both fields, reset, and start over.", "Reintento detenido. Borra ambos campos, reinicia y vuelve a empezar.")
+            if (!dispatch(target.server, code, meta)) return localize("Retry stopped. Clear both fields, reset, and start over.", "Reintento detenido. Borra ambos campos, reinicia y vuelve a empezar.")
         }
         success = sameTarget(target, id)
-        return if (!success) "Retry stopped. Clear both fields, reset, and start over."
-        else if (account) "Account sent. Select the empty password field before continuing." else "Password sent. Submit only after confirming both fields."
+        return if (!success) localize("Retry stopped. Clear both fields, reset, and start over.", "Reintento detenido. Borra ambos campos, reinicia y vuelve a empezar.")
+        else if (account) localize("Account sent. Select the empty password field before continuing.", "Cuenta enviada. Selecciona el campo de contraseña vacío para continuar.") else localize("Password sent. Submit only after confirming both fields.", "Contraseña enviada. Envía solo después de confirmar ambos campos.")
     } finally {
         strokes.fill(0 to 0)
         ClassicForeverLoginRetry.completeField(id, target.server, target.window, success, account)
@@ -279,13 +289,15 @@ private fun sendCredential(context: Context, snapshot: ClassicForeverPatchDebug.
 }
 
 private fun submit(context: Context, snapshot: ClassicForeverPatchDebug.Snapshot): String {
-    val id = snapshot.sessionId ?: return "Retry unavailable."
-    val target = activeTarget(context) ?: return "Retry unavailable: the game window is not safely focused."
-    if (!livePatched(id) || !ClassicForeverLoginRetry.canSubmit(id, target.server, target.window)) return "Send account and password separately in this session before submitting."
-    if (!sameTarget(target, id)) return "Retry stopped: game focus changed."
-    if (!ClassicForeverLoginRetry.consumeSubmit(id, target.server, target.window)) return "Submission already used or sequence incomplete."
-    return if (dispatch(target.server, KeyEvent.KEYCODE_ENTER)) "Login submitted once." else "Enter was not accepted. Clear fields and restart before retrying."
+    val id = snapshot.sessionId ?: return localize("Retry unavailable.", "Reintento no disponible.")
+    val target = activeTarget(context) ?: return localize("Retry unavailable: the game window is not safely focused.", "Reintento no disponible: la ventana del juego no está enfocada de forma segura.")
+    if (!livePatched(id) || !ClassicForeverLoginRetry.canSubmit(id, target.server, target.window)) return localize("Send account and password separately in this session before submitting.", "Envía la cuenta y la contraseña por separado en esta sesión antes de continuar.")
+    if (!sameTarget(target, id)) return localize("Retry stopped: game focus changed.", "Reintento detenido: cambió el foco del juego.")
+    if (!ClassicForeverLoginRetry.consumeSubmit(id, target.server, target.window)) return localize("Submission already used or sequence incomplete.", "El envío ya se usó o la secuencia está incompleta.")
+    return if (dispatch(target.server, KeyEvent.KEYCODE_ENTER)) localize("Login submitted once.", "Login enviado una vez.") else localize("Enter was not accepted. Clear fields and restart before retrying.", "Enter no fue aceptado. Borra los campos y reinicia antes de reintentar.")
 }
+
+private fun localize(english: String, spanish: String): String = LocaleHelper.localize(english, spanish)
 
 private fun livePatched(id: Long): Boolean = ClassicForeverPatchDebug.snapshots.value.let { it.sessionId == id && it.phase == ClassicForeverPatchDebug.Phase.PATCHED }
 

@@ -1,5 +1,5 @@
 ﻿<resources>
-    <string name="app_name">WoW Forever Mali</string>
+    <string name="app_name">Classic Forever</string>
     <string name="home">Inicio</string>
     <string name="download">Descargar</string>
     <string name="install">Instalar</string>
@@ -518,7 +518,7 @@
     <string name="screen_effects_scaling_mode_stretch_desc">Llena la pantalla, ignora la relación de aspecto.</string>
     <string name="screen_effects_scaling_mode_fsr">FSR</string>
     <string name="screen_effects_scaling_mode_fsr_desc">Reescalado nítido de superresolución.</string>
-    <string name="screen_effects_scaling_mode_fsr_aspect">FSR Fit</string>
+    <string name="screen_effects_scaling_mode_fsr_aspect">Ajuste FSR</string>
     <string name="screen_effects_scaling_mode_fsr_aspect_desc">FSR, mantiene la relación de aspecto.</string>
     <string name="screen_effects_scaling_mode_dls">DLS</string>
     <string name="screen_effects_scaling_mode_dls_desc">Pasada de nitidez / claridad.</string>

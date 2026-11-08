@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import app.gamenative.R
 import kotlinx.coroutines.delay
 import app.gamenative.ui.theme.WowGold
 import app.gamenative.ui.theme.WowMuted
@@ -37,6 +39,7 @@ internal fun ClassicForeverStatusPanel(
     refreshing: Boolean,
     onRefresh: () -> Unit,
 ) {
+    val context = LocalContext.current
     var showBuilds by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val feed = snapshot?.feed
@@ -51,42 +54,48 @@ internal fun ClassicForeverStatusPanel(
     val isCurrent = snapshot?.isCurrent(now) == true
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131D2E).copy(alpha = 0.85f))) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text("CLASSIC FOREVER STATUS", fontSize = 13.sp, color = WowGold)
+            Text(context.getString(R.string.cf_wow_status_title), fontSize = 13.sp, color = WowGold)
             if (feed != null && !isCurrent) {
-                Text("LAST KNOWN · Service status may have changed", fontSize = 12.sp, color = WowMuted)
+                Text(context.getString(R.string.cf_wow_last_known), fontSize = 12.sp, color = WowMuted)
             }
-            Text("Local wowf build: ${localBuild ?: "Unknown"}", fontSize = 12.sp, color = Color(0xFFE2E8F0))
-            feed?.realmName?.let { Text("Service: $it", fontSize = 12.sp, color = Color(0xFFE2E8F0)) }
+            Text(context.getString(R.string.cf_wow_local_build, localBuild ?: context.getString(R.string.cf_wow_unknown)), fontSize = 12.sp, color = Color(0xFFE2E8F0))
+            feed?.realmName?.let { Text(context.getString(R.string.cf_wow_service, it), fontSize = 12.sp, color = Color(0xFFE2E8F0)) }
             Text(
                 when {
-                    feed == null -> "Build admission: No current status data"
+                    feed == null -> context.getString(R.string.cf_wow_build_admission_none)
                     isCurrent -> when (feed.buildAdmission(localBuild)) {
-                        BuildAdmission.ANNOUNCED -> "Build announced by Classic Forever"
-                        BuildAdmission.NOT_ANNOUNCED -> "Build not announced by Classic Forever"
-                        BuildAdmission.UNKNOWN -> "Build admission: Unknown"
+                        BuildAdmission.ANNOUNCED -> context.getString(R.string.cf_wow_build_announced)
+                        BuildAdmission.NOT_ANNOUNCED -> context.getString(R.string.cf_wow_build_not_announced)
+                        BuildAdmission.UNKNOWN -> context.getString(R.string.cf_wow_build_admission_unknown)
                     }
-                    else -> "Build admission: Last known data (not current)"
+                    else -> context.getString(R.string.cf_wow_build_last_known)
                 },
                 fontSize = 12.sp,
                 color = WowMuted,
             )
-            Text("Login: ${feed?.login?.let { if (it) "Available" else "Unavailable" } ?: "Unknown"}", fontSize = 12.sp, color = Color(0xFFE2E8F0))
-            Text("World: ${feed?.world?.let { if (it) "Available" else "Unavailable" } ?: "Unknown"}", fontSize = 12.sp, color = Color(0xFFE2E8F0))
-            Text("Maintenance: ${feed?.maintenance?.let { if (it) "Yes" else "No" } ?: "Unknown"}", fontSize = 12.sp, color = Color(0xFFE2E8F0))
+            Text(context.getString(R.string.cf_wow_login_status, stateText(context, feed?.login)), fontSize = 12.sp, color = Color(0xFFE2E8F0))
+            Text(context.getString(R.string.cf_wow_world_status, stateText(context, feed?.world)), fontSize = 12.sp, color = Color(0xFFE2E8F0))
+            Text(context.getString(R.string.cf_wow_maintenance, when (feed?.maintenance) { true -> context.getString(R.string.cf_wow_yes); false -> context.getString(R.string.cf_wow_no); null -> context.getString(R.string.cf_wow_unknown) }), fontSize = 12.sp, color = Color(0xFFE2E8F0))
             feed?.message?.let { Text(it, fontSize = 12.sp, color = WowMuted) }
-            Text("Published: ${feed?.updated?.let(::displayDate) ?: "Unknown"}", fontSize = 10.sp, color = WowSubtle)
-            Text("Last checked: ${snapshot?.checkedAt?.let(::displayDate) ?: "Never"}", fontSize = 10.sp, color = WowSubtle)
+            Text(context.getString(R.string.cf_wow_published, feed?.updated?.let(::displayDate) ?: context.getString(R.string.cf_wow_unknown)), fontSize = 10.sp, color = WowSubtle)
+            Text(context.getString(R.string.cf_wow_last_checked, snapshot?.checkedAt?.let(::displayDate) ?: context.getString(R.string.cf_wow_never)), fontSize = 10.sp, color = WowSubtle)
             if (feed?.clientBuilds != null) {
-                TextButton(onClick = { showBuilds = !showBuilds }) { Text(if (showBuilds) "Hide announced builds" else "Show announced builds") }
-                if (showBuilds) Text("Announced builds: ${feed.clientBuilds.joinToString()}", fontSize = 11.sp, color = WowMuted)
+                TextButton(onClick = { showBuilds = !showBuilds }) { Text(context.getString(if (showBuilds) R.string.cf_wow_hide_builds else R.string.cf_wow_show_builds)) }
+                if (showBuilds) Text(context.getString(R.string.cf_wow_announced_builds, feed.clientBuilds.joinToString()), fontSize = 11.sp, color = WowMuted)
             }
             Row {
-                TextButton(onClick = onRefresh, enabled = !refreshing) { Text(if (refreshing) "Refreshing…" else "Update status") }
+                TextButton(onClick = onRefresh, enabled = !refreshing) { Text(context.getString(if (refreshing) R.string.cf_wow_refreshing else R.string.cf_wow_update_status)) }
                 Spacer(Modifier.width(8.dp))
-                Text(if (isCurrent) "Current" else if (snapshot != null) "Not current" else "Unavailable", fontSize = 10.sp, color = WowSubtle)
+                Text(context.getString(if (isCurrent) R.string.cf_wow_current else if (snapshot != null) R.string.cf_wow_not_current else R.string.cf_wow_unavailable), fontSize = 10.sp, color = WowSubtle)
             }
         }
     }
+}
+
+private fun stateText(context: android.content.Context, state: Boolean?): String = when (state) {
+    true -> context.getString(R.string.cf_wow_available)
+    false -> context.getString(R.string.cf_wow_unavailable)
+    null -> context.getString(R.string.cf_wow_unknown)
 }
 
 private fun displayDate(epochMillis: Long): String = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z")

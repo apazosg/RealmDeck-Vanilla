@@ -39,7 +39,7 @@ object Net {
         try {
             downloadHttp.newCall(Request.Builder().url(url).build()).execute().use { rsp ->
                 check(rsp.isSuccessful) { "HTTP ${rsp.code}" }
-                val body = rsp.body ?: error("empty body")
+                val body = rsp.body ?: error(LocaleHelper.localize("empty body", "respuesta vacía"))
                 val total = body.contentLength()
                 tmp.outputStream().use { out ->
                     val input = body.byteStream()
@@ -56,7 +56,7 @@ object Net {
                 }
                 if (total > 0 && tmp.length() != total) {
                     tmp.delete()
-                    error("incomplete download")
+                    error(LocaleHelper.localize("incomplete download", "descarga incompleta"))
                 }
                 if (!tmp.renameTo(dest)) {
                     tmp.copyTo(dest, overwrite = true)
@@ -83,7 +83,10 @@ object Net {
             } catch (e2: Exception) {
                 dest.delete()
                 throw IOException(
-                    "Failed to download $fileName. Please check your network connection or try a VPN.",
+                    LocaleHelper.localize(
+                        "Failed to download $fileName. Please check your network connection or try a VPN.",
+                        "No se pudo descargar $fileName. Comprueba tu conexión de red o prueba con una VPN.",
+                    ),
                     e2,
                 )
             }

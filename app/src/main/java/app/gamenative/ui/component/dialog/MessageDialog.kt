@@ -23,6 +23,7 @@ import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
 import app.gamenative.ui.theme.PluviaTheme
+import app.gamenative.utils.LocaleHelper
 
 @Composable
 fun MessageDialog(
@@ -31,8 +32,8 @@ fun MessageDialog(
     onConfirmClick: (() -> Unit)? = null,
     onDismissClick: (() -> Unit)? = null,
     onActionClick: (() -> Unit)? = null,
-    confirmBtnText: String = "Confirm",
-    dismissBtnText: String = "Dismiss",
+    confirmBtnText: String = LocaleHelper.localize("Confirm", "Confirmar"),
+    dismissBtnText: String = LocaleHelper.localize("Dismiss", "Descartar"),
     actionBtnText: String? = null,
     icon: ImageVector? = null,
     title: String? = null,

@@ -668,7 +668,9 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
             tearDownScanout();
         }
         xServerView.queueEvent(this::updateScene);
-        final String msg = mode ? "Native Rendering+ Enabled" : "Native Rendering+ Disabled";
+        final String msg = mode
+                ? app.gamenative.utils.LocaleHelper.INSTANCE.localize("Native Rendering+ Enabled", "Renderizado nativo+ activado")
+                : app.gamenative.utils.LocaleHelper.INSTANCE.localize("Native Rendering+ Disabled", "Renderizado nativo+ desactivado");
         xServerView.post(() -> Toast.makeText(xServerView.getContext(), msg, Toast.LENGTH_SHORT).show());
     }
 

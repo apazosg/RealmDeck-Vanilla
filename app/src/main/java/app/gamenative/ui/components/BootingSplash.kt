@@ -12,19 +12,24 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,8 +44,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -48,15 +56,13 @@ import androidx.compose.ui.unit.sp
 import app.gamenative.PluviaApp
 import app.gamenative.R
 import app.gamenative.events.AndroidEvent
-import app.gamenative.ui.theme.BrandGradient
 import app.gamenative.ui.theme.PluviaTheme
-import app.gamenative.ui.theme.WowBackgroundGradient
 import app.gamenative.ui.theme.WowGold
 
 @Composable
 fun BootingSplash(
     visible: Boolean = true,
-    text: String = "Initializing...",
+    text: String = stringResource(R.string.cf_game_initializing),
     progress: Float = -1f,
     onAbort: (() -> Unit)? = null,
 ) {
@@ -123,31 +129,52 @@ fun BootingSplash(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(WowBackgroundGradient)),
+                .background(Color(0xFF0C1115)),
             contentAlignment = Alignment.Center,
         ) {
+            Image(
+                painter = painterResource(R.drawable.classic_forever_background),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+            )
+            Box(
+                modifier = Modifier.fillMaxSize().background(
+                    Brush.horizontalGradient(listOf(Color(0xD9000000), Color(0x66000000), Color(0x99000000))),
+                ),
+            )
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.padding(horizontal = 32.dp),
             ) {
                 Spacer(modifier = Modifier.weight(0.4f))
 
-                Text(
-                    text = "World of Warcraft",
-                    style = MaterialTheme.typography.displaySmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 32.sp,
-                        letterSpacing = 2.sp,
-                        shadow = Shadow(
-                            color = Color(0xFFC7AF8E).copy(alpha = 0.6f),
-                            offset = Offset(0f, 0f),
-                            blurRadius = 20f,
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Shield,
+                        contentDescription = null,
+                        tint = WowGold,
+                        modifier = Modifier.size(30.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "CLASSIC FOREVER",
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 32.sp,
+                            letterSpacing = 2.sp,
+                            shadow = Shadow(
+                                color = Color(0xFFC7AF8E).copy(alpha = 0.6f),
+                                offset = Offset(0f, 0f),
+                                blurRadius = 20f,
+                            ),
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color(0xFFF5E296), Color(0xFFE5C158), Color(0xFFC7AF8E)),
+                            ),
                         ),
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(Color(0xFFF5E296), Color(0xFFE5C158), Color(0xFFC7AF8E)),
-                        ),
-                    ),
-                )
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(28.dp))
 
@@ -174,7 +201,7 @@ fun BootingSplash(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
-                    text = "Press Start + Select + L2 + R2 to return to setup screen",
+                    text = stringResource(R.string.cf_game_return_to_setup_hint),
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 11.sp,
                         letterSpacing = 1.sp,
@@ -227,7 +254,7 @@ private fun ProgressBar(
                 .clip(RoundedCornerShape(2.dp))
                 .background(
                     Brush.horizontalGradient(
-                        colors = BrandGradient,
+                        colors = listOf(Color(0xFFC69A48), WowGold, Color(0xFFFFE1A0)),
                     ),
                 ),
         )

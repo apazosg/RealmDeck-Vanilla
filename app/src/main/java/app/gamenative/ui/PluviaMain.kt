@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -187,7 +188,11 @@ fun PluviaMain(
                 // reset system ui visibility based on user preference
                 // TODO: add option for user to set
                 // reset available orientations
-                PluviaApp.events.emit(AndroidEvent.SetAllowedOrientation(EnumSet.of(Orientation.UNSPECIFIED)))
+                PluviaApp.events.emit(
+                    AndroidEvent.SetAllowedOrientation(
+                        EnumSet.of(Orientation.LANDSCAPE, Orientation.REVERSE_LANDSCAPE),
+                    ),
+                )
             }
             // find out if back is available
             hasBack = navController.previousBackStackEntry?.destination?.route != null
@@ -294,7 +299,7 @@ fun PluviaMain(
             Box(modifier = Modifier.zIndex(10f)) {
                 BootingSplash(
                     visible = state.showBootingSplash || initialSplash,
-                    text = if (state.showBootingSplash) state.bootingSplashText else "Booting into World of Warcraft...",
+                    text = if (state.showBootingSplash) state.bootingSplashText else stringResource(R.string.cf_game_booting_into_wow),
                     onAbort = {
                         initialSplash = false
                         preLaunchJob?.cancel()
@@ -471,7 +476,7 @@ fun preLaunchApp(
         try {
             val imageFsArchive = "imagefs_bionic.txz"
             if (!File(context.filesDir, imageFsArchive).exists() && context.assets.list("")?.contains(imageFsArchive) != true) {
-                setLoadingMessage("Downloading first-time files")
+                setLoadingMessage(context.getString(R.string.cf_game_downloading_first_time_files))
                 Net.fetchFileWithFallback(imageFsArchive, File(context.filesDir, imageFsArchive), setLoadingProgress)
             }
         } catch (e: Exception) {

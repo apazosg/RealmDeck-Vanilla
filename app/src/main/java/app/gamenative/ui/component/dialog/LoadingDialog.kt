@@ -16,6 +16,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import app.gamenative.ui.theme.PluviaTheme
+import app.gamenative.utils.LocaleHelper
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -28,7 +29,7 @@ fun LoadingDialog(
     visible: Boolean,
     onDismissRequest: () -> Unit = {},
     progress: Float,
-    message: String = "Loading...",
+    message: String = LocaleHelper.localize("Loading...", "Cargando..."),
 ) {
     when {
         visible -> {

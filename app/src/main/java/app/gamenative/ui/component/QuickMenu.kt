@@ -556,7 +556,7 @@ fun QuickMenu(
                                     coroutineScope.launch { toolsScrollState.scrollTo(0) }
                                 },
                             ) {
-                                Text("Login CF")
+                                Text(stringResource(R.string.cf_game_login_cf))
                             }
                             QuickMenuCloseButton(onClick = onDismiss)
                         }
@@ -1333,7 +1333,7 @@ private fun LsfgQuickMenuTab(
         ) {
             listOf(0, 2, 3, 4).forEach { value ->
                 QuickMenuChoiceChip(
-                    text = if (value == 0) "Off" else "${value}x",
+                    text = if (value == 0) stringResource(R.string.cf_game_off) else "${value}x",
                     selected = multiplier == value || (value == 0 && multiplier < 2),
                     accentColor = accentColor,
                     onClick = { onMultiplierChanged(value) },
@@ -1390,7 +1390,10 @@ private fun LsfgQuickMenuTab(
                     modifier = Modifier.padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf("mailbox" to "Mailbox", "fifo" to "FIFO").forEach { (value, label) ->
+                    listOf(
+                        "mailbox" to stringResource(R.string.cf_game_mailbox),
+                        "fifo" to "FIFO",
+                    ).forEach { (value, label) ->
                         QuickMenuChoiceChip(
                             text = label,
                             selected = presentMode == value,

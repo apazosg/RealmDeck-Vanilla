@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.Inflater
 import timber.log.Timber
+import app.gamenative.utils.LocaleHelper
 
 object WowClientDownloader {
     const val FLAVOR_DIR = "_forever_"
@@ -148,9 +149,9 @@ object WowClientDownloader {
      * are streamed from the CDN by the game client while playing.
      */
     fun install(gameRoot: File, onStatus: (String) -> Unit) {
-        onStatus("Checking the latest World of Warcraft build...")
-        val target = fetchRemote() ?: throw IOException("Couldn't reach Blizzard's patch server. Check your connection.")
-        check(target.remoteBuildConfig.isNotBlank()) { "Blizzard's patch server returned no build" }
+        onStatus(localize("Checking the latest World of Warcraft build...", "Comprobando la última versión de World of Warcraft..."))
+        val target = fetchRemote() ?: throw IOException(localize("Couldn't reach Blizzard's patch server. Check your connection.", "No se pudo conectar con el servidor de parches de Blizzard. Comprueba tu conexión."))
+        check(target.remoteBuildConfig.isNotBlank()) { localize("Blizzard's patch server returned no build", "El servidor de parches de Blizzard no devolvió ninguna build") }
         listOf("Data/data", "Data/indices", "Data/config").forEach { File(gameRoot, it).mkdirs() }
         seedResidency(gameRoot)
         updateGame(gameRoot, target, onStatus)
@@ -170,7 +171,7 @@ object WowClientDownloader {
             hosts = target.remoteCdnHosts.ifEmpty { DEFAULT_CDN_HOSTS },
             path = target.remoteCdnPath.ifEmpty { DEFAULT_CDN_PATH },
         )
-        onStatus("Fetching build ${target.remoteVersion} manifest...")
+        onStatus(localize("Fetching build ${target.remoteVersion} manifest...", "Obteniendo el manifiesto de la build ${target.remoteVersion}..."))
         val buildConfigRaw = cdn.require("config", target.remoteBuildConfig)
         val cdnConfigRaw = target.remoteCdnConfig.takeIf { it.isNotBlank() }?.let { cdn.require("config", it) }
 
@@ -187,18 +188,18 @@ object WowClientDownloader {
             onStatus = onStatus,
         )
 
-        onStatus("Updating build information...")
+        onStatus(localize("Updating build information...", "Actualizando la información de la build..."))
         upsertBuildInfo(File(gameRoot, BUILD_INFO), target)
     }
 
     fun download(gameRoot: File, onStatus: (String) -> Unit) {
         val row = activeBuild(File(gameRoot, BUILD_INFO))
-        check(row["Product"] == TARGET_PRODUCT) { "Incompatible game product: ${row["Product"]}. Expected $TARGET_PRODUCT." }
+        check(row["Product"] == TARGET_PRODUCT) { localize("Incompatible game product: ${row["Product"]}. Expected $TARGET_PRODUCT.", "Producto de juego incompatible: ${row["Product"]}. Se esperaba $TARGET_PRODUCT.") }
         val latest = checkVersion(gameRoot)
         if (latest != null && latest.remoteBuildConfig.isNotBlank()) return updateGame(gameRoot, latest, onStatus)
 
         val cdn = Cdn(hosts = splitHosts(row.getValue("CDN Hosts")), path = row.getValue("CDN Path"))
-        onStatus("Reading build ${row["Version"].orEmpty()} manifest...")
+        onStatus(localize("Reading build ${row["Version"].orEmpty()} manifest...", "Leyendo el manifiesto de la build ${row["Version"].orEmpty()}..."))
         syncClient(
             gameRoot = gameRoot,
             cdn = cdn,
@@ -218,18 +219,18 @@ object WowClientDownloader {
         onStatus: (String) -> Unit,
     ) {
         val files = parseInstall(blteDecode(cdn.require("data", buildConfig.getValue("install")[1]))).filter { it.isClientBinary() }
-        check(files.isNotEmpty()) { "No Windows ARM64 client files in this build" }
+        check(files.isNotEmpty()) { localize("No Windows ARM64 client files in this build", "Esta build no contiene archivos de cliente Windows ARM64") }
 
         val clientDir = File(gameRoot, FLAVOR_DIR)
         val pending = files.filter { md5Hex(File(clientDir, it.relativePath)) != it.ckey }
         if (pending.isEmpty()) return
 
-        onStatus("Looking up client files...")
+        onStatus(localize("Looking up client files...", "Buscando archivos del cliente..."))
         val ekeys = EncodingLookup(cdn, buildConfig.getValue("encoding")[1]).find(pending.map { it.ckey }.toSet())
         pending.forEachIndexed { index, entry ->
-            onStatus("Downloading ${entry.name} (${index + 1}/${pending.size})...")
-            val ekey = ekeys[entry.ckey] ?: throw IOException("${entry.name} is missing from the encoding table")
-            val encoded = cdn.fetch("data", ekey) ?: archives.value?.read(ekey) ?: throw IOException("${entry.name} not found on the CDN")
+            onStatus(localize("Downloading ${entry.name} (${index + 1}/${pending.size})...", "Descargando ${entry.name} (${index + 1}/${pending.size})..."))
+            val ekey = ekeys[entry.ckey] ?: throw IOException(localize("${entry.name} is missing from the encoding table", "Falta ${entry.name} en la tabla de codificación"))
+            val encoded = cdn.fetch("data", ekey) ?: archives.value?.read(ekey) ?: throw IOException(localize("${entry.name} not found on the CDN", "No se encontró ${entry.name} en la CDN"))
             writeVerified(File(clientDir, entry.relativePath), entry, encoded)
         }
     }
@@ -241,10 +242,10 @@ object WowClientDownloader {
         DigestOutputStream(temp.outputStream().buffered(), digest).use { blteDecode(encoded, it) }
         if (hex(digest.digest(), 0, 16) != entry.ckey) {
             temp.delete()
-            throw IOException("Checksum mismatch for ${entry.name}")
+            throw IOException(localize("Checksum mismatch for ${entry.name}", "Error de suma de comprobación para ${entry.name}"))
         }
         dest.delete()
-        check(temp.renameTo(dest)) { "Could not write ${dest.path}" }
+        check(temp.renameTo(dest)) { localize("Could not write ${dest.path}", "No se pudo escribir ${dest.path}") }
     }
 
     private fun saveConfig(gameRoot: File, key: String, bytes: ByteArray) =
@@ -261,7 +262,8 @@ object WowClientDownloader {
             missing.map { hash ->
                 pool.submit {
                     cdn.fetch("data", "$hash.index")?.let { writeAtomically(File(gameRoot, "Data/indices/$hash.index"), it) }
-                    onStatus("Syncing archive indexes (${done.incrementAndGet()}/${missing.size})...")
+                    val completed = done.incrementAndGet()
+                    onStatus(localize("Syncing archive indexes ($completed/${missing.size})...", "Sincronizando índices de archivos ($completed/${missing.size})..."))
                 }
             }.forEach { it.get() }
         } catch (e: ExecutionException) {
@@ -276,7 +278,7 @@ object WowClientDownloader {
         val temp = File(dest.parentFile, "${dest.name}.download")
         temp.writeBytes(bytes)
         dest.delete()
-        check(temp.renameTo(dest)) { "Could not write ${dest.path}" }
+        check(temp.renameTo(dest)) { localize("Could not write ${dest.path}", "No se pudo escribir ${dest.path}") }
     }
 
     /**
@@ -331,7 +333,7 @@ object WowClientDownloader {
     }
 
     private class Cdn(val hosts: List<String>, val path: String) {
-        fun require(kind: String, key: String) = fetch(kind, key) ?: throw IOException("CDN is missing $kind/$key")
+        fun require(kind: String, key: String) = fetch(kind, key) ?: throw IOException(localize("CDN is missing $kind/$key", "Falta $kind/$key en la CDN"))
 
         fun fetch(kind: String, key: String, range: LongRange? = null): ByteArray? {
             var failure: IOException? = null
@@ -346,7 +348,7 @@ object WowClientDownloader {
                         when {
                             response.isSuccessful -> return response.body!!.bytes()
                             response.code == 403 || response.code == 404 -> missing = true
-                            else -> failure = IOException("HTTP ${response.code} from $host")
+                            else -> failure = IOException(localize("HTTP ${response.code} from $host", "HTTP ${response.code} desde $host"))
                         }
                     }
                 } catch (e: IOException) {
@@ -354,7 +356,7 @@ object WowClientDownloader {
                 }
             }
             if (missing) return null
-            throw failure ?: IOException("No CDN hosts in $BUILD_INFO")
+            throw failure ?: IOException(localize("No CDN hosts in $BUILD_INFO", "No hay servidores CDN en $BUILD_INFO"))
         }
     }
 
@@ -410,7 +412,7 @@ object WowClientDownloader {
         }
 
         private fun fetchEncoded(offset: Long, size: Int) =
-            cdn.fetch("data", ekey, offset until offset + size) ?: throw IOException("Encoding file missing")
+            cdn.fetch("data", ekey, offset until offset + size) ?: throw IOException(localize("Encoding file missing", "Falta el archivo de codificación"))
 
         fun find(wanted: Set<String>): Map<String, String> {
             val header = ByteBuffer.wrap(read(0, 22))
@@ -474,13 +476,13 @@ object WowClientDownloader {
         }
 
     private fun activeBuild(buildInfo: File): Map<String, String> {
-        check(buildInfo.isFile) { "Missing $BUILD_INFO in ${buildInfo.parent}" }
+        check(buildInfo.isFile) { localize("Missing $BUILD_INFO in ${buildInfo.parent}", "Falta $BUILD_INFO en ${buildInfo.parent}") }
         val rows = parsePsv(buildInfo.readText())
         return rows.firstOrNull { it["Product"] == TARGET_PRODUCT && it["Active"] == "1" }
             ?: rows.firstOrNull { it["Product"] == TARGET_PRODUCT }
             ?: rows.firstOrNull { it["Active"] == "1" }
             ?: rows.firstOrNull()
-            ?: throw IllegalStateException("No build in $BUILD_INFO")
+            ?: throw IllegalStateException(localize("No build in $BUILD_INFO", "No hay ninguna build en $BUILD_INFO"))
     }
 
     private fun parsePsv(text: String): List<Map<String, String>> {
@@ -499,7 +501,7 @@ object WowClientDownloader {
         }
 
     private fun parseInstall(data: ByteArray): List<InstallEntry> {
-        check(data[0] == 'I'.code.toByte() && data[1] == 'N'.code.toByte()) { "Bad install manifest" }
+        check(data[0] == 'I'.code.toByte() && data[1] == 'N'.code.toByte()) { localize("Bad install manifest", "Manifiesto de instalación no válido") }
         val buffer = ByteBuffer.wrap(data)
         val hashSize = data[3].toInt()
         val tagCount = buffer.getShort(4).toInt() and 0xFFFF
@@ -529,7 +531,7 @@ object WowClientDownloader {
     private fun blteDecode(data: ByteArray) = ByteArrayOutputStream(data.size).also { blteDecode(data, it) }.toByteArray()
 
     private fun blteDecode(data: ByteArray, out: OutputStream) {
-        check(String(data, 0, 4) == "BLTE") { "Not BLTE data" }
+        check(String(data, 0, 4) == "BLTE") { localize("Not BLTE data", "Los datos no son BLTE") }
         val buffer = ByteBuffer.wrap(data)
         val headerSize = buffer.getInt(4)
         if (headerSize == 0) {
@@ -551,7 +553,7 @@ object WowClientDownloader {
             'N' -> body
             'Z' -> inflate(body)
             'F' -> blteDecode(body)
-            else -> throw IOException("Unsupported BLTE chunk mode ${chunk[0].toInt().toChar()}")
+            else -> throw IOException(localize("Unsupported BLTE chunk mode ${chunk[0].toInt().toChar()}", "Modo de fragmento BLTE no admitido: ${chunk[0].toInt().toChar()}"))
         }
     }
 
@@ -563,7 +565,7 @@ object WowClientDownloader {
         try {
             while (!inflater.finished()) {
                 val n = inflater.inflate(buffer)
-                if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) throw IOException("Truncated zlib chunk")
+                if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) throw IOException(localize("Truncated zlib chunk", "Fragmento zlib truncado"))
                 out.write(buffer, 0, n)
             }
         } finally {
@@ -598,3 +600,5 @@ object WowClientDownloader {
 
     private val HEX = "0123456789abcdef".toCharArray()
 }
+
+private fun localize(english: String, spanish: String): String = LocaleHelper.localize(english, spanish)

@@ -1,0 +1,20 @@
+<resources>
+    <string name="cf_game_login_cf">Login CF</string>
+    <string name="cf_game_drag_to_move">Drag to move</string>
+    <string name="cf_game_add">Add</string>
+    <string name="cf_game_edit">Edit</string>
+    <string name="cf_game_delete">Delete</string>
+    <string name="cf_game_copy_from">Copy From</string>
+    <string name="cf_game_save">Save</string>
+    <string name="cf_game_close">Close</string>
+    <string name="cf_game_controller_slots">Controller slots</string>
+    <string name="cf_game_connected_controllers">Connected controllers</string>
+    <string name="cf_game_none_detected">None detected</string>
+    <string name="cf_game_booting_into_wow">Booting into World of Warcraft...</string>
+    <string name="cf_game_downloading_first_time_files">Downloading first-time files</string>
+    <string name="cf_game_mailbox">Mailbox</string>
+    <string name="cf_game_off">Off</string>
+    <string name="cf_game_initializing">Initializing...</string>
+    <string name="cf_game_return_to_setup_hint">Press Start + Select + L2 + R2 to return to setup screen</string>
+    <string name="cf_game_dropdown_arrow">Dropdown arrow</string>
+</resources>

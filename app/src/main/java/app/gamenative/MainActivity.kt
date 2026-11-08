@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Color.TRANSPARENT
 import android.hardware.input.InputManager
 import android.os.Build
@@ -74,11 +75,9 @@ class MainActivity : ComponentActivity() {
     private var desiredSystemUiVisible: Boolean = false
 
     override fun attachBaseContext(newBase: Context) {
-        // Initialize PrefManager to read language setting
         PrefManager.init(newBase)
 
-        // Apply the saved language preference before creating the activity
-        val languageCode = PrefManager.appLanguage
+        val languageCode = if (Resources.getSystem().configuration.locales[0].language == "es") "es" else "en"
         val context = LocaleHelper.applyLanguage(newBase, languageCode)
         super.attachBaseContext(context)
     }

@@ -2,12 +2,13 @@ package app.gamenative.ui.component.dialog.state
 
 import androidx.compose.runtime.saveable.mapSaver
 import app.gamenative.ui.enums.DialogType
+import app.gamenative.utils.LocaleHelper
 
 data class MessageDialogState(
     val visible: Boolean,
     val type: DialogType = DialogType.NONE,
-    val confirmBtnText: String = "Confirm",
-    val dismissBtnText: String = "Dismiss",
+    val confirmBtnText: String = LocaleHelper.localize("Confirm", "Confirmar"),
+    val dismissBtnText: String = LocaleHelper.localize("Dismiss", "Descartar"),
     val actionBtnText: String? = null,
     val title: String? = null,
     val message: String? = null,

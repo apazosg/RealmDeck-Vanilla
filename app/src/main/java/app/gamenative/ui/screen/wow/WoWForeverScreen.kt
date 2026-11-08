@@ -1,6 +1,8 @@
 package app.gamenative.ui.screen.wow
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -10,6 +12,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +29,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,9 +37,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -42,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.gamenative.BuildConfig
+import app.gamenative.R
 import app.gamenative.PluviaApp
 import app.gamenative.events.AndroidEvent
 import app.gamenative.ui.screen.wow.WowClientDownloader.BUILD_INFO
@@ -114,6 +123,7 @@ fun WoWForeverScreen(
     var isCheckingVersion by remember { mutableStateOf(false) }
     val classicStatusStore = remember(context) { ClassicForeverStatusStore(context) }
     var classicStatus by remember { mutableStateOf<ClassicForeverStatusSnapshot?>(null) }
+    var statusClock by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var classicLocalBuild by remember { mutableStateOf<String?>(null) }
     var classicBuildRevision by remember { mutableIntStateOf(0) }
     var isRefreshingClassicStatus by remember { mutableStateOf(false) }
@@ -128,6 +138,8 @@ fun WoWForeverScreen(
     var pendingInstallPermission by remember { mutableStateOf(false) }
     var downloadedApk by remember { mutableStateOf<File?>(null) }
     var showUpgradeDialog by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
 
     suspend fun fetchAppUpdate(): AppUpdater.Release? {
         val release = AppUpdater.check()
@@ -171,7 +183,7 @@ fun WoWForeverScreen(
                 installOrRequestPermission(apk)
             } catch (e: Exception) {
                 Timber.e(e, "Error downloading app update")
-                errorMessage = "App update download failed: ${e.message}"
+                errorMessage = context.getString(R.string.cf_launcher_app_download_failed, e.message ?: "")
                 isDownloadingAppUpdate = false
             }
         }
@@ -227,6 +239,15 @@ fun WoWForeverScreen(
         }
     }
 
+    LaunchedEffect(classicStatus) {
+        statusClock = System.currentTimeMillis()
+        while (classicStatus?.isCurrent(statusClock) == true) {
+            val expiry = classicStatus?.currentUntil() ?: break
+            delay((expiry - statusClock + 1).coerceAtLeast(1))
+            statusClock = System.currentTimeMillis()
+        }
+    }
+
     DisposableEffect(classicForever, gamePath) {
         onDispose { classicStatusJob?.cancel() }
     }
@@ -234,7 +255,7 @@ fun WoWForeverScreen(
     fun checkFiles(): Boolean {
         files = GamePath.status(context, gamePath)
         if (files.isWrongGame) {
-            errorMessage = "Incompatible game (${files.products.joinToString()}). WoW Forever requires World of Warcraft Forever ($TARGET_PRODUCT)."
+            errorMessage = context.getString(R.string.cf_launcher_wrong_game, files.products.joinToString(), TARGET_PRODUCT)
         }
         return files.isReady
     }
@@ -261,7 +282,7 @@ fun WoWForeverScreen(
         ForeverPatchWorker.stop()
         BattleNetSignIn.removeLoginFile(File(gamePath))
         errorMessage = null
-        statusText = "Preparing components..."
+        statusText = context.getString(R.string.cf_launcher_preparing)
 
         launchJob = scope.launch {
             try {
@@ -273,7 +294,7 @@ fun WoWForeverScreen(
                 }
                 // Prepare the scanner session; process discovery starts after the explicit login action.
                 if (classicForever) ForeverPatchWorker.start(context, File(gamePath))
-                statusText = "Booting into World of Warcraft..."
+                statusText = context.getString(R.string.cf_launcher_booting)
                 onLaunch(containerId)
             } catch (e: CancellationException) {
                 BattleNetSignIn.removeLoginFile(File(gamePath))
@@ -288,8 +309,8 @@ fun WoWForeverScreen(
                 BattleNetSignIn.removeLoginFile(File(gamePath))
                 ForeverPatchWorker.stop()
                 Timber.e(e, "Error launching WoW Forever")
-                errorMessage = e.message ?: "Launch failed"
-                statusText = "Launch failed"
+                errorMessage = e.message ?: context.getString(R.string.cf_launcher_launch_failed)
+                statusText = context.getString(R.string.cf_launcher_launch_failed)
                 isLaunching = false
             }
         }
@@ -358,12 +379,6 @@ fun WoWForeverScreen(
         onDispose { view.keepScreenOn = false }
     }
 
-    // Progress shows under the cards, which is below the fold on a landscape handheld.
-    val scrollState = rememberScrollState()
-    LaunchedEffect(isUpdating, isLaunching) {
-        if (isUpdating || isLaunching) scrollState.animateScrollTo(scrollState.maxValue)
-    }
-
     fun downloadGameFiles(failure: String, work: (File, (String) -> Unit) -> Unit, onSuccess: () -> Unit) {
         if (isUpdating || isLaunching) return
         if (!files.hasStorageAccess) {
@@ -371,7 +386,7 @@ fun WoWForeverScreen(
             return
         }
         isUpdating = true
-        updateStatusText = "Connecting to Blizzard CDN..."
+        updateStatusText = context.getString(R.string.cf_launcher_connecting)
         errorMessage = null
         scope.launch {
             try {
@@ -391,7 +406,7 @@ fun WoWForeverScreen(
 
     fun performInstall() {
         showUpgradeDialog = false
-        downloadGameFiles("Install failed", WowClientDownloader::install) {
+        downloadGameFiles(context.getString(R.string.cf_launcher_install_failed), WowClientDownloader::install) {
             versionStatus = null
             if (checkFiles()) {
                 checkVersionStatus()
@@ -403,7 +418,7 @@ fun WoWForeverScreen(
 
     fun performUpdate() {
         val target = versionStatus ?: return
-        downloadGameFiles("Update failed", { root, onStatus -> WowClientDownloader.updateGame(root, target, onStatus) }) {
+        downloadGameFiles(context.getString(R.string.cf_launcher_update_failed), { root, onStatus -> WowClientDownloader.updateGame(root, target, onStatus) }) {
             checkFiles()
             versionStatus = target.copy(isOutdated = false, localVersion = target.remoteVersion)
             if (classicForever) refreshClassicStatus()
@@ -447,332 +462,179 @@ fun WoWForeverScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(WowBackgroundGradient))
-            .padding(24.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(scrollState),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(modifier = Modifier.height(20.dp))
-                Text(
-                    text = "WORLD OF WARCRAFT",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Black,
-                    fontFamily = FontFamily.Serif,
-                    letterSpacing = 3.sp,
-                    color = Color(0xFFF0E6D2)
-                )
-                Text(
-                    text = "FOREVER (ARM64 NATIVE)",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp,
-                    color = WowGold
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(text = "${gpu.edition} Edition", fontSize = 11.sp, color = WowSubtle)
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth(0.9f)
-                    .border(1.dp, Color(0xFF2A3C54), RoundedCornerShape(16.dp)),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF131D2E).copy(alpha = 0.85f)),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    SectionTitle("ENVIRONMENT READINESS", WowGold)
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CheckItem(label = if (files.exeExists) "ARM64 Binary ($EXE_NAME)" else "ARM64 Binary (downloads on Play)", ready = files.exeExists)
-                        CheckItem(label = "Game Asset Archives (Data/)", ready = files.dataExists)
-                        CheckItem(
-                            label = when {
-                                files.isWrongGame -> "Install Info ($BUILD_INFO - requires $TARGET_PRODUCT)"
-                                files.isLegacyBeta -> "Install Info ($BUILD_INFO - beta, upgrade required)"
-                                else -> "Install Info ($BUILD_INFO)"
-                            },
-                            ready = files.hasForever,
-                        )
-                        CheckItem(label = "All Files Access Permission", ready = files.hasStorageAccess)
-                        CheckItem(
-                            label = if (hasSavedLogin) "${serverMode.label} Login (Configured)" else "${serverMode.label} Login (Configure below play button)",
-                            ready = hasSavedLogin,
-                        )
-                        appUpdate?.let {
-                            CheckItem(
-                                label = "App Build: v${BuildConfig.VERSION_NAME} (v${it.version} available)",
-                                ready = false,
-                            )
-                        } ?: CheckItem(
-                            label = "App Build: v${BuildConfig.VERSION_NAME}",
-                            ready = true,
-                        )
-                        versionStatus?.let { version ->
-                            CheckItem(
-                                label = if (classicForever) {
-                                    "Official client build ${version.localVersion} (Classic Forever compatibility unverified)"
-                                } else if (version.isOutdated) {
-                                    "Client Build: ${version.localVersion} (Update ${version.remoteVersion} available)"
-                                } else {
-                                    "Client Build: ${version.localVersion} (Up to date)"
-                                },
-                                ready = !version.isOutdated,
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-                    HorizontalDivider(color = Color(0xFF1E2D44))
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text(text = "Target Path: $gamePath", fontSize = 11.sp, color = WowSubtle, maxLines = 2)
-
-                    Row {
-                        OptionMenu("Region: ${region.label}", Icons.Default.Public, GameRegion.entries, region, { it.label }, !isLaunching && !classicForever) {
-                            GameRegion.save(context, it)
-                            region = it
-                        }
-                        OptionMenu("Resolution: ${resolution.label}", Icons.Default.AspectRatio, RenderResolution.entries, resolution, { it.label }, !isLaunching) {
-                            RenderResolution.save(context, it)
-                            resolution = it
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = classicForever, enabled = !isLaunching && !isUpdating, onCheckedChange = { enabled ->
-                            classicForever = enabled
-                            context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putBoolean("classic_forever", enabled).apply()
-                            hasSavedLogin = BattleNetSignIn.load(context, if (enabled) BattleNetSignIn.ServerMode.CLASSIC_FOREVER else BattleNetSignIn.ServerMode.OFFICIAL) != null
-                        })
-                        Column {
-                            Text("Experimental Classic Forever (auth.gpon.com.co)", fontSize = 13.sp, color = Color(0xFFE2E8F0))
-                            Text("Current ARM64 client compatibility is unverified; private server patch is experimental.", fontSize = 10.sp, color = WowMuted)
-                        }
-                    }
-
-                    errorMessage?.let {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(text = "Error: $it", fontSize = 12.sp, color = WowError, fontWeight = FontWeight.Medium)
-                    }
+    val panel = Color(0xD9161A1D)
+    val goldLine = Color(0xFFC69A48)
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF0C1115))) {
+        Box(Modifier.fillMaxSize().padding(top = 40.dp, bottom = 32.dp)) {
+            Image(painterResource(R.drawable.classic_forever_background), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xD9000000), Color.Transparent, Color(0x99000000)))))
+        }
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().height(40.dp).background(Color(0xE8101215)), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).padding(start = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Shield, contentDescription = null, tint = WowGold, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("CLASSIC FOREVER", color = WowGold, fontSize = 16.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
                 }
+                TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/mjVnZdKYX"))) }, modifier = Modifier.height(36.dp)) { Text("DISCORD", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
+                TextButton(onClick = { showSettings = true }, modifier = Modifier.height(36.dp).padding(end = 14.dp)) { Text("⚙ ${stringResource(R.string.cf_launcher_settings).uppercase()}", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
             }
-
-            if (classicForever) {
-                Spacer(modifier = Modifier.height(16.dp))
-                ClassicForeverStatusPanel(
-                    snapshot = classicStatus,
-                    localBuild = classicLocalBuild,
-                    refreshing = isRefreshingClassicStatus,
-                    onRefresh = ::refreshClassicStatus,
-                )
-            }
-
-            if (files.needsInstall && files.hasStorageAccess) {
-                Spacer(modifier = Modifier.height(16.dp))
-                InstallCard(
-                    isUpgrade = files.isLegacyBeta,
-                    gamePath = gamePath,
-                    freeSpaceBytes = remember(gamePath, isUpdating) { GamePath.freeSpaceBytes(gamePath) },
-                    enabled = !isUpdating && !isLaunching,
-                    onChangeLocation = { folderPicker.launch(null) },
-                )
-            }
-
-            versionStatus?.takeIf { it.isOutdated && !files.needsInstall }?.let { version ->
-                Spacer(modifier = Modifier.height(16.dp))
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth(0.9f)
-                        .border(1.dp, Color(0xFFE53E3E).copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF2D1515).copy(alpha = 0.85f)),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Warning, contentDescription = null, tint = WowError, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            SectionTitle("GAME UPDATE REQUIRED", WowError)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = if (classicForever) {
-                                "Blizzard's latest client build is ${version.remoteVersion}; local files are ${version.localVersion}. Classic Forever admission is shown separately and does not select or block this update."
-                            } else {
-                                "Live servers require build ${version.remoteVersion}, but local files are build ${version.localVersion}. Logging in may fail or disconnect at realm selection."
-                            },
-                            fontSize = 12.sp,
-                            color = Color(0xFFFED7D7),
-                            lineHeight = 16.sp
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Tap Update below to download the latest files directly from Blizzard's CDN.",
-                            fontSize = 11.sp,
-                            color = Color(0xFFCBD5E1)
-                        )
-                    }
-                }
-            }
-
-            appUpdate?.let { update ->
-                Spacer(modifier = Modifier.height(16.dp))
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth(0.9f)
-                        .border(1.dp, WowGold.copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E2838).copy(alpha = 0.85f)),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, tint = WowGold, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            SectionTitle("APP UPDATE AVAILABLE (v${update.version})", WowGold)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "A new release is available on GitHub. Tap below to view notes and update.",
-                            fontSize = 12.sp,
-                            color = Color(0xFFCBD5E1),
-                            lineHeight = 16.sp,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        PrimaryButton(
-                            text = when {
-                                isDownloadingAppUpdate -> "DOWNLOADING UPDATE..."
-                                downloadedApk?.exists() == true -> "INSTALL UPDATE (v${update.version})"
-                                else -> "UPDATE APP (v${update.version})"
-                            },
-                            icon = Icons.Default.Refresh,
-                            enabled = !isDownloadingAppUpdate && !isLaunching && !isUpdating,
-                            onClick = {
-                                if (downloadedApk?.exists() == true) {
-                                    performAppUpdate()
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) {
+                val compact = maxHeight < 560.dp || maxWidth < 760.dp
+                val mainPanelWidth = (maxWidth * if (compact) 0.52f else 0.58f).coerceAtMost(if (compact) 390.dp else 480.dp)
+                val quickPanelWidth = (maxWidth * 0.25f).coerceAtMost(if (compact) 190.dp else 210.dp)
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Bottom) {
+                    if (compact) {
+                        Column(Modifier.width(mainPanelWidth), verticalArrangement = Arrangement.Center) {
+                            Text(stringResource(R.string.cf_launcher_adventure), color = Color(0xFFFFF0D0), fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 21.sp, maxLines = 1)
+                            Spacer(Modifier.height(5.dp))
+                            Row(Modifier.fillMaxWidth().height(36.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val fresh = classicForever && classicStatus?.isCurrent(statusClock) == true
+                                val statusLabel = if (!classicForever) {
+                                    if (files.isReady) context.getString(R.string.cf_launcher_ready) else context.getString(R.string.cf_launcher_attention)
                                 } else {
-                                    showAppUpdateDialog = true
+                                    val feed = classicStatus?.takeIf { it.isCurrent(statusClock) }?.feed
+                                    when {
+                                        feed == null -> context.getString(R.string.cf_launcher_unconfirmed)
+                                        feed.maintenance == true -> context.getString(R.string.cf_launcher_maintenance)
+                                        feed.login == true && feed.world == true -> context.getString(R.string.cf_launcher_online)
+                                        feed.login == false || feed.world == false -> context.getString(R.string.cf_launcher_offline)
+                                        else -> context.getString(R.string.cf_launcher_unconfirmed)
+                                    }
                                 }
-                            },
-                        )
+                                Row(Modifier.weight(1f).fillMaxHeight().border(1.dp, goldLine, RoundedCornerShape(4.dp)).background(panel).then(if (classicForever) Modifier.clickable { refreshClassicStatus() } else Modifier).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                         Text(statusLabel, color = if (fresh && classicStatus?.feed?.let { it.login == true && it.world == true } == true) Color(0xFF85D54A) else Color(0xFFE4D5B8), fontSize = 10.sp, maxLines = 1)
+                                        if (isUpdating) Text(updateStatusText, color = WowGold, fontSize = 9.sp, maxLines = 1)
+                                        else if (isLaunching) Text(statusText, color = WowGold, fontSize = 9.sp, maxLines = 1)
+                                        else errorMessage?.let { Text(it, color = WowError, fontSize = 9.sp, maxLines = 1) }
+                                    }
+                                    if (classicForever) Text(if (isRefreshingClassicStatus) "…" else "↻", color = WowGold, fontSize = 14.sp)
+                                }
+                                Row(Modifier.weight(1f).fillMaxHeight().border(1.dp, goldLine, RoundedCornerShape(4.dp)).background(panel).clickable { showLoginDialog = true }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Key, contentDescription = null, tint = WowGold, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(stringResource(if (hasSavedLogin) R.string.cf_launcher_update_account else R.string.cf_launcher_setup_account), color = Color(0xFFF1E7D5), fontSize = 10.sp, maxLines = 2, lineHeight = 12.sp)
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Button(onClick = { when { !files.hasStorageAccess -> StorageUtils.requestManageExternalStoragePermission(context); files.needsInstall -> performInstall(); versionStatus?.isOutdated == true -> performUpdate(); else -> launchGame() } }, enabled = !isLaunching && !isUpdating && (!files.hasStorageAccess || files.needsInstall || !files.isWrongGame), modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = WowBronze), shape = RoundedCornerShape(5.dp)) {
+                                    Icon(if (files.needsInstall) Icons.Default.Download else Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(stringResource(when { !files.hasStorageAccess -> R.string.cf_launcher_allow_files; files.needsInstall -> if (files.isLegacyBeta) R.string.cf_launcher_update_client else R.string.cf_launcher_install_game; versionStatus?.isOutdated == true -> R.string.cf_launcher_update_game; else -> R.string.cf_launcher_play }), fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 11.sp)
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.width(122.dp).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), shape = RoundedCornerShape(5.dp)) { Text(stringResource(R.string.cf_launcher_game_files), color = WowGold, fontSize = 10.sp, maxLines = 1) }
+                            }
+                            if (versionStatus?.isOutdated == true && !files.needsInstall) {
+                                TextButton(onClick = ::launchGame, enabled = canPlay, modifier = Modifier.fillMaxWidth().height(30.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                    Text(stringResource(if (classicForever) R.string.cf_launcher_play_current else R.string.cf_launcher_launch_without_update), color = WowGold, fontSize = 10.sp)
+                                }
+                            }
+                             Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
+                                 Text(stringResource(R.string.cf_launcher_server, serverMode.label), Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp, maxLines = 1)
+                             }
+                            if (isUpdating) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = WowGold)
+                        }
+                        Column(Modifier.width(quickPanelWidth).align(Alignment.Bottom)) {
+                            QuickConfiguration(panel, goldLine, resolution, context, !isLaunching) { resolution = it }
+                        }
+                    } else {
+                    Column(Modifier.width(mainPanelWidth).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
+                        Text(stringResource(R.string.cf_launcher_world_of_warcraft), color = WowGold, fontFamily = FontFamily.Serif, letterSpacing = 2.sp, fontSize = 12.sp)
+                        Text(stringResource(R.string.cf_launcher_adventure), color = Color(0xFFFFF0D0), fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 28.sp, maxLines = 1)
+                        Text(stringResource(R.string.cf_launcher_return_azeroth), color = Color(0xFFF1E7D5), fontFamily = FontFamily.Serif, fontSize = 14.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Row(Modifier.fillMaxWidth(0.88f).height(36.dp).border(1.dp, goldLine, RoundedCornerShape(4.dp)).background(panel).then(if (classicForever) Modifier.clickable { refreshClassicStatus() } else Modifier).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val feed = classicStatus?.takeIf { classicForever && it.isCurrent(statusClock) }?.feed
+                            val status = if (!classicForever) {
+                                if (files.isReady) context.getString(R.string.cf_launcher_ready) else context.getString(R.string.cf_launcher_attention)
+                            } else when {
+                                feed == null -> context.getString(R.string.cf_launcher_unconfirmed)
+                                feed.maintenance == true -> context.getString(R.string.cf_launcher_maintenance)
+                                feed.login == true && feed.world == true -> context.getString(R.string.cf_launcher_online)
+                                feed.login == false || feed.world == false -> context.getString(R.string.cf_launcher_offline)
+                                else -> context.getString(R.string.cf_launcher_unconfirmed)
+                            }
+                            Text("●  $status", Modifier.weight(1f), color = if (classicForever && feed?.let { it.login == true && it.world == true } == true) Color(0xFF85D54A) else Color(0xFFE4D5B8), fontSize = 11.sp, maxLines = 1)
+                            if (classicForever) Text(stringResource(if (isRefreshingClassicStatus) R.string.cf_launcher_checking else R.string.cf_launcher_check_status), color = WowGold, fontSize = 10.sp)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(0.82f).height(36.dp).border(1.dp, goldLine, RoundedCornerShape(5.dp)).background(panel).clickable { showLoginDialog = true }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Key, contentDescription = null, tint = WowGold, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("${stringResource(R.string.cf_launcher_account_server, serverMode.label)}\n${stringResource(if (hasSavedLogin) R.string.cf_launcher_update_access else R.string.cf_launcher_setup_access)}", Modifier.weight(1f), color = Color(0xFFF1E7D5), fontSize = 11.sp, lineHeight = 13.sp)
+                            Text("›", color = WowGold, fontSize = 18.sp)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Button(onClick = { when { !files.hasStorageAccess -> StorageUtils.requestManageExternalStoragePermission(context); files.needsInstall -> performInstall(); versionStatus?.isOutdated == true -> performUpdate(); else -> launchGame() } }, enabled = !isLaunching && !isUpdating && (!files.hasStorageAccess || files.needsInstall || !files.isWrongGame), modifier = Modifier.weight(1f).height(40.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = WowBronze), shape = RoundedCornerShape(5.dp)) {
+                                Icon(if (files.needsInstall) Icons.Default.Download else Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isLaunching) statusText else stringResource(when { isUpdating -> R.string.cf_launcher_updating; !files.hasStorageAccess -> R.string.cf_launcher_allow_files; files.needsInstall -> if (files.isLegacyBeta) R.string.cf_launcher_update_client else R.string.cf_launcher_install_game; versionStatus?.isOutdated == true -> R.string.cf_launcher_update_game; else -> R.string.cf_launcher_play }), fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 11.sp)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.width(122.dp).height(40.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), shape = RoundedCornerShape(5.dp)) { Text(stringResource(R.string.cf_launcher_game_files), color = WowGold, fontSize = 10.sp) }
+                        }
+                        if (versionStatus?.isOutdated == true && !files.needsInstall) {
+                            TextButton(onClick = ::launchGame, enabled = canPlay, modifier = Modifier.height(30.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                Text(stringResource(if (classicForever) R.string.cf_launcher_play_current else R.string.cf_launcher_launch_without_update), color = WowGold, fontSize = 10.sp)
+                            }
+                        }
+                         Row(verticalAlignment = Alignment.CenterVertically) {
+                             Text(stringResource(R.string.cf_launcher_selected, serverMode.label), color = Color(0xFFE9DCC6), fontSize = 10.sp)
+                         }
+                        if (isLaunching || isUpdating) LinearProgressIndicator(Modifier.fillMaxWidth(0.8f), color = WowGold)
+                        if (isUpdating) Text(updateStatusText, color = WowGold, fontSize = 11.sp, maxLines = 2)
+                        errorMessage?.let { Text(it, color = WowError, fontSize = 11.sp, maxLines = 2) }
                     }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                if (isLaunching || isUpdating || (isCheckingVersion && WoWLauncherState.shouldAutoLaunch)) {
-                    CircularProgressIndicator(color = WowGold, modifier = Modifier.size(36.dp))
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = when {
-                            isUpdating -> updateStatusText
-                            isLaunching -> statusText
-                            else -> "Checking for game updates..."
-                        },
-                        fontSize = 13.sp,
-                        color = Color(0xFFE2E8F0),
-                        textAlign = TextAlign.Center
-                    )
-                } else {
-                    when {
-                        !files.hasStorageAccess -> PrimaryButton(
-                            text = "GRANT STORAGE PERMISSION",
-                            icon = Icons.Default.FolderOpen,
-                            enabled = !isLaunching && !isUpdating,
-                            onClick = { StorageUtils.requestManageExternalStoragePermission(context) },
-                        )
-                        files.needsInstall -> {
-                            PrimaryButton(
-                                text = if (files.isLegacyBeta) "UPGRADE TO FULL RELEASE" else "DOWNLOAD & INSTALL",
-                                icon = Icons.Default.Download,
-                                enabled = !isLaunching && !isUpdating,
-                                onClick = ::performInstall,
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedButton(
-                                onClick = { folderPicker.launch(null) },
-                                modifier = Modifier.fillMaxWidth(0.85f).height(48.dp),
-                                shape = RoundedCornerShape(14.dp),
-                            ) {
-                                Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(20.dp), tint = WowGold)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text("LOCATE EXISTING FILES", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = WowGold)
-                            }
-                        }
-                        versionStatus?.isOutdated == true -> {
-                            PrimaryButton(
-                                text = "UPDATE TO ${versionStatus?.remoteVersion}",
-                                icon = Icons.Default.Refresh,
-                                enabled = canPlay,
-                                onClick = ::performUpdate,
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedButton(
-                                onClick = ::launchGame,
-                                enabled = canPlay,
-                                modifier = Modifier.fillMaxWidth(0.85f).height(48.dp),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Text(text = if (classicForever) "PLAY WITH CURRENT CLIENT" else "LAUNCH ANYWAY (OUTDATED)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = WowError)
-                            }
-                        }
-                        else -> PrimaryButton(
-                            text = if (files.isWrongGame) "WOW FOREVER REQUIRED" else "PLAY WORLD OF WARCRAFT",
-                            icon = Icons.Default.PlayArrow,
-                            enabled = canPlay,
-                            onClick = ::launchGame,
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        LinkButton("Refresh Status", Icons.Default.Refresh) {
-                            checkFiles()
-                            checkVersionStatus()
-                            checkAppUpdate()
-                        }
-                        if (!files.needsInstall) {
-                            LinkButton("Change Location", Icons.Default.FolderOpen) { folderPicker.launch(null) }
-                        }
-                        LinkButton(
-                            text = if (hasSavedLogin) "Update ${serverMode.label} Login" else "Configure ${serverMode.label} Login",
-                            icon = Icons.Default.Key,
-                        ) {
-                            showLoginDialog = true
-                        }
-                        if (hasSavedLogin) {
-                            LinkButton("Forget Saved Login", Icons.Default.Delete) {
-                                BattleNetSignIn.forget(context, serverMode)
-                                BattleNetSignIn.removeLoginFile(File(gamePath))
-                                hasSavedLogin = false
-                            }
+                        Column(Modifier.width(quickPanelWidth)) {
+                            QuickConfiguration(panel, goldLine, resolution, context, !isLaunching) { resolution = it }
                         }
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth().height(32.dp).background(Color(0xE8101215)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.cf_launcher_app_version, BuildConfig.VERSION_NAME), Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp)
+                TextButton(onClick = { showDiagnostics = true }, modifier = Modifier.height(30.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("ⓘ  ${stringResource(R.string.cf_launcher_diagnostics)}", color = Color(0xFFF1E7D5), fontSize = 11.sp) }
+            }
         }
     }
+
+    if (showSettings) AlertDialog(onDismissRequest = { showSettings = false }, title = { Text(stringResource(R.string.cf_launcher_settings), color = WowGold) }, text = {
+        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.cf_launcher_server_title), color = WowGold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(classicForever, enabled = !isLaunching && !isUpdating, onClick = { classicForever = true; context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putBoolean("classic_forever", true).apply(); hasSavedLogin = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.CLASSIC_FOREVER) != null })
+                Text(stringResource(R.string.cf_launcher_classic_forever), color = Color.White)
+                RadioButton(!classicForever, enabled = !isLaunching && !isUpdating, onClick = { classicForever = false; context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putBoolean("classic_forever", false).apply(); hasSavedLogin = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.OFFICIAL) != null })
+                Text(stringResource(R.string.cf_launcher_official), color = Color.White)
+            }
+            OptionMenu(stringResource(R.string.cf_launcher_region, region.localizedLabel(context)), Icons.Default.Public, GameRegion.entries, region, { it.localizedLabel(context) }, !isLaunching && !classicForever) { GameRegion.save(context, it); region = it }
+            Text(stringResource(R.string.cf_launcher_path, gamePath), color = Color.White, fontSize = 12.sp)
+            TextButton(onClick = { checkFiles(); checkVersionStatus(); checkAppUpdate(); if (classicForever) refreshClassicStatus() }) { Text(stringResource(R.string.cf_launcher_refresh_status), color = WowGold) }
+            if (hasSavedLogin) TextButton(onClick = { BattleNetSignIn.forget(context, serverMode); BattleNetSignIn.removeLoginFile(File(gamePath)); hasSavedLogin = false }) { Text(stringResource(R.string.cf_launcher_forget_login), color = WowGold) }
+        }
+    }, confirmButton = { TextButton(onClick = { showSettings = false }) { Text(stringResource(R.string.cf_launcher_close)) } })
+
+    if (showDiagnostics) AlertDialog(onDismissRequest = { showDiagnostics = false }, title = { Text(stringResource(R.string.cf_launcher_diagnostic_title), color = WowGold) }, text = {
+        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            if (classicForever) ClassicForeverStatusPanel(classicStatus, classicLocalBuild, isRefreshingClassicStatus, ::refreshClassicStatus)
+            CheckItem(if (files.exeExists) context.getString(R.string.cf_launcher_arm64_binary, EXE_NAME) else context.getString(R.string.cf_launcher_arm64_play), files.exeExists)
+            CheckItem(stringResource(R.string.cf_launcher_game_assets), files.dataExists)
+            CheckItem(stringResource(R.string.cf_launcher_install_info, BUILD_INFO), files.hasForever)
+            CheckItem(stringResource(R.string.cf_launcher_storage_permission), files.hasStorageAccess)
+            CheckItem(stringResource(R.string.cf_launcher_login, serverMode.label), hasSavedLogin)
+            Text(stringResource(R.string.cf_launcher_build_gpu, gamePath, BuildConfig.VERSION_NAME, gpu.edition), color = Color.White, fontSize = 12.sp)
+            versionStatus?.let { Text(stringResource(R.string.cf_launcher_client_versions, it.localVersion, it.remoteVersion, if (it.isOutdated) context.getString(R.string.cf_launcher_update_available_suffix) else ""), color = Color.White) }
+            appUpdate?.let { Text(stringResource(R.string.cf_launcher_app_update_available, it.version), color = WowGold) }
+            if (files.needsInstall && files.hasStorageAccess) InstallCard(files.isLegacyBeta, gamePath, GamePath.freeSpaceBytes(gamePath), !isUpdating && !isLaunching) { folderPicker.launch(null) }
+            if (versionStatus?.isOutdated == true && !files.needsInstall) TextButton(onClick = ::performUpdate, enabled = canPlay) { Text(stringResource(R.string.cf_launcher_update_client), color = WowGold) }
+            appUpdate?.let { TextButton(onClick = { showAppUpdateDialog = true }) { Text(stringResource(R.string.cf_launcher_update_app), color = WowGold) } }
+            errorMessage?.let { Text(it, color = WowError) }
+        }
+    }, confirmButton = { TextButton(onClick = { showDiagnostics = false }) { Text(stringResource(R.string.cf_launcher_close)) } })
 
     if (showLoginDialog) {
         BattleNetCredentialDialog(
@@ -789,13 +651,10 @@ fun WoWForeverScreen(
     if (showUpgradeDialog) {
         AlertDialog(
             onDismissRequest = { showUpgradeDialog = false },
-            title = { Text(text = "WoW Forever Has Launched", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = WowGold) },
+            title = { Text(text = stringResource(R.string.cf_launcher_upgrade_title), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = WowGold) },
             text = {
                 Text(
-                    text = "Blizzard has moved WoW Forever from beta to its full release, and the beta client in this folder " +
-                        "is being retired.\n\nThe full release lives in a new $FLAVOR_DIR folder next to Data/. Upgrading reuses " +
-                        "the game data you already have, so only the new ARM64 client downloads (about 100 MB).\n\n" +
-                        "Already copied the full release from a PC? Choose that folder instead.",
+                    text = stringResource(R.string.cf_launcher_upgrade_body, FLAVOR_DIR),
                     fontSize = 13.sp,
                     color = Color(0xFFE2E8F0),
                     lineHeight = 18.sp,
@@ -807,7 +666,7 @@ fun WoWForeverScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = WowBronze, contentColor = Color.White),
                     shape = RoundedCornerShape(10.dp),
                 ) {
-                    Text("UPGRADE NOW", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.cf_launcher_upgrade_now), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -816,10 +675,10 @@ fun WoWForeverScreen(
                         showUpgradeDialog = false
                         folderPicker.launch(null)
                     }) {
-                        Text("CHOOSE FOLDER", color = WowMuted)
+                        Text(stringResource(R.string.cf_launcher_choose_folder), color = WowMuted)
                     }
                     TextButton(onClick = { showUpgradeDialog = false }) {
-                        Text("LATER", color = WowMuted)
+                        Text(stringResource(R.string.cf_launcher_later), color = WowMuted)
                     }
                 }
             },
@@ -831,10 +690,10 @@ fun WoWForeverScreen(
     if (showStoragePermissionDialog) {
         AlertDialog(
             onDismissRequest = { showStoragePermissionDialog = false },
-            title = { Text(text = "Storage Permission Required", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = WowGold) },
+            title = { Text(text = stringResource(R.string.cf_launcher_storage_title), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = WowGold) },
             text = {
                 Text(
-                    text = "Android requires 'All files access' for WoW Forever to read and update game files in this directory.\n\nPlease enable 'Allow access to manage all files' on the next screen.",
+                    text = stringResource(R.string.cf_launcher_storage_body),
                     fontSize = 13.sp,
                     color = Color(0xFFE2E8F0),
                     lineHeight = 18.sp
@@ -849,12 +708,12 @@ fun WoWForeverScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = WowBronze, contentColor = Color.White),
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text("OPEN SETTINGS", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.cf_launcher_open_settings), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showStoragePermissionDialog = false }) {
-                    Text("CANCEL", color = WowMuted)
+                    Text(stringResource(R.string.cf_launcher_cancel), color = WowMuted)
                 }
             },
             containerColor = Color(0xFF1B2838),
@@ -870,7 +729,7 @@ fun WoWForeverScreen(
                 },
                 title = {
                     Text(
-                        text = "App Update Available (v${update.version})",
+                        text = stringResource(R.string.cf_launcher_app_update_title, update.version),
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp,
                         color = WowGold,
@@ -893,7 +752,7 @@ fun WoWForeverScreen(
                         }
                         if (isDownloadingAppUpdate) {
                             Text(
-                                text = "Downloading: ${(appUpdateProgress * 100).toInt()}%",
+                                text = stringResource(R.string.cf_launcher_downloading, (appUpdateProgress * 100).toInt()),
                                 fontSize = 12.sp,
                                 color = WowGold,
                                 fontWeight = FontWeight.Bold,
@@ -916,9 +775,9 @@ fun WoWForeverScreen(
                     ) {
                         Text(
                             text = when {
-                                isDownloadingAppUpdate -> "DOWNLOADING..."
-                                downloadedApk?.exists() == true -> "INSTALL NOW"
-                                else -> "UPDATE NOW"
+                                isDownloadingAppUpdate -> context.getString(R.string.cf_launcher_downloading_caps)
+                                downloadedApk?.exists() == true -> context.getString(R.string.cf_launcher_install_now)
+                                else -> context.getString(R.string.cf_launcher_update_now)
                             },
                             fontWeight = FontWeight.Bold,
                         )
@@ -927,7 +786,7 @@ fun WoWForeverScreen(
                 dismissButton = {
                     if (!isDownloadingAppUpdate) {
                         TextButton(onClick = { showAppUpdateDialog = false }) {
-                            Text("LATER", color = WowMuted)
+                            Text(stringResource(R.string.cf_launcher_later), color = WowMuted)
                         }
                     }
                 },
@@ -942,7 +801,7 @@ fun WoWForeverScreen(
             onDismissRequest = { showAppUpdatePermissionDialog = false },
             title = {
                 Text(
-                    text = "Install Permission Required",
+                    text = stringResource(R.string.cf_launcher_install_permission_title),
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp,
                     color = WowGold,
@@ -950,7 +809,7 @@ fun WoWForeverScreen(
             },
             text = {
                 Text(
-                    text = "Android requires permission to install apps from WoW Forever.\n\nPlease enable 'Allow from this source' on the next screen.",
+                    text = stringResource(R.string.cf_launcher_install_permission_body),
                     fontSize = 13.sp,
                     color = Color(0xFFE2E8F0),
                     lineHeight = 18.sp,
@@ -966,12 +825,12 @@ fun WoWForeverScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = WowBronze, contentColor = Color.White),
                     shape = RoundedCornerShape(10.dp),
                 ) {
-                    Text("OPEN SETTINGS", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.cf_launcher_open_settings), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAppUpdatePermissionDialog = false }) {
-                    Text("CANCEL", color = WowMuted)
+                    Text(stringResource(R.string.cf_launcher_cancel), color = WowMuted)
                 }
             },
             containerColor = Color(0xFF1B2838),
@@ -1004,6 +863,15 @@ enum class GameRegion(val label: String) {
         private fun of(portal: String) = entries.firstOrNull { it.name.equals(portal, ignoreCase = true) }
     }
 }
+
+private fun GameRegion.localizedLabel(context: Context): String = context.getString(
+    when (this) {
+        GameRegion.US -> R.string.cf_launcher_americas
+        GameRegion.EU -> R.string.cf_launcher_europe
+        GameRegion.KR -> R.string.cf_launcher_korea
+        GameRegion.TW -> R.string.cf_launcher_taiwan
+    },
+)
 
 /** The 16:9 render budget, before it's reshaped to the window's aspect ratio. Defaults to the GPU profile's size. */
 enum class RenderResolution(val size: String, val label: String) {
@@ -1088,6 +956,28 @@ object GamePath {
 }
 
 @Composable
+private fun QuickConfiguration(
+    panel: Color,
+    goldLine: Color,
+    resolution: RenderResolution,
+    context: Context,
+    enabled: Boolean,
+    onResolutionChanged: (RenderResolution) -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().border(1.dp, goldLine, RoundedCornerShape(5.dp)).background(panel).padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(stringResource(R.string.cf_launcher_quick_config), color = WowGold, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
+        HorizontalDivider(color = goldLine)
+        OptionMenu(stringResource(R.string.cf_launcher_resolution, resolution.label), Icons.Default.AspectRatio, RenderResolution.entries, resolution, { it.label }, enabled) {
+            RenderResolution.save(context, it)
+            onResolutionChanged(it)
+        }
+    }
+}
+
+@Composable
 private fun InstallCard(isUpgrade: Boolean, gamePath: String, freeSpaceBytes: Long, enabled: Boolean, onChangeLocation: () -> Unit) {
     Card(
         modifier = Modifier
@@ -1100,16 +990,14 @@ private fun InstallCard(isUpgrade: Boolean, gamePath: String, freeSpaceBytes: Lo
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Download, contentDescription = null, tint = WowGold, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                SectionTitle(if (isUpgrade) "WOW FOREVER HAS LAUNCHED" else "INSTALL WORLD OF WARCRAFT", WowGold)
+                SectionTitle(if (isUpgrade) stringResource(R.string.cf_launcher_upgrade_card) else stringResource(R.string.cf_launcher_install_title), WowGold)
             }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = if (isUpgrade) {
-                    "This folder has the Forever beta, which Blizzard is retiring. Upgrade to install the full release into " +
-                        "$FLAVOR_DIR/. Your existing game data is reused, so only the new client downloads (about 100 MB)."
+                    stringResource(R.string.cf_launcher_upgrade_description, FLAVOR_DIR)
                 } else {
-                    "Downloads the ARM64 game client and archive indexes (about 250 MB) from Blizzard's CDN. The rest of the " +
-                        "game streams in as you play and can grow past 50 GB, so pick a location with room to spare."
+                    stringResource(R.string.cf_launcher_install_description)
                 },
                 fontSize = 12.sp,
                 color = Color(0xFFCBD5E1),
@@ -1117,14 +1005,14 @@ private fun InstallCard(isUpgrade: Boolean, gamePath: String, freeSpaceBytes: Lo
             )
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "Install location: $gamePath (${"%.1f".format(freeSpaceBytes / 1e9)} GB free)",
+                text = stringResource(R.string.cf_launcher_install_location, gamePath, freeSpaceBytes / 1e9),
                 fontSize = 11.sp,
                 color = WowSubtle,
             )
             if (!isUpgrade) {
-                LinkButton("Change Install Location", Icons.Default.FolderOpen, enabled = enabled, onClick = onChangeLocation)
+                LinkButton(stringResource(R.string.cf_launcher_change_location), Icons.Default.FolderOpen, enabled = enabled, onClick = onChangeLocation)
                 Text(
-                    text = "Already copied the game from a PC? Use Locate Existing Files below.",
+                    text = stringResource(R.string.cf_launcher_locate_existing),
                     fontSize = 11.sp,
                     color = WowSubtle,
                 )
@@ -1155,10 +1043,10 @@ private fun PrimaryButton(text: String, icon: ImageVector, enabled: Boolean, onC
 
 @Composable
 private fun LinkButton(text: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
-    TextButton(onClick = onClick, enabled = enabled) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = WowMuted)
+    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.height(32.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp), tint = WowMuted)
         Spacer(modifier = Modifier.width(6.dp))
-        Text(text, fontSize = 12.sp, color = WowMuted)
+        Text(text, fontSize = 10.sp, color = WowMuted)
     }
 }
 
@@ -1251,26 +1139,26 @@ private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, scr
     BattleNetSignIn.removeLoginFileOrThrow(gameRoot)
     installBundledComponents(context, gpu, onStatus)
 
-    check(File(gameRoot, BUILD_INFO).exists()) { "Missing $BUILD_INFO in $gameRoot. Copy it from your WoW install." }
+    check(File(gameRoot, BUILD_INFO).exists()) { context.getString(R.string.cf_launcher_missing_build_info, BUILD_INFO, gameRoot.absolutePath) }
     try {
         ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context))
         if (classicForever) {
             val contract = File(context.filesDir, "forever/contract.json")
             contract.parentFile?.mkdirs()
-            require(!java.nio.file.Files.isSymbolicLink(contract.toPath())) { "Unsafe Classic Forever contract path." }
+            require(!java.nio.file.Files.isSymbolicLink(contract.toPath())) { context.getString(R.string.cf_launcher_unsafe_contract_path) }
             val temporary = File.createTempFile("forever-contract-", ".tmp", contract.parentFile)
             context.assets.open("forever/contract.json").use { input -> temporary.outputStream().use(input::copyTo) }
             try {
                 java.nio.file.Files.move(temporary.toPath(), contract.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             } catch (e: Exception) {
                 temporary.delete()
-                throw IllegalStateException("Couldn't install the Classic Forever contract.", e)
+                throw IllegalStateException(context.getString(R.string.cf_launcher_install_contract_failed), e)
             }
             // Fail before credentials are staged or the game is started if native patching is unavailable.
             try {
                 com.wowforever.launcher.ForeverPatchBridge
             } catch (e: LinkageError) {
-                throw IllegalStateException("Classic Forever patch support is unavailable in this app build.", e)
+                throw IllegalStateException(context.getString(R.string.cf_launcher_patch_unavailable), e)
             }
             ensureClassicForeverConfig(gameRoot, screenSize)
         }
@@ -1291,25 +1179,25 @@ private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, scr
         try {
             WowClientDownloader.download(gameRoot, onStatus)
         } catch (e: Exception) {
-            if (!arm64Exe.exists()) throw IllegalStateException("Couldn't download $EXE_NAME: ${e.message}", e)
+            if (!arm64Exe.exists()) throw IllegalStateException(context.getString(R.string.cf_launcher_download_client_failed, EXE_NAME, e.message ?: ""), e)
             Timber.w(e, "Client update check failed, launching the existing $EXE_NAME")
         }
     }
 
-    onStatus("Configuring ${gpu.label} container...")
+    onStatus(context.getString(R.string.cf_launcher_configuring_container, gpu.label))
     val containerManager = ContainerManager(context)
     val config = containerConfig(context, gameRoot, gpu, screenSize).apply {
         put("execArgs", if (classicForever) "-d3d11 ${classicForeverConfigArgs()}" else "-d3d11")
     }
     val container = containerManager.getContainerById(CONTAINER_ID)
     if (container == null) {
-        onStatus("Creating prefix environment (first boot)...")
+        onStatus(context.getString(R.string.cf_launcher_create_prefix))
         containerManager.createContainer(CONTAINER_ID, config)
     } else {
         container.loadData(config)
         container.saveData()
     }
-    check(containerManager.hasContainer(CONTAINER_ID)) { "Container creation failed. Check system storage and logs." }
+    check(containerManager.hasContainer(CONTAINER_ID)) { context.getString(R.string.cf_launcher_container_failed) }
     return CONTAINER_ID
 }
 
@@ -1430,7 +1318,9 @@ internal const val CLASSIC_FOREVER_STARTUP_BUDGET_NANOS = 10 * 60_000_000_000L
 internal fun ensureClassicForeverConfig(root: File, screenSize: String) {
     val classic = File(root, "$FLAVOR_DIR/WTF/ClassicForever.wtf")
     classic.parentFile?.mkdirs()
-    require(!java.nio.file.Files.isSymbolicLink(classic.toPath())) { "Unsafe Classic Forever config path." }
+    require(!java.nio.file.Files.isSymbolicLink(classic.toPath())) {
+        app.gamenative.utils.LocaleHelper.localize("Unsafe Classic Forever config path.", "La ruta de configuración de Classic Forever no es segura.")
+    }
     if (!classic.exists()) {
         val defaults = CONFIG_DEFAULTS.filterKeys { it != "agentUID" }
         classic.writeText(defaults.entries.joinToString("\n") { (key, value) -> "SET $key $value" } + "\n")
@@ -1545,9 +1435,9 @@ private object ForeverPatchWorker {
                     complete,
                 )
                 if (phase == "inspect" || phase == "apply") {
-                    ClassicForeverPatchDebug.add(session.debugId, "$phase result: $status; error=$errorKind; readBytes=${count("readBytes")}; readErrors=${count("readErrors")}; complete=$complete")
+                    ClassicForeverPatchDebug.add(session.debugId, context.getString(R.string.cf_launcher_phase_result, phase, status, errorKind, count("readBytes"), count("readErrors"), complete))
                 } else if (phase == "find") {
-                    ClassicForeverPatchDebug.add(session.debugId, "process discovery: $status")
+                    ClassicForeverPatchDebug.add(session.debugId, context.getString(R.string.cf_launcher_process_discovery, status))
                 }
             }
             fun nativeOperation(operation: ClassicForeverPatchDebug.Operation, call: () -> String): JSONObject {
@@ -1571,18 +1461,18 @@ private object ForeverPatchWorker {
                     // Preserve login diagnostics after the explicit login action; discovery does not depend on Glue.
                     loginSignal.poll()
                     if (target != null && !isSameProcessAlive(target!!.first, target!!.second)) {
-                        if (!patched) report("Classic Forever game process exited before patch verification.")
+                        if (!patched) report(context.getString(R.string.cf_launcher_patch_process_exit))
                         return@Thread
                     }
                     if (!patched && classicForeverStartupBudgetExpired(session.scanRequestedAtNanos.get(), System.nanoTime())) {
-                        report("Classic Forever process discovery and memory scan timed out within 10 minutes of scan request; no patch was applied.")
+                        report(context.getString(R.string.cf_launcher_patch_timeout))
                         return@Thread
                     }
                     val identity = target
                     if (identity == null) {
                         val attempt = ++scanAttempt
                         val elapsed = (System.nanoTime() - session.scanRequestedAtNanos.get()).coerceAtLeast(0L) / 1_000_000L
-                        val scanText = "Process discovery START #$attempt after scan request +${elapsed} ms"
+                        val scanText = context.getString(R.string.cf_launcher_scan_start, attempt, elapsed)
                         ClassicForeverPatchDebug.add(session.debugId, scanText)
                         Timber.i("ClassicForever %s", scanText)
                         val found = nativeOperation(ClassicForeverPatchDebug.Operation.FIND) {
@@ -1593,7 +1483,7 @@ private object ForeverPatchWorker {
                             "INCOMPLETE" -> Unit
                             "NOT_FOUND" -> {
                                 if (found.has("errorKind")) {
-                                    report("Classic Forever discovery rejected the executable; no patch was applied."); return@Thread
+                                    report(context.getString(R.string.cf_launcher_patch_discovery_rejected)); return@Thread
                                 }
                             }
                             "VALIDATED" -> {
@@ -1607,18 +1497,18 @@ private object ForeverPatchWorker {
                                           session.processReady = true
                                           ClassicForeverPatchDebug.setScanReady(session.debugId)
                                           ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.SEARCHING)
-                                          ClassicForeverPatchDebug.add(session.debugId, "Game process found; compatible memory store not yet validated")
+                                          ClassicForeverPatchDebug.add(session.debugId, context.getString(R.string.cf_launcher_process_found))
                                          continue
                                      }
                                 }
                             }
-                            else -> { report("Classic Forever discovery failed; no patch was applied."); return@Thread }
+                            else -> { report(context.getString(R.string.cf_launcher_patch_discovery_failed)); return@Thread }
                         }
                     } else {
                         val (pid, ticks) = identity
                         val inspectAttempt = ++scanAttempt
                         val inspectElapsed = (System.nanoTime() - session.scanRequestedAtNanos.get()).coerceAtLeast(0L) / 1_000_000L
-                        val inspectStart = "Inspect START #$inspectAttempt after scan request +${inspectElapsed} ms"
+                        val inspectStart = context.getString(R.string.cf_launcher_inspect_start, inspectAttempt, inspectElapsed)
                         ClassicForeverPatchDebug.add(session.debugId, inspectStart)
                         Timber.i("ClassicForever %s", inspectStart)
                         val inspected = nativeOperation(ClassicForeverPatchDebug.Operation.INSPECT) {
@@ -1627,24 +1517,24 @@ private object ForeverPatchWorker {
                         logNativeResult("inspect", inspected)
                         val status = inspected.optString("status", "ERROR")
                         if (patched && status !in setOf("VALIDATED", "ALREADY_PATCHED")) {
-                            report("Classic Forever patch is no longer verified ($status).")
+                            report(context.getString(R.string.cf_launcher_patch_not_verified, status))
                             return@Thread
                         }
                         if (classicForeverMayApply(status, active === session && !session.cancelled.get(), isSameProcessAlive(pid, ticks))) {
                             if (!patched || status != "ALREADY_PATCHED") {
                                 ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.STORE_FOUND)
                             }
-                            ClassicForeverPatchDebug.add(session.debugId, "Compatible memory store validated ($status)")
+                            ClassicForeverPatchDebug.add(session.debugId, context.getString(R.string.cf_launcher_store_validated, status))
                             val applyAttempt = ++scanAttempt
                             val applyElapsed = (System.nanoTime() - session.scanRequestedAtNanos.get()).coerceAtLeast(0L) / 1_000_000L
-                            val applyStart = "Applying START #$applyAttempt after scan request +${applyElapsed} ms"
+                            val applyStart = context.getString(R.string.cf_launcher_apply_start, applyAttempt, applyElapsed)
                             if (!patched || status != "ALREADY_PATCHED") {
                                 ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.APPLYING)
                             }
                             ClassicForeverPatchDebug.add(session.debugId, applyStart)
                             Timber.i("ClassicForever %s", applyStart)
                             if (!patched && classicForeverStartupBudgetExpired(session.scanRequestedAtNanos.get(), System.nanoTime())) {
-                                report("Classic Forever patch inspection timed out within 10 minutes of scan request.")
+                                report(context.getString(R.string.cf_launcher_patch_inspect_timeout))
                                 return@Thread
                             }
                             val applied = nativeOperation(ClassicForeverPatchDebug.Operation.APPLY) {
@@ -1653,15 +1543,15 @@ private object ForeverPatchWorker {
                             logNativeResult("apply", applied)
                             val appliedStatus = applied.optString("status", "ERROR").takeIf { it in setOf("PATCHED", "ALREADY_PATCHED", "NOT_FOUND", "INCOMPLETE", "REJECTED", "ERROR") } ?: "UNKNOWN"
                             if (appliedStatus !in setOf("PATCHED", "ALREADY_PATCHED")) {
-                                report("Classic Forever patch failed ($appliedStatus); credentials were not logged."); return@Thread
+                                report(context.getString(R.string.cf_launcher_patch_failed, appliedStatus)); return@Thread
                             }
                             if (active !== session || session.cancelled.get() || !isSameProcessAlive(pid, ticks)) return@Thread
                             val firstVerifiedPatch = !patched
                             patched = true
-                            if (firstVerifiedPatch) report("Classic Forever patch verified ($appliedStatus).", ClassicForeverPatchDebug.Phase.PATCHED)
+                            if (firstVerifiedPatch) report(context.getString(R.string.cf_launcher_patch_verified, appliedStatus), ClassicForeverPatchDebug.Phase.PATCHED)
                             else ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.PATCHED)
                         } else if (status !in setOf("INCOMPLETE", "NOT_FOUND")) {
-                            report("Classic Forever patch inspection failed ($status); no patch was applied."); return@Thread
+                            report(context.getString(R.string.cf_launcher_patch_inspect_failed, status)); return@Thread
                         }
                     }
                     if (patched) Thread.sleep(5_000L)
@@ -1670,7 +1560,7 @@ private object ForeverPatchWorker {
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             } catch (e: Exception) {
-                if (active === session && !session.cancelled.get()) { Timber.e("Classic Forever patch worker failed (%s)", e.javaClass.simpleName); ClassicForeverPatchDebug.add(session.debugId, "Worker error: ${e.javaClass.simpleName}"); report("Classic Forever patch worker failed.") }
+                if (active === session && !session.cancelled.get()) { Timber.e("Classic Forever patch worker failed (%s)", e.javaClass.simpleName); ClassicForeverPatchDebug.add(session.debugId, context.getString(R.string.cf_launcher_patch_worker_error, e.javaClass.simpleName)); report(context.getString(R.string.cf_launcher_patch_worker_failed)) }
             } finally {
                 if (active === session && session.cancelled.get()) unregisterEvents(session)
             }
@@ -1731,8 +1621,8 @@ private fun installBundledComponents(context: Context, gpu: GpuProfile, onStatus
 
     val protonDir = File(ImageFs.getSharedProtonDir(context), PROTON_VERSION)
     if (!File(protonDir, "profile.json").exists() || !File(protonDir, "bin/wine").exists()) {
-        onStatus("Extracting Proton 11 ARM64EC (takes ~10s)...")
-        check(extractBundledWcp(context, "$PROTON_VERSION.wcp", protonDir)) { "Failed to extract Proton or graphics components." }
+        onStatus(context.getString(R.string.cf_launcher_extract_proton))
+        check(extractBundledWcp(context, "$PROTON_VERSION.wcp", protonDir)) { context.getString(R.string.cf_launcher_extract_components_failed) }
         File(protonDir, "bin").listFiles()?.forEach {
             it.setExecutable(true, false)
             it.setReadable(true, false)
@@ -1741,7 +1631,7 @@ private fun installBundledComponents(context: Context, gpu: GpuProfile, onStatus
 
     val dxvkDir = File(ContentsManager.getContentTypeDir(context, ContentProfile.ContentType.CONTENT_TYPE_DXVK), DXVK_VERSION)
     if (!File(dxvkDir, "profile.json").exists()) {
-        onStatus("Extracting DXVK ARM64...")
+        onStatus(context.getString(R.string.cf_launcher_extract_dxvk))
         if (!extractBundledWcp(context, "dxvk-$DXVK_VERSION.wcp", dxvkDir)) Timber.e("Failed to extract DXVK")
     }
 
@@ -1753,22 +1643,22 @@ private fun installDriver(context: Context, driverName: String, assetZip: String
     val driverDir = File(context.filesDir, "contents/adrenotools/$driverName")
     if (driverName == WowGraphicsProfile.PANVK_DRIVER) {
         if (!PanvkRuntimeFiles.isValidInstall(driverDir)) {
-            onStatus("Repairing Mali PanVK driver installation...")
+            onStatus(context.getString(R.string.cf_launcher_repair_panvk))
             FileUtils.delete(driverDir)
             driverDir.mkdirs()
             val extracted = try {
                 FileUtils.extractZipFromAssets(context, "bundled_components/$assetZip", driverDir)
             } catch (e: Exception) {
-                throw IllegalStateException("Failed to extract bundled Mali PanVK runtime from $assetZip", e)
+                throw IllegalStateException(context.getString(R.string.cf_launcher_extract_panvk_failed, assetZip), e)
             }
             check(extracted && PanvkRuntimeFiles.isValidInstall(driverDir)) {
-                "Bundled Mali PanVK runtime is missing or invalid: bundled_components/$assetZip"
+                context.getString(R.string.cf_launcher_panvk_invalid, assetZip)
             }
         }
         return
     }
     if (!File(driverDir, "meta.json").exists()) {
-        onStatus("Installing $driverName driver...")
+        onStatus(context.getString(R.string.cf_launcher_install_driver, driverName))
         driverDir.mkdirs()
         if (!FileUtils.extractZipFromAssets(context, "bundled_components/$assetZip", driverDir)) {
             Timber.e("Error extracting driver $driverName from $assetZip")

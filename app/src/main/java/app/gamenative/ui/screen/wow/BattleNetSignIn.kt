@@ -24,6 +24,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.gamenative.Crypto
+import app.gamenative.R
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -121,6 +123,7 @@ fun BattleNetCredentialDialog(
     onDismiss: () -> Unit,
     onConfirm: (BattleNetSignIn.Login) -> Unit,
 ) {
+    val context = LocalContext.current
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val emailFocus = remember { FocusRequester() }
@@ -132,18 +135,18 @@ fun BattleNetCredentialDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("${serverMode.label} login") },
+        title = { Text(context.getString(R.string.cf_wow_login_title, serverMode.label)) },
         text = {
             Column {
                 Text(
-                    "Password encrypted on this device; saved for ${serverMode.label} only." +
-                        if (serverMode == BattleNetSignIn.ServerMode.OFFICIAL) " WoW will attempt autologin on launch." else "",
+                    context.getString(R.string.cf_wow_saved_notice, serverMode.label,
+                        if (serverMode == BattleNetSignIn.ServerMode.OFFICIAL) context.getString(R.string.cf_wow_autologin_notice) else ""),
                 )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
-                    label = { Text(if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) "Username / email" else "Email") },
+                    label = { Text(context.getString(if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) R.string.cf_wow_username_email else R.string.cf_wow_email)) },
                     singleLine = true,
                     modifier = Modifier.focusRequester(emailFocus),
                     keyboardOptions = KeyboardOptions(
@@ -153,7 +156,7 @@ fun BattleNetCredentialDialog(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("Password") },
+                    label = { Text(context.getString(R.string.cf_wow_password)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -164,9 +167,9 @@ fun BattleNetCredentialDialog(
             TextButton(
                 enabled = email.isNotBlank() && password.isNotEmpty(),
                 onClick = { onConfirm(BattleNetSignIn.Login(email.trim(), password)) },
-            ) { Text("Save") }
+            ) { Text(context.getString(R.string.cf_wow_save)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(context.getString(R.string.cf_wow_cancel)) } },
     )
 }
 

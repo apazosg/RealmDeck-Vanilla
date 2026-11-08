@@ -1,6 +1,7 @@
 package app.gamenative.ui.data
 
 import app.gamenative.ui.screen.PluviaScreen
+import app.gamenative.utils.LocaleHelper
 
 data class MainState(
     val resettedScreen: PluviaScreen? = null,
@@ -8,8 +9,8 @@ data class MainState(
     val hasLaunched: Boolean = false,
     val loadingDialogVisible: Boolean = false,
     val loadingDialogProgress: Float = 0F,
-    val loadingDialogMessage: String = "Loading...",
+    val loadingDialogMessage: String = LocaleHelper.localize("Loading...", "Cargando..."),
     val launchedAppId: String = "",
     val showBootingSplash: Boolean = false,
-    val bootingSplashText: String = "Booting...",
+    val bootingSplashText: String = LocaleHelper.localize("Booting...", "Iniciando..."),
 )

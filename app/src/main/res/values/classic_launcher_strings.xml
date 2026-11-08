@@ -1,0 +1,84 @@
+<resources>
+    <string name="cf_launcher_settings">Settings</string>
+    <string name="cf_launcher_diagnostics">Diagnostics</string>
+    <string name="cf_launcher_adventure">Your adventure continues</string>
+    <string name="cf_launcher_ready">Client ready</string>
+    <string name="cf_launcher_attention">Client needs attention</string>
+    <string name="cf_launcher_unconfirmed">Status unconfirmed</string>
+    <string name="cf_launcher_maintenance">Maintenance</string>
+    <string name="cf_launcher_online">Realm online</string>
+    <string name="cf_launcher_offline">Realm offline</string>
+    <string name="cf_launcher_update_account">Update account</string>
+    <string name="cf_launcher_setup_account">Set up account</string>
+    <string name="cf_launcher_allow_files">ALLOW FILE ACCESS</string>
+    <string name="cf_launcher_update_client">UPDATE CLIENT</string>
+    <string name="cf_launcher_install_game">INSTALL GAME</string>
+    <string name="cf_launcher_update_game">UPDATE GAME</string>
+    <string name="cf_launcher_play">PLAY</string>
+    <string name="cf_launcher_game_files">Game files</string>
+    <string name="cf_launcher_play_current">PLAY CURRENT CLIENT</string>
+    <string name="cf_launcher_launch_without_update">LAUNCH WITHOUT UPDATING</string>
+    <string name="cf_launcher_server">Server: %1$s</string>
+    <string name="cf_launcher_world_of_warcraft">WORLD OF WARCRAFT</string>
+    <string name="cf_launcher_return_azeroth">Return to Azeroth with Classic Forever.</string>
+    <string name="cf_launcher_checking">Checking…</string>
+    <string name="cf_launcher_check_status">Check status ↻</string>
+    <string name="cf_launcher_account_server">%1$s account</string>
+    <string name="cf_launcher_update_access">Update login</string>
+    <string name="cf_launcher_setup_access">Set up login</string>
+    <string name="cf_launcher_selected">Selected: %1$s</string>
+    <string name="cf_launcher_app_version">Classic Forever   |   App %1$s</string>
+    <string name="cf_launcher_server_title">Server</string>
+    <string name="cf_launcher_classic_forever">Classic Forever</string>
+    <string name="cf_launcher_official">Official</string>
+    <string name="cf_launcher_region">Region: %1$s</string>
+    <string name="cf_launcher_path">Path: %1$s</string>
+    <string name="cf_launcher_refresh_status">Update and check status</string>
+    <string name="cf_launcher_forget_login">Forget saved login</string>
+    <string name="cf_launcher_close">Close</string>
+    <string name="cf_launcher_arm64_play">ARM64 Binary (downloads on Play)</string>
+    <string name="cf_launcher_game_assets">Game Asset Archives (Data/)</string>
+    <string name="cf_launcher_install_info">Install Info (%1$s)</string>
+    <string name="cf_launcher_storage_permission">All Files Access Permission</string>
+    <string name="cf_launcher_login">%1$s Login</string>
+    <string name="cf_launcher_build_gpu">Path: %1$s\nApp build: %2$s\nGPU: %3$s</string>
+    <string name="cf_launcher_client_versions">Client %1$s / %2$s%3$s</string>
+    <string name="cf_launcher_update_available_suffix"> (update available)</string>
+    <string name="cf_launcher_app_update_available">App update available: %1$s</string>
+    <string name="cf_launcher_update_app">Update app</string>
+    <string name="cf_launcher_upgrade_title">WoW Forever Has Launched</string>
+    <string name="cf_launcher_upgrade_body">Blizzard has moved WoW Forever from beta to its full release, and the beta client in this folder is being retired.\n\nThe full release lives in a new %1$s folder next to Data/. Upgrading reuses the game data you already have, so only the new ARM64 client downloads (about 100 MB).\n\nAlready copied the full release from a PC? Choose that folder instead.</string>
+    <string name="cf_launcher_upgrade_now">UPGRADE NOW</string>
+    <string name="cf_launcher_choose_folder">CHOOSE FOLDER</string>
+    <string name="cf_launcher_later">LATER</string>
+    <string name="cf_launcher_storage_title">Storage Permission Required</string>
+    <string name="cf_launcher_storage_body">Android requires ‘All files access’ for WoW Forever to read and update game files in this directory.\n\nPlease enable ‘Allow access to manage all files’ on the next screen.</string>
+    <string name="cf_launcher_open_settings">OPEN SETTINGS</string>
+    <string name="cf_launcher_cancel">CANCEL</string>
+    <string name="cf_launcher_app_update_title">App Update Available (v%1$s)</string>
+    <string name="cf_launcher_downloading">Downloading: %1$d%%</string>
+    <string name="cf_launcher_downloading_caps">DOWNLOADING...</string>
+    <string name="cf_launcher_install_now">INSTALL NOW</string>
+    <string name="cf_launcher_update_now">UPDATE NOW</string>
+    <string name="cf_launcher_install_permission_title">Install Permission Required</string>
+    <string name="cf_launcher_install_permission_body">Android requires permission to install apps from WoW Forever.\n\nPlease enable ‘Allow from this source’ on the next screen.</string>
+    <string name="cf_launcher_quick_config">QUICK CONFIG.</string>
+    <string name="cf_launcher_resolution">Resolution: %1$s</string>
+    <string name="cf_launcher_upgrade_card">WOW FOREVER HAS LAUNCHED</string>
+    <string name="cf_launcher_install_title">INSTALL WORLD OF WARCRAFT</string>
+    <string name="cf_launcher_upgrade_description">This folder has the Forever beta, which Blizzard is retiring. Upgrade to install the full release into %1$s/. Your existing game data is reused, so only the new client downloads (about 100 MB).</string>
+    <string name="cf_launcher_install_description">Downloads the ARM64 game client and archive indexes (about 250 MB) from Blizzard’s CDN. The rest of the game streams in as you play and can grow past 50 GB, so pick a location with room to spare.</string>
+    <string name="cf_launcher_install_location">Install location: %1$s (%2$.1f GB free)</string>
+    <string name="cf_launcher_change_location">Change Install Location</string>
+    <string name="cf_launcher_locate_existing">Already copied the game from a PC? Use Locate Existing Files below.</string>
+    <string name="cf_launcher_preparing">Preparing components...</string><string name="cf_launcher_booting">Booting into World of Warcraft...</string><string name="cf_launcher_launch_failed">Launch failed</string><string name="cf_launcher_updating">UPDATING…</string>
+    <string name="cf_launcher_wrong_game">Incompatible game (%1$s). WoW Forever requires World of Warcraft Forever (%2$s).</string><string name="cf_launcher_app_download_failed">App update download failed: %1$s</string><string name="cf_launcher_connecting">Connecting to Blizzard CDN...</string><string name="cf_launcher_install_failed">Install failed</string><string name="cf_launcher_update_failed">Update failed</string><string name="cf_launcher_diagnostic_title">Diagnostics</string>
+    <string name="cf_launcher_extract_proton">Extracting Proton 11 ARM64EC (takes ~10s)...</string><string name="cf_launcher_extract_dxvk">Extracting DXVK ARM64...</string><string name="cf_launcher_repair_panvk">Repairing Mali PanVK driver installation...</string><string name="cf_launcher_install_driver">Installing %1$s driver...</string>
+    <string name="cf_launcher_missing_build_info">Missing %1$s in %2$s. Copy it from your WoW install.</string><string name="cf_launcher_install_contract_failed">Couldn’t install the Classic Forever contract.</string><string name="cf_launcher_patch_unavailable">Classic Forever patch support is unavailable in this app build.</string><string name="cf_launcher_download_client_failed">Couldn’t download %1$s: %2$s</string><string name="cf_launcher_configuring_container">Configuring %1$s container...</string><string name="cf_launcher_create_prefix">Creating prefix environment (first boot)...</string><string name="cf_launcher_container_failed">Container creation failed. Check system storage and logs.</string>
+    <string name="cf_launcher_patch_process_exit">Classic Forever game process exited before patch verification.</string><string name="cf_launcher_patch_timeout">Classic Forever process discovery and memory scan timed out within 10 minutes of scan request; no patch was applied.</string><string name="cf_launcher_patch_discovery_rejected">Classic Forever discovery rejected the executable; no patch was applied.</string><string name="cf_launcher_patch_discovery_failed">Classic Forever discovery failed; no patch was applied.</string><string name="cf_launcher_patch_not_verified">Classic Forever patch is no longer verified (%1$s).</string><string name="cf_launcher_patch_inspect_timeout">Classic Forever patch inspection timed out within 10 minutes of scan request.</string><string name="cf_launcher_patch_failed">Classic Forever patch failed (%1$s); credentials were not logged.</string><string name="cf_launcher_patch_verified">Classic Forever patch verified (%1$s).</string><string name="cf_launcher_patch_inspect_failed">Classic Forever patch inspection failed (%1$s); no patch was applied.</string><string name="cf_launcher_patch_worker_failed">Classic Forever patch worker failed.</string>
+    <string name="cf_launcher_patch_worker_error">Worker error: %1$s</string><string name="cf_launcher_process_found">Game process found; compatible memory store not yet validated</string><string name="cf_launcher_store_validated">Compatible memory store validated (%1$s)</string>
+    <string name="cf_launcher_extract_components_failed">Failed to extract Proton or graphics components.</string><string name="cf_launcher_extract_panvk_failed">Failed to extract bundled Mali PanVK runtime from %1$s</string><string name="cf_launcher_panvk_invalid">Bundled Mali PanVK runtime is missing or invalid: bundled_components/%1$s</string>
+    <string name="cf_launcher_americas">Americas</string><string name="cf_launcher_europe">Europe</string><string name="cf_launcher_korea">Korea</string><string name="cf_launcher_taiwan">Taiwan</string><string name="cf_launcher_arm64_binary">ARM64 Binary (%1$s)</string>
+    <string name="cf_launcher_unsafe_contract_path">Unsafe Classic Forever contract path.</string>
+    <string name="cf_launcher_phase_result">%1$s result: %2$s; error=%3$s; readBytes=%4$s; readErrors=%5$s; complete=%6$s</string><string name="cf_launcher_process_discovery">process discovery: %1$s</string><string name="cf_launcher_scan_start">Process discovery START #%1$d after scan request +%2$d ms</string><string name="cf_launcher_inspect_start">Inspect START #%1$d after scan request +%2$d ms</string><string name="cf_launcher_apply_start">Applying START #%1$d after scan request +%2$d ms</string>
+</resources>

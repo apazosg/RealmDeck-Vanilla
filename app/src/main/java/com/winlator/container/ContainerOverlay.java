@@ -117,11 +117,11 @@ public final class ContainerOverlay {
         if (container == null || !container.isOverlay()) return false;
         File lib = bionicLibFile(context);
         if (!lib.isFile()) {
-            throw new IllegalStateException("Overlay library missing, cannot launch thin container " + container.id);
+            throw new IllegalStateException(app.gamenative.utils.LocaleHelper.INSTANCE.localize("Overlay library missing, cannot launch thin container " + container.id, "Falta la biblioteca de superposición; no se puede iniciar el contenedor ligero " + container.id));
         }
         File lower = new File(container.getBasePrefix());
         if (!lower.isDirectory()) {
-            throw new IllegalStateException("Base prefix missing at " + lower + ", cannot launch thin container " + container.id);
+            throw new IllegalStateException(app.gamenative.utils.LocaleHelper.INSTANCE.localize("Base prefix missing at " + lower + ", cannot launch thin container " + container.id, "Falta el prefijo base en " + lower + "; no se puede iniciar el contenedor ligero " + container.id));
         }
         ImageFs imageFs = ImageFs.find(context);
         String upperPath = canonicalHostPath(new File(container.getRootDir(), ".wine"));
