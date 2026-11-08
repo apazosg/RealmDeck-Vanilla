@@ -59,6 +59,31 @@ class WowClientDownloaderTest {
     }
 
     @Test
+    fun readClassicForeverBuildIsLocalAndRejectsAmbiguousOrWrongProducts() {
+        val buildInfo = File(tempFolder.newFolder("local_forever"), ".build.info")
+        buildInfo.writeText(
+            "Product!STRING:0|Active!DEC:1|Version!STRING:0\n" +
+                "wow|1|11.0.7.1\n" +
+                "wowf|1|1.60.1.70862\n"
+        )
+        assertEquals("1.60.1.70862", WowClientDownloader.readClassicForeverBuild(buildInfo))
+
+        buildInfo.writeText("Product!STRING:0|Active!DEC:1|Version!STRING:0\n" +
+            "wow|1|11.0.7.1\n" + "wowf|0|1.60.1.70862\n")
+        assertNull(WowClientDownloader.readClassicForeverBuild(buildInfo))
+
+        buildInfo.writeText("Product!STRING:0|Active!DEC:1|Version!STRING:0\n" + "wowf|1|01.060.01.070862\n")
+        assertEquals("1.60.1.70862", WowClientDownloader.readClassicForeverBuild(buildInfo))
+
+        buildInfo.writeText("Product!STRING:0|Active!DEC:1|Version!STRING:0\n" +
+            "wowf|1|1.60.1.70862\n" + "wowf|1|1.60.1.70790\n")
+        assertNull(WowClientDownloader.readClassicForeverBuild(buildInfo))
+
+        buildInfo.writeText("Product!STRING:0|Active!DEC:1|Version!STRING:0\n" + "wow|1|11.0.7.1\n")
+        assertNull(WowClientDownloader.readClassicForeverBuild(buildInfo))
+    }
+
+    @Test
     fun installedProducts_listsBetaWhenForeverMissing() {
         val buildInfo = File(tempFolder.newFolder("beta_only"), ".build.info")
         buildInfo.writeText(BETA_BUILD_INFO)
@@ -168,4 +193,3 @@ class WowClientDownloaderTest {
         assertNull(WowClientDownloader.readBuildInfo(nonExistent))
     }
 }
-

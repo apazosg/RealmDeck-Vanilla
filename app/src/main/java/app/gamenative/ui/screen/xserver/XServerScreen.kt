@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.gamenative.R
+import app.gamenative.ui.screen.wow.ClassicForeverLoginOverlay
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.ui.util.applyScreenEffectsConfig
 import app.gamenative.ui.util.loadScreenEffectsConfig
@@ -2582,6 +2583,17 @@ fun XServerScreen(
             view.tag = null
         },
     )
+        }
+
+        if (!showQuickMenu && !keepPausedForEditor && !showElementEditor &&
+            !showPhysicalControllerDialog && !showTouchGestureDialog && !showShooterModeDialog &&
+            !isEditMode && !manualResumeMode
+        ) {
+            ClassicForeverLoginOverlay(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp),
+            )
         }
 
         // Click highlight overlay (gesture overhaul)

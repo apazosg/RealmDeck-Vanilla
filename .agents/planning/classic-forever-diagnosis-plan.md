@@ -1,6 +1,6 @@
 ---
 id: classic-forever-diagnosis-2026-11-07
-state: draft
+state: in_progress
 date: 2026-11-07
 ---
 
@@ -18,8 +18,20 @@ pulsar Login con la cuenta. La prioridad es medir esa ventana desde la pulsació
 real y observar la fase de reinos que falta en los diagnósticos actuales. Las
 diferencias entre scanners todavía no demuestran la causa del 309.
 
-**Pendiente de aprobación.** Este documento propone el trabajo; su creación no
-ejecuta pruebas en dispositivos ni modifica la aplicación.
+**Ejecución parcial (actualizada 2026-11-08).** Se ha preservado el árbol previo y verificado
+el baseline del dispositivo original. El feed informativo y la instrumentación
+Kotlin están implementados y tienen verificación unitaria focalizada; no se han
+cambiado el scanner ni el contrato nativo.
+La excepción anterior del gate Kotlin inició la búsqueda al arrancar. Dos
+ensayos de esa revisión posteriores al intento de login acreditan `PATCHED` y mantenimiento
+`ALREADY_PATCHED`; el último terminó la verificación por cobertura incompleta.
+No se ha completado el reintento con credenciales ni la entrada a reinos/mundo.
+La decisión posterior sustituye ese autologin/escaneo por un envío explícito de
+credenciales guardadas: al arrancar solo se descubre el proceso y se espera la
+acción «Enviar login y escanear». El overlay de acceso está instalado en el X8,
+pero el primer envío físico controlado sigue sin completarse. P2 sigue pendiente;
+P3/P4 quedan condicionados a evidencia discriminante, no autorizados por un 309
+o por ausencia de almacén. El plan no está terminado ni se mueve a `done`.
 
 ## Content
 
@@ -34,7 +46,7 @@ ejecuta pruebas en dispositivos ni modifica la aplicación.
 | La evidencia ARM64 de RealmDeck llegó a lista/conexión de reino y documentó un rechazo explícito de identidad del grupo 8; después se consiguió parche y entrada al mundo con otro intento en el mismo proceso. | Comparar etapas de protocolo, además de contadores de memoria. La build de aquella prueba era 70450. |
 | El script Linux público consultado el 2026-11-07 conserva las 12 claves, estructura y sustitución del grupo 8 del contrato local. Ambos códigos aceptan cualquier byte 37 con bytes 38–39 a cero. | No hay evidencia para inventar nuevas claves, relajar la validación ni recuperar el antiguo arreglo de padding. |
 | El feed consultado el 2026-11-07, con `updated=2026-11-07T19:11:58Z`, incluye `1.60.1.70862`, `realm.login=true`, `realm.world=true` y `maintenance=false`. | La build está anunciada en esa consulta; no prueba soporte ARM64 ni disponibilidad durante los intentos anteriores. |
-| El árbol de trabajo contiene cambios previos, incluidos el bridge nativo y el reintento de credenciales. El código declara `2.3.3-mali.3`/235; el último apartado de pruebas documenta `.2`/234. | Fijar procedencia del APK realmente probado y reconciliar evidencia antes de editar. No asumir que el reintento sigue sin implementar. |
+| El árbol de trabajo contiene cambios previos, incluidos el bridge nativo y el reintento de credenciales. Baseline reconciliado: el APK instalado y el local coinciden y declaran `2.3.3-mali.3`/235; la nota anterior sobre `.2`/234 estaba desfasada. | Procedencia documentada en `MALI_PORT.md`; preservar los cambios previos. El reintento ya existe y no se reimplementa. |
 
 **Hipótesis a discriminar [ASSUMPTION]:** el envío del login podría hacer disponible
 el almacén, y el scanner de Mali podría observar demasiado tarde esa ventana; otra
@@ -187,6 +199,21 @@ ni introducir descargas automáticas nuevas como efecto de consultar el estado.
 
 #### P3 — Correcciones nativas propuestas, condicionadas al diagnóstico
 
+**Excepción autorizada por el usuario (2026-11-07), limitada al gate Kotlin:**
+tras observar «ESPERANDO LOGIN» sin inicio de FIND, el usuario pide iniciar la
+búsqueda al arrancar WoW y solucionar esa dependencia. Se sustituye únicamente
+el gate Glue: búsqueda inmediata, con un presupuesto de 10 min desde el arranque del
+worker medido con reloj monotónico, pausas de 500 ms y mantenimiento cada 5 s
+tras verificar. El plazo no depende de detectar Login ni se reinicia al leerlo;
+su origen es la sesión, **no T0**. El presupuesto conserva margen para la
+cinemática/formulario sin una búsqueda indefinida; no se presenta como cadencia
+óptima medida. Glue sigue siendo instrumentación, nunca autorización de escritura.
+El plazo se comprueba entre operaciones y antes del primer apply; no interrumpe
+una llamada nativa ya en curso. Se preservan identidad, validaciones y
+apply/verificación actuales. Las demás
+filas nativas y el éxito de login/reinos siguen pendientes de evidencia. Esta
+decisión reemplaza los 90 s tras Glue solo para este cambio de arranque.
+
 Estas mejoras alinean el comportamiento con el puente funcional de RealmDeck.
 Se abordan como cambio nativo propio, después del ensayo discriminante; no se
 consideran demostración de que el error 309 desaparecerá.
@@ -293,8 +320,9 @@ guardadas, retirando únicamente el login transitorio según el flujo existente.
 
 ## Implementation / Action Items
 
-- [ ] 1. Aprobar el plan y resolver las decisiones de `Open Issues`.
-- [ ] 2. Fijar baseline y procedencia; resolver la separación del trabajo previo.
+- [x] 1. Continuar el plan con feed no bloqueante y cambios nativos condicionados.
+- [x] 2. Fijar baseline y procedencia, preservando el trabajo previo sin incorporarlo
+  a commits nuevos.
 - [ ] 3. Implementar feed, caché, comparación local y UI; verificar F1–F6.
 - [ ] 4. Añadir hitos de conexión y cronología por intento; verificar D1–D2.
 - [ ] 5. Ejecutar P2/E1 en el dispositivo original y documentar la rama resultante.
@@ -313,19 +341,269 @@ guardadas, retirando únicamente el login transitorio según el flujo existente.
 
 ## Open Issues
 
-1. **Decisión de producto pendiente de aprobación:** se recomienda que el feed
-   informe sin bloquear «Jugar», incluso con build no anunciada o información
-   caída/antigua, conservando actualización latest. Un bloqueo por `clientBuilds`
-   sería una política diferente y requiere cambiar el plan.
-2. **Orden propuesto pendiente de aprobación:** integrar feed e instrumentación,
-   ejecutar la prueba discriminante y condicionar la corrección nativa a su
-   evidencia. No comprometer de antemano una reescritura como solución al 309.
-3. **Baseline pendiente antes de editar:** confirmar cuál de los cambios previos
-   y APKs representa el estado a continuar. Si no se puede separar trabajo ajeno
-   con seguridad, pedir su resolución; no incorporarlo a un commit por conveniencia.
+1. **Política aplicada:** el feed informa sin bloquear «Jugar», incluso con build
+   no anunciada o información caída/antigua, conservando actualización latest.
+   No se ha introducido bloqueo ni selección de descargas por `clientBuilds`.
+2. **Orden mantenido:** feed e instrumentación antes de cualquier cambio nativo;
+   sin evidencia discriminante no se reescribe el scanner como solución al 309.
+3. **Baseline reconciliado:** APK instalado y local `.3`/235 coincidentes antes de
+   editar, con cambios previos preservados y sin nuevos commits. La copia temporal
+   inicial se perdió al reiniciarse el entorno; no se reconstruye una separación
+   del trabajo previo a partir del diff completo ni se incorpora este a un commit.
 4. **Dato técnico pendiente:** latencia desde pulsar Login hasta detectar/aplicar el
    almacén, relación con autenticación/reinos y disponibilidad de un control positivo
    con la misma build. La observación «justo después» no se convierte en un umbral
    numérico sin medición. Lo resolverán P1/P2; el feed por sí solo no lo resuelve.
 5. **Decisión condicionada a P3:** duración/cadencia final de búsqueda en producción.
    Los límites del A/B no se convierten automáticamente en política del launcher.
+
+### Estado de ejecución y bloqueos
+
+- Feed, lectura local y UI implementados; pruebas de parser, frescura, límite de
+  respuesta y selección local verificadas. No se han inyectado todos los fallos
+  de transporte/caché/cancelación de F2/F5, por lo que no se marca F1–F6 completo.
+- Instrumentación de Glue, autenticación, rechazo de identidad y fatal añadida;
+  tiempos de evento/lectura y duración nativa diferenciados. La revisión corrigió
+  la atribución tras rotación/truncado y la visualización del resultado de auth.
+  Las 18 pruebas finales de señal/overlay pasan. Reinos siguen `NO_OBSERVABLE`.
+- La captura del ensayo físico no sobrevivió al reinicio del entorno y no fue
+  recuperable de logcat. No acredita apply, rechazo, tiempos ni éxito de login.
+  Se detuvo el juego y se retiró solo `login.txt`, conservando datos y credenciales.
+- El APK final se compiló e instaló preservando datos y verificando su hash;
+  procedencia en `MALI_PORT.md`. No se arrancó después de la instalación final.
+- El bloqueo de espacio se resolvió mediante la limpieza aprobada: se detuvieron
+  dos capturas logcat y se borraron sus dos logs y cuatro APKs temporales. Se
+  recuperaron 5,91 GiB y quedaron 14,04 GiB libres. No se desinstalaron aplicaciones
+  ni se tocaron las descargas de WoW o las credenciales.
+- Con autorización posterior se desinstalaron dos aplicaciones multimedia del
+  usuario actual, liberando otros 3,15 GiB: quedaron 17,19 GiB. Se conservan
+  WoW, sus descargas, las credenciales y las aplicaciones del sistema.
+- La limpieza adicional solicitada recuperó otros 10,28 GiB: una carpeta de
+  descargas ajena a WoW, 27 instaladores antiguos y una aplicación conservando
+  sus datos locales (`uninstall -k`). Ahora quedan 27,48 GiB libres; no se tocaron
+  documentos personales ni los datos necesarios para las pruebas de WoW.
+- P2/E1 sigue bloqueado además por el control del primer envío manual con cuenta
+  guardada. Sin T0 ni visibilidad suficiente de reinos, la hipótesis sigue
+  **inconclusa**; P3/N1–N3 y el reintento físico E2–E3 no se ejecutan por conjetura.
+- El vencimiento en primer plano solo retira la etiqueta de dato actual. La
+  consulta se renueva al entrar/volver o manualmente, como define este plan;
+  no se añade polling automático continuo al caducar un feed ya antiguo.
+- En ensayos posteriores con el mismo APK se mantuvo el colector hasta el corte
+  de 190 s y se capturó el panel: **ESPERANDO LOGIN — SIN PARCHEAR**, sin señal
+  privada Glue nueva ni eventos de escaneo/aplicación/verificación. `Connecting`
+  se vio en otro intento, no simultáneamente con el panel; Escape pudo cancelar
+  la conexión. Evidencias y límites en `MALI_PORT.md`, sección «Patch-phase
+  capture with a continuous collector». No se cambia el gate ni se marca P2/E1
+  completo: siguen faltando T0 controlado y evidencia de reinos. Limpieza final
+  verificada: cero procesos del UID y sin `login.txt`; cuenta y descargas intactas.
+- Excepción posterior solicitada por el usuario: **implementado y probado el
+  escaneo al arrancar**, sin gate Glue, con presupuesto monotónico de 10 min y
+  comprobación antes del primer apply. No cambian el scanner nativo ni sus
+  validaciones. Pasan 26 tests y el build; APK final instalado conservando datos.
+  Ensayo `trial20261107T223838Z-a534b486`: 9 FIND y 42 INSPECT sin Glue privado,
+  cero APPLY; no hubo almacén validado. La cinemática sí es observable, no el
+  login ni los reinos; el intento de capturar el panel falló. Se resuelve el
+  arranque del escaneo, **no** se dan P2/E1 ni el parche/login por completados.
+  Guard de 190 s, cero procesos propios y sin `login.txt` al terminar; detalles
+  y procedencia del APK en `MALI_PORT.md`, «User-authorized startup scanning».
+- Recordatorio del usuario (2026-11-08): en nuestras pruebas «la clave solo
+  aparecía justo después de intentar un login». El ensayo limitado a la
+  cinemática valida el arranque del escaneo, no esa ventana posterior al intento.
+  La siguiente validación debe observar un intento real de login, manteniendo
+  el scanner activo antes, durante e inmediatamente después; no se vuelve a
+  introducir Glue como gate ni se espera la clave durante la cinemática.
+- Ensayo posterior `trial20261108T081445Z-acb51576`: tras confirmar y saltar la
+  cinemática con Escape breve, se observó **Connecting** en el login real. Con el
+  scanner ya activo, INSPECT validó el almacén y APPLY devolvió **PATCHED**, seguido
+  de `patch-verified` y cuatro pares de mantenimiento INSPECT/APPLY con
+  **ALREADY_PATCHED**, cobertura completa y cero errores de lectura. Se acredita
+  el parche real en esa sesión, no solo el arranque de la búsqueda. El colector
+  continuo conservó 117 eventos saneados sin truncado/salida inesperada; no capturó
+  señales nuevas de Glue/auth/fatal ni un T0 de pulsación (autologin). No se marca
+  P2/E1 completo ni se infiere la latencia desde Login o la creación exacta de la
+  clave. Al final se vio el formulario vacío, no reinos; P4/E2 sigue pendiente de
+  un reintento explícito con el mismo proceso parcheado. El guard de 190 s terminó
+  el ensayo; verificados cero procesos propios, ausencia de `login.txt` y más de
+  23 GiB libres. Evidencia en `MALI_PORT.md`, «Post-attempt store validation», y
+  en `build/classic-forever-diagnosis-20261107/trial20261108T081445Z-acb51576/verified-result-summary.json`.
+- Ensayo extendido `trial20261108T084210Z-a3ad882c`, mismo APK: almacén validado
+  aproximadamente a +109,1 s y parche verificado a +113,7 s desde el worker,
+  **no desde Login**. Se completaron otros 13 pares de mantenimiento con
+  `ALREADY_PATCHED`. El panel capturado confirmó «PARCHEADO Y VERIFICADO» y
+  mostró el botón de reintento, pero no se rellenaron credenciales ni se envió
+  ese reintento. A +322,6 s, tras otro INSPECT `ALREADY_PATCHED`, APPLY devolvió
+  `INCOMPLETE/read_coverage` con dos errores de lectura; el worker terminó y
+  retiró la autorización de reintento. Esto no demuestra que desapareciera el
+  parche ni autoriza relajar la cobertura. Sin T0 ni hitos nuevos de conexión,
+  P2/E1 y P4/E2–E3 siguen pendientes. El guard terminó a 480 s; comprobación
+  posterior: cero procesos propios, sin `login.txt` y 22,12 GiB libres. Resumen
+  saneado en el `verified-result-summary.json` de ese ensayo y detalles en
+  `MALI_PORT.md`, «Extended maintenance and retry-panel observation».
+- Revisión de prioridad solicitada por el usuario (2026-11-08): recuerda que
+  RealmDeck encontraba el almacén pocos segundos después del primer intento de
+  login y propone usar Glue para detectarlo. La
+  [referencia histórica](../../../realmdeck-performance/.agents/planning/patch-search-priority-plan.md)
+  priorizaba memoria privada anónima RW/RWX,
+  con fallback; los resúmenes no permiten identificar una región ganadora ni
+  justificar direcciones fijas o tamaños aprendidos. La ruta fuente actual de
+  RealmDeck limita el ámbito a esa clase, recorre en orden ascendente y conserva
+  un candidato validado para apply/mantenimiento. Mali ya limita su búsqueda a
+  anónima `rw-p`; no se inventa una subclase de prioridad a partir de esos logs.
+- Comprobación temporal adicional, sin dispositivo: entre la captura local de
+  **Connecting** y la recepción de `PATCHED` transcurrieron 11,477 s en el ensayo
+  081445 y 6,073 s en el 084210. Son intervalos de recepción del host, **no T0**.
+  En el último, INSPECT duró 4,602 s y APPLY repitió el barrido durante 4,621 s;
+  los 113,7 s desde el arranque no son una demora medida desde Login.
+- Siguiente diseño considerado, **no implementado en esta revisión**: conservar
+  la búsqueda inmediata y tratar únicamente un `Glue login started` nuevo,
+  atribuible al portal privado y a la sesión vigente, como señal de urgencia
+  para la siguiente pasada. `ClassicForeverLoginSignal` ya reconoce esa línea,
+  pero hoy se sondea en el mismo hilo entre operaciones JNI: su lectura puede
+  retrasarse un barrido entero. Observarla independientemente permitiría medir
+  ese retraso y despertar la siguiente pasada sin esperar la pausa; no interrumpe
+  por sí solo un JNI en curso ni evita su barrido completo. No reiniciar plazos,
+  invalidar el progreso repetidamente o crear workers/applies concurrentes.
+  Glue no autoriza escrituras ni prueba disponibilidad del almacén; si falta o
+  llega tarde, la búsqueda de arranque continúa. Los dos ensayos recientes no
+  comunicaron Glue nuevo, por lo que no puede ser requisito. Retener y revalidar
+  el candidato para eliminar el segundo barrido sigue siendo un cambio P3
+  separado, sujeto a sus guardas y pruebas, no una consecuencia automática de
+  cambiar el disparador Kotlin. No se ha cambiado código ni accedido al móvil.
+- Investigación ampliada de los artefactos C136 guardados, solicitada por el
+  usuario: se localizaron cuatro ejecuciones con candidato y apply positivo en
+  `client136-priority-scan-20261022`, incluida su fuente histórica
+  `recipe-snapshot` (no confundirla con el código actual de RealmDeck). En tres
+  positivos el candidato se comunica en el primer sondeo de una pasada nueva.
+  Los finales de esos sondeos acumulan aproximadamente el 48–57 % de los bytes
+  del recorrido total, pero el scanner sigue leyendo después del primer hit;
+  esos contadores **no identifican su región ni una franja para priorizar**.
+  Los eventos no conservan dirección/rango/permisos/ordinal del almacén y no
+  se localizaron snapshots de mapas de esas mismas sesiones. No se reconstruye
+  una ubicación estable a partir de mapas de otras ejecuciones ni de múltiples
+  `ALREADY_PATCHED` de una sola sesión. El resumen guided declara expresamente
+  que falta el timestamp de Login; sus 83 529 ms son desde `SEARCH_STARTED`.
+  Se comprobó además que `forever/contract.json` de RealmDeck y
+  `app/src/main/assets/forever/contract.json` de Mali son exactamente iguales,
+  sin imprimir claves: bloque de 480 B y escritura de los 32 B del grupo 8
+  a offset relativo 284. La evidencia adicional necesaria para confirmar la
+  ubicación aproximada es registrar, en el primer hit, metadatos saneados de
+  su mapeo y progreso por grupo junto a los hitos de login/hallazgo/apply.
+  Esta revisión sigue siendo de archivos existentes, sin cambios de código,
+  pruebas nuevas, lecturas de memoria viva ni acceso al dispositivo.
+- Nueva decisión del usuario para controlar el primer intento: «podemos tener un
+  botón que introduzca los credenciales guardados, empiece a escanear y pulse
+  login». Sustituye para Classic Forever el autologin por archivo y el escaneo
+  automático de arranque: se conserva la detección del proceso propio al lanzar,
+  pero la inspección de memoria espera una acción explícita de la sesión vigente.
+  Secuencia implementada: confirmar formulario y cuenta vacíos/enfocados, rellenar
+  cuenta, Tab, contraseña, solicitar el único worker de búsqueda y enviar Enter.
+  Validar ambas credenciales antes de escribir; un cambio de sesión/foco, fallo
+  parcial o armado rechazado impide Enter. Sin portapapeles ni registro de datos
+  de cuenta; no se detectan automáticamente campos ni diálogos. El primer envío
+  no exige PATCHED; el reintento previo mantiene esa exigencia. La solicitud del
+  scanner y el despacho de Enter son hitos instrumentados distintos, no prueba
+  de procesamiento del cliente ni de aceptación del servidor. No se cambia el
+  scanner nativo, su ámbito `rw-p`, ni sus guardas de escritura; ampliar a RWX o
+  retener candidatos sigue siendo trabajo separado.
+- Implementación local cerrada: botón «Enviar login y escanear», una sola
+  autorización por sesión y marcas duraderas de solicitud/fin del despacho de
+  Enter. La revisión detectó carreras de fase y titularidad del intento; se
+  corrigieron. La activación solo se publica después de registrar SEARCHING,
+  no pierde el despertar y no añade el sueño normal antes de la primera
+  inspección. Las guardas se revalidan entre DOWN/UP y se intenta liberar UP.
+- Verificación: pruebas focales `ClassicForever*`, `BattleNetSignInTest` y
+  `GameConfigTest`, más `:app:assembleDebug`: BUILD SUCCESSFUL, 43 pruebas,
+  cero fallos/errores/omitidas. Comprobación de XML y APK realizada sin repetir
+  la suite. Artefacto: `app/build/outputs/apk/modern/debug/app-modern-debug.apk`.
+  En ese checkpoint local el foco/teclado reales de Android/XServer, ensayo
+  físico, autenticación y reinos seguían pendientes; todavía no se había
+  instalado ni hecho login en un dispositivo.
+- Después el usuario autorizó instalar el APK en ambos dispositivos y probar
+  el conectado por USB, dejando la prueba WiFi a su cargo. Instalación `-r
+  --no-incremental` sin borrar datos: POCO X4 GT USB (`22041216G`, SDK 34) y
+  POCO X8 Pro Max WiFi (`2602BPC18G`, SDK 36). Los dos alias mDNS WiFi son del
+  mismo teléfono.
+- El usuario comunicó que no veía el botón y parecía haber escaneo al arrancar.
+  Reproducido en USB: acción bajo el viewport de Tools, no un fallo de la guarda
+  de foco en ese ensayo. Se subieron confirmación/acción antes de los detalles,
+  se mantienen visibles deshabilitadas cuando no están disponibles, y el log
+  FIND pasó a denominarse Process discovery. APK de ese checkpoint instalado y
+  hash comprobado en ambos:
+  `471c8b08710497bb8b3a02bd38d508e23da6c498be6e2bb2ff70409ad232d323`.
+- Ensayos USB `trial20261108T102156Z-c4fce4e7` y
+  `trial20261108T103057Z-39af1130`: nueve FIND y cero INSPECT/APPLY cada uno.
+  En el segundo, ESPERANDO LOGIN, confirmación disponible sin marcar y botón
+  visible sin scroll, deshabilitado antes de confirmar. Sin capturas ni volcado
+  de UI guardado; no se recibió confirmación física del formulario y no se
+  envió ninguna credencial ni Enter de login. Guarda independiente 240 s y
+  suelo 9 GiB; cierre y ausencia del archivo transitorio comprobados.
+- Nueva incidencia del usuario: casilla/botón no se pueden pulsar por táctil en
+  el X8. La pérdida intermitente de ADB WiFi impidió observar ese estado en vivo;
+  no atribuir al X8 la evidencia de foco válida solo para USB. La revisión de
+  código encontró disponibilidad no observable y texto sin acción de toggle.
+  Se conserva toda la validación de destino al despachar. El usuario prefiere
+  ahora un botón tipo overlay, manteniendo el apartado de diagnóstico: acceso
+  flotante al mismo flujo explícito, no un nuevo autologin. Autenticación,
+  parche tras login y reinos siguen pendientes.
+- Checkpoint 2026-11-08, petición de instalar y registrar las incidencias:
+  instalado en el POCO X8 Pro Max WiFi mediante `-r --no-incremental`, sin borrar
+  datos. SHA-256 local e instalado coincidentes:
+  `89895ca7f500fe8cb8d1f41b97b922eeb8984433bb37f83c0d7e014b91c355f8`.
+  No se lanzó el X8 ni se enviaron entradas durante esta instalación. Su problema
+  táctil no está verificado como resuelto.
+- USB `trial20261108T113314Z-8a1180dc`: apertura/cierre del overlay con toque
+  UHID comprobados; botón inferior parcialmente recortado en horizontal.
+  Cinemática sin avance visible tras Esc/toque, con procesos Wine activos;
+  causa no determinada. Nueve FIND, cero INSPECT/APPLY, sin envío de credenciales,
+  T0 ni reinos. Ensayo cerrado mediante guarda (`host-stop`); colector finalizado,
+  app/guest ausentes y `login.txt` ausente, sin borrar credenciales guardadas.
+- Resumen consolidado en `PRUEBAS_Y_PROBLEMAS.md`; evidencia de instalación en
+  `build/classic-forever-diagnosis-20261107/poco-x8-pro-max-overlay-install-20261108.json`.
+  P2/P4 permanecen pendientes; no se ha alterado el scanner nativo para esta entrega.
+- Checkpoint X8, 2026-11-08 14:13 UTC: revisión actual con el botón
+  **Enviar login y escanear** directamente sobre el juego, sin menú ni casilla.
+  Se conserva el diagnóstico de Tools y el orden ya decidido de cuenta → Tab →
+  contraseña → Enter → solicitud de parcheo, sin esperar FIND para enviar Login.
+  APK local y `base.apk` del X8 WiFi con SHA-256 coincidente
+  `c96ff2f6061b13173902f5f1c0029ef2304bb8add960e693a0dd77690d73a2c3`.
+- Ensayo X8 `trial20261108T140327Z-x8-pro-max`, 14:03:27–14:13:03 UTC:
+  botón completo y habilitado en captura/árbol previo, bounds
+  `[2056,52][2720,208]`. Un toque ADB activó la acción y mostró «Login enviado;
+  parcheo solicitado». La captura posterior muestra la cuenta guardada completa
+  y contraseña vacía; `Connection.log` seguía en 0 bytes. No se verificaron
+  procesamiento de Login por el cliente, autenticación, T0 ni reinos. UHID no
+  acreditó activación en el intento previo; el táctil físico continúa sin probar.
+- 1131 FIND, cero INSPECT y cero APPLY en el X8. WoW estaba activo (PID 19943,
+  `Wow-ARM64.exe`, UID 10532 igual que la app); mapas e identidad conservados.
+  El descubrimiento no llegó a VALIDATED. Se cerró manualmente con
+  `am force-stop`, sin guarda independiente: colector finalizado, app/Wine
+  ausentes y `login.txt` ausente, sin borrar datos ni credenciales guardadas.
+  Evidencia en `build/classic-forever-diagnosis-20261107/`
+  `trial20261108T140327Z-x8-pro-max/`; resumen actualizado en
+  `PRUEBAS_Y_PROBLEMAS.md`. En este ensayo no se modificó código ni se repitieron
+  builds o pruebas unitarias; las causas de los dos fallos siguen por establecer.
+- Checkpoint posterior X4, 2026-11-08: **login funcional conseguido y confirmado
+  por el usuario**; «Choose Your Experience Preset» es la pantalla posterior al
+  login, no una mera señal Connecting. A petición del usuario se pausa la
+  optimización para analizar y registrar la combinación positiva antes de seguir.
+- Se restauraron el scanner nativo anterior a las optimizaciones, el autologin
+  `login.txt` con credenciales CLASSIC_FOREVER y el escaneo automático al
+  arrancar. APK final positivo SHA-256:
+  `9665138c6b878d049c77e180c56f1aba8a07338f7704722f25bbb3ea4ba762a4`.
+  Copia instalada conservada en `trial20261108T152313Z-restored-preopt/` bajo
+  `build/classic-forever-diagnosis-20261107/`; no confundir con APK intermedios.
+- Ese ensayo registró `PATCHED` a +127.038 ms del arranque del scanner y tres
+  mantenimientos `ALREADY_PATCHED`. El intervalo incluye la cinemática, no mide
+  T0 de Login. Un `INCOMPLETE/read_coverage` posterior terminó el worker, pero
+  no deshizo el parche: el reenvío de login en la misma ejecución funcionó.
+- Continuación `trial20261108T-current-login/`: toque UHID acreditado a las
+  17:40:05 UTC+01:00 sobre **Enviar login y escanear**, con Connecting inmediato.
+  La app envió Enter antes de rechazar la reactivación del worker terminado.
+  Captura final conservada: `post-login-experience-preset.png`. PID de la app
+  `21474`, sin reiniciar para ese reenvío.
+- Análisis completo y límites en `PRUEBAS_Y_PROBLEMAS.md`, «Login conseguido en
+  el X4». Login real queda acreditado; primer intento desde un arranque nuevo,
+  T0 efectivo, latencia, entrada al mundo y login en el X8 no se dan por medidos
+  ni completados. No hay A/B para atribuir el resultado a una sola restauración.
+  En este checkpoint solo se han actualizado registros y conservado evidencias,
+  sin cambiar código, compilar, repetir pruebas ni enviar otro login.

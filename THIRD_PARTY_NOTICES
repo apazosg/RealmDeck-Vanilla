@@ -21,6 +21,18 @@ licenses; see that source tree's `docs/license.rst` and individual source header
 The driver is fetched during local builds, not checked into this repository.
 See `MALI_PORT.md` for exact inputs and compatibility limitations.
 
+## Optional Classic Forever memory patcher
+
+`native/forever-patcher` contains the core and bounded production JNI path from
+[RealmDeck](https://github.com/apazosg/realmdeck-android), reference revision
+`3550e371ddcccd96937518f64e7d04b59774fb1d`, adapted without the unrelated
+diagnostic and capture systems. These Rust crates are MIT-licensed, copyright
+(c) 2026 Adrián Pazos (apazosg). The complete notice is included at
+`native/forever-patcher/LICENSE`; Rust dependency versions are recorded in the
+Cargo lockfiles. The canonical public server-key contract is included with
+both the native source and Android assets. No client executable or account
+credentials are included.
+
 ---
 
 ## Scope and Completeness

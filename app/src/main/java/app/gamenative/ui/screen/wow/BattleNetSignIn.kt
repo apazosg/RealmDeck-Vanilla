@@ -34,27 +34,30 @@ import java.io.File
 
 object BattleNetSignIn {
     data class Login(val email: String, val password: String)
+    enum class ServerMode(val prefsName: String, val label: String) {
+        OFFICIAL("battle_net_login", "Battle.net"), CLASSIC_FOREVER("classic_forever_login", "Classic Forever"),
+    }
 
-    fun load(context: Context): Login? {
-        val prefs = prefs(context)
+    fun load(context: Context, mode: ServerMode = ServerMode.OFFICIAL): Login? {
+        val prefs = prefs(context, mode)
         val email = prefs.getString(KEY_EMAIL, null) ?: return null
         val sealed = prefs.getString(KEY_PASSWORD, null) ?: return null
         return try {
             Login(email, String(Crypto.decrypt(Base64.decode(sealed, Base64.NO_WRAP))))
         } catch (e: Exception) {
             Timber.w(e, "Saved Battle.net login unreadable, clearing it")
-            forget(context)
+            forget(context, mode)
             null
         }
     }
 
-    fun save(context: Context, login: Login) {
+    fun save(context: Context, login: Login, mode: ServerMode = ServerMode.OFFICIAL) {
         val sealed = Base64.encodeToString(Crypto.encrypt(login.password.toByteArray()), Base64.NO_WRAP)
-        prefs(context).edit().putString(KEY_EMAIL, login.email).putString(KEY_PASSWORD, sealed).apply()
+        prefs(context, mode).edit().putString(KEY_EMAIL, login.email).putString(KEY_PASSWORD, sealed).apply()
     }
 
-    fun forget(context: Context) {
-        prefs(context).edit().clear().apply()
+    fun forget(context: Context, mode: ServerMode = ServerMode.OFFICIAL) {
+        prefs(context, mode).edit().clear().apply()
     }
 
     fun writeLoginFile(gameRoot: File, login: Login) {
@@ -82,6 +85,13 @@ object BattleNetSignIn {
         }
     }
 
+    internal fun removeLoginFileOrThrow(gameRoot: File) {
+        removeLoginFile(gameRoot)
+        val remains = listOf(WowClientDownloader.FLAVOR_DIR, WowClientDownloader.LEGACY_FLAVOR_DIR)
+            .any { File(File(gameRoot, it), "login.txt").exists() }
+        check(!remains) { "Couldn't safely clear a previous login file; launch cancelled." }
+    }
+
     fun startLoginWatcher(gameRoot: File) {
         CoroutineScope(Dispatchers.IO).launch {
             val hotfixLog = File(File(gameRoot, WowClientDownloader.FLAVOR_DIR), "Logs/Hotfix.log")
@@ -99,15 +109,15 @@ object BattleNetSignIn {
         }
     }
 
-    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun prefs(context: Context, mode: ServerMode) = context.getSharedPreferences(mode.prefsName, Context.MODE_PRIVATE)
 
-    private const val PREFS = "battle_net_login"
     private const val KEY_EMAIL = "email"
     private const val KEY_PASSWORD = "password"
 }
 
 @Composable
 fun BattleNetCredentialDialog(
+    serverMode: BattleNetSignIn.ServerMode = BattleNetSignIn.ServerMode.OFFICIAL,
     onDismiss: () -> Unit,
     onConfirm: (BattleNetSignIn.Login) -> Unit,
 ) {
@@ -122,18 +132,23 @@ fun BattleNetCredentialDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Battle.net login") },
+        title = { Text("${serverMode.label} login") },
         text = {
             Column {
-                Text("Saved encrypted on this device. WoW will automatically log in on launch.")
+                Text(
+                    "Password encrypted on this device; saved for ${serverMode.label} only." +
+                        if (serverMode == BattleNetSignIn.ServerMode.OFFICIAL) " WoW will attempt autologin on launch." else "",
+                )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
-                    label = { Text("Email") },
+                    label = { Text(if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) "Username / email" else "Email") },
                     singleLine = true,
                     modifier = Modifier.focusRequester(emailFocus),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) KeyboardType.Text else KeyboardType.Email,
+                    ),
                 )
                 OutlinedTextField(
                     value = password,

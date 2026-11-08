@@ -54,4 +54,58 @@ class GameConfigTest {
             configWtf(root).readLines().filter { it.contains("Resolution ") },
         )
     }
+
+    @Test
+    fun classicForeverConfig_isSeparateAndDoesNotRedirectOfficialConfig() {
+        val root = install("us", "SET portal \"US\"\nSET gxApi \"D3D11\"\nSET gxWindowedResolution \"1280x720\"\nSET accountName \"private-user\"\n  set  CACHE-WG-123  secret\n\tSET\taccountList\tsecret\nSET realmList \"secret\"\n")
+        val officialBefore = configWtf(root).readText()
+        File(root, "${WowClientDownloader.FLAVOR_DIR}/WTF/ClassicForever.wtf").apply {
+            parentFile?.mkdirs()
+            writeText("SET accountName \"old-private-user\"\nSET gamePreference \"1\"\nSET portal \"wrong\"\n")
+        }
+        ensureClassicForeverConfig(root, "1920x1080")
+        val classic = File(root, "${WowClientDownloader.FLAVOR_DIR}/WTF/ClassicForever.wtf").readText()
+        assertEquals(officialBefore, configWtf(root).readText())
+        assertEquals(1, classic.lines().count { it == "SET portal \"auth.gpon.com.co\"" })
+        assertEquals(1, classic.lines().count { it == "SET gxWindowedResolution \"1920x1080\"" })
+        assertEquals(true, classic.contains("SET accountName \"old-private-user\""))
+        assertEquals(true, classic.contains("SET gamePreference \"1\""))
+        assertEquals(false, classic.lines().contains("SET accountName \"private-user\""))
+        assertEquals(false, classic.contains("CACHE-"))
+        assertEquals(false, classic.contains("accountList"))
+        assertEquals(false, classic.contains("realmList"))
+        assertEquals("-config ClassicForever.wtf", classicForeverConfigArgs())
+    }
+
+    @Test
+    fun classicForeverConfig_rejectsLinkToOfficialConfig() {
+        val root = install("us", "SET portal \"US\"\n")
+        val officialBefore = configWtf(root).readText()
+        val classic = File(root, "${WowClientDownloader.FLAVOR_DIR}/WTF/ClassicForever.wtf")
+        java.nio.file.Files.createSymbolicLink(classic.toPath(), configWtf(root).toPath())
+        var rejected = false
+        try {
+            ensureClassicForeverConfig(root, "1920x1080")
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertEquals(true, rejected)
+        assertEquals(officialBefore, configWtf(root).readText())
+    }
+
+    @Test
+    fun classicForeverApplyRequiresValidatedLiveActiveTarget() {
+        assertEquals(true, classicForeverMayApply("VALIDATED", sessionActive = true, processAlive = true))
+        assertEquals(false, classicForeverMayApply("VALIDATED", sessionActive = false, processAlive = true))
+        assertEquals(false, classicForeverMayApply("VALIDATED", sessionActive = true, processAlive = false))
+        assertEquals(false, classicForeverMayApply("INCOMPLETE", sessionActive = true, processAlive = true))
+    }
+
+    @Test
+    fun classicForeverStartupBudgetExpiresAtTenMinutes() {
+        val startedAt = 1_000_000_000L
+        assertEquals(false, classicForeverStartupBudgetExpired(startedAt, startedAt + CLASSIC_FOREVER_STARTUP_BUDGET_NANOS - 1L))
+        assertEquals(true, classicForeverStartupBudgetExpired(startedAt, startedAt + CLASSIC_FOREVER_STARTUP_BUDGET_NANOS))
+        assertEquals(true, classicForeverStartupBudgetExpired(startedAt, startedAt + CLASSIC_FOREVER_STARTUP_BUDGET_NANOS + 1L))
+    }
 }

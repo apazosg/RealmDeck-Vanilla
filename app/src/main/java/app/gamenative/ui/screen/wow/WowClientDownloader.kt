@@ -64,6 +64,20 @@ object WowClientDownloader {
     fun readBuildInfo(buildInfo: File): Map<String, String>? =
         runCatching { activeBuild(buildInfo) }.getOrNull()
 
+    /** Reads only an unambiguous local wowf version; unlike [checkVersion], this never contacts Blizzard. */
+    fun readClassicForeverBuild(buildInfo: File): String? = runCatching {
+        val allRows = parsePsv(buildInfo.readText())
+        val rows = allRows.filter { it["Product"] == TARGET_PRODUCT }
+        val active = rows.filter { it["Active"] == "1" }
+        val selected = when {
+            active.size == 1 -> active.single()
+            active.size > 1 -> null
+            rows.size == 1 && allRows.size == 1 && rows.single()["Active"] != "0" -> rows.single()
+            else -> null
+        }
+        selected?.get("Version")?.let(::normalizeClassicBuild)
+    }.getOrNull()
+
     fun installedProducts(buildInfo: File): Set<String> =
         runCatching { parsePsv(buildInfo.readText()).mapNotNull { it["Product"] }.toSet() }.getOrDefault(emptySet())
 

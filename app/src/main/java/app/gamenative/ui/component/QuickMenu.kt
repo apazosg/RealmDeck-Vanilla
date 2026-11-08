@@ -63,6 +63,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -457,6 +458,8 @@ fun QuickMenu(
     val hudScrollState = rememberScrollState()
     val effectsScrollState = rememberScrollState()
     val lsfgScrollState = rememberScrollState()
+    val toolsScrollState = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
     val effectsTabFocusRequester = remember { FocusRequester() }
     val controllerScrollState = rememberScrollState()
     val lsfgTabFocusRequester = remember { FocusRequester() }
@@ -545,7 +548,18 @@ fun QuickMenu(
                             ),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        QuickMenuCloseButton(onClick = onDismiss)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = {
+                                    selectedTab = QuickMenuTab.TOOLS
+                                    PrefManager.quickMenuLastTab = selectedTab
+                                    coroutineScope.launch { toolsScrollState.scrollTo(0) }
+                                },
+                            ) {
+                                Text("Login CF")
+                            }
+                            QuickMenuCloseButton(onClick = onDismiss)
+                        }
                     }
 
                     HorizontalDivider(
@@ -770,6 +784,7 @@ fun QuickMenu(
                                             processes = wineProcesses,
                                             isLoadingProcesses = isWineProcessesLoading,
                                             onEndProcess = onEndWineProcess,
+                                            scrollState = toolsScrollState,
                                             firstItemFocusRequester = toolsItemFocusRequester,
                                             modifier = Modifier.fillMaxSize(),
                                         )
@@ -891,10 +906,10 @@ private fun ToolsQuickMenuTab(
     processes: List<ProcessInfo>,
     isLoadingProcesses: Boolean,
     onEndProcess: (ProcessInfo) -> Unit,
+    scrollState: ScrollState,
     firstItemFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
-    val scrollState = rememberScrollState()
     val accentColor = PluviaTheme.colors.accentPurple
 
     Column(
@@ -903,6 +918,8 @@ private fun ToolsQuickMenuTab(
             .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        app.gamenative.ui.screen.wow.ClassicForeverPatchDebugPanel(Modifier.fillMaxWidth())
+
         QuickMenuSectionHeader(
             title = if (isLoadingProcesses) {
                 stringResource(R.string.main_loading)

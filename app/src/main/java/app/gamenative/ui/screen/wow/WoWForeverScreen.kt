@@ -3,6 +3,8 @@ package app.gamenative.ui.screen.wow
 import android.content.Context
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -98,7 +100,9 @@ fun WoWForeverScreen(
     var files by remember { mutableStateOf(GamePath.Status()) }
     var isLaunching by remember { mutableStateOf(false) }
     var launchJob by remember { mutableStateOf<Job?>(null) }
-    var hasSavedLogin by remember { mutableStateOf(BattleNetSignIn.load(context) != null) }
+    var classicForever by remember { mutableStateOf(context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).getBoolean("classic_forever", false)) }
+    val serverMode = if (classicForever) BattleNetSignIn.ServerMode.CLASSIC_FOREVER else BattleNetSignIn.ServerMode.OFFICIAL
+    var hasSavedLogin by remember(classicForever) { mutableStateOf(BattleNetSignIn.load(context, serverMode) != null) }
     var region by remember(gamePath, files) { mutableStateOf(GameRegion.current(context, gamePath)) }
     var resolution by remember { mutableStateOf(RenderResolution.current(context, gpu.screenSize)) }
     var showLoginDialog by remember { mutableStateOf(false) }
@@ -107,6 +111,12 @@ fun WoWForeverScreen(
     var showStoragePermissionDialog by remember { mutableStateOf(false) }
     var versionStatus by remember { mutableStateOf<WowClientDownloader.VersionCheckResult?>(null) }
     var isCheckingVersion by remember { mutableStateOf(false) }
+    val classicStatusStore = remember(context) { ClassicForeverStatusStore(context) }
+    var classicStatus by remember { mutableStateOf<ClassicForeverStatusSnapshot?>(null) }
+    var classicLocalBuild by remember { mutableStateOf<String?>(null) }
+    var classicBuildRevision by remember { mutableIntStateOf(0) }
+    var isRefreshingClassicStatus by remember { mutableStateOf(false) }
+    var classicStatusJob by remember { mutableStateOf<Job?>(null) }
     var isUpdating by remember { mutableStateOf(false) }
     var updateStatusText by remember { mutableStateOf("") }
     var appUpdate by remember { mutableStateOf<AppUpdater.Release?>(null) }
@@ -177,6 +187,49 @@ fun WoWForeverScreen(
         scope.launch { fetchVersionStatus() }
     }
 
+    fun refreshClassicStatus() {
+        if (!classicForever) return
+        classicBuildRevision++
+        if (classicStatusJob?.isActive == true) return
+        val requestedPath = gamePath
+        isRefreshingClassicStatus = true
+        classicStatusJob = scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { classicStatusStore.refresh() }
+                if (classicForever && gamePath == requestedPath) {
+                    classicStatus = result
+                }
+            } finally {
+                if (classicStatusJob === coroutineContext[Job]) isRefreshingClassicStatus = false
+            }
+        }
+    }
+
+    LaunchedEffect(classicForever, gamePath, classicBuildRevision) {
+        // Installation changes must refresh the local version even during a network request.
+        classicLocalBuild = null
+        if (classicForever) {
+            classicLocalBuild = withContext(Dispatchers.IO) {
+                WowClientDownloader.readClassicForeverBuild(File(gamePath, BUILD_INFO))
+            }
+        }
+    }
+
+    LaunchedEffect(classicForever, gamePath) {
+        if (!classicForever) {
+            classicStatus = null
+            isRefreshingClassicStatus = false
+        } else {
+            isRefreshingClassicStatus = false
+            classicStatus = withContext(Dispatchers.IO) { classicStatusStore.cached() }
+            if (classicStatus?.isCurrent() != true) refreshClassicStatus()
+        }
+    }
+
+    DisposableEffect(classicForever, gamePath) {
+        onDispose { classicStatusJob?.cancel() }
+    }
+
     fun checkFiles(): Boolean {
         files = GamePath.status(context, gamePath)
         if (files.isWrongGame) {
@@ -204,6 +257,8 @@ fun WoWForeverScreen(
             return
         }
         isLaunching = true
+        ForeverPatchWorker.stop()
+        BattleNetSignIn.removeLoginFile(File(gamePath))
         errorMessage = null
         statusText = "Preparing components..."
 
@@ -211,19 +266,26 @@ fun WoWForeverScreen(
             try {
                 val screenSize = fitScreenSizeToWindow(context, resolution.size)
                 val containerId = withContext(Dispatchers.IO) {
-                    prepareLaunch(context, File(gamePath), gpu, screenSize) { msg ->
+                    prepareLaunch(context, File(gamePath), gpu, screenSize, classicForever) { msg ->
                         scope.launch(Dispatchers.Main) { statusText = msg }
                     }
                 }
+                // Prepare the scanner session; process discovery starts after the explicit login action.
+                if (classicForever) ForeverPatchWorker.start(context, File(gamePath))
                 statusText = "Booting into World of Warcraft..."
                 onLaunch(containerId)
             } catch (e: CancellationException) {
+                BattleNetSignIn.removeLoginFile(File(gamePath))
+                ForeverPatchWorker.stop()
                 throw e
             } catch (_: StorageAccessDeniedException) {
+                BattleNetSignIn.removeLoginFile(File(gamePath))
                 isLaunching = false
                 statusText = READY_STATUS
                 denyStorageAccess()
             } catch (e: Exception) {
+                BattleNetSignIn.removeLoginFile(File(gamePath))
+                ForeverPatchWorker.stop()
                 Timber.e(e, "Error launching WoW Forever")
                 errorMessage = e.message ?: "Launch failed"
                 statusText = "Launch failed"
@@ -232,13 +294,17 @@ fun WoWForeverScreen(
         }
     }
 
-    LifecycleResumeEffect(gamePath) {
+    LifecycleResumeEffect(gamePath, classicForever) {
         // Storage access may have just been granted, which can reveal an install that was invisible before.
         if (!isUpdating && !isLaunching) gamePath = GamePath.load(context)
         checkFiles()
         isLaunching = false
         statusText = READY_STATUS
         BattleNetSignIn.removeLoginFile(File(gamePath))
+        if (classicForever) {
+            classicBuildRevision++
+            if (classicStatus?.isCurrent() != true) refreshClassicStatus()
+        }
         if (versionStatus == null && !WoWLauncherState.shouldAutoLaunch) {
             checkVersionStatus()
         }
@@ -328,6 +394,7 @@ fun WoWForeverScreen(
             versionStatus = null
             if (checkFiles()) {
                 checkVersionStatus()
+                if (classicForever) refreshClassicStatus()
                 if (hasSavedLogin) launchGame()
             }
         }
@@ -338,6 +405,7 @@ fun WoWForeverScreen(
         downloadGameFiles("Update failed", { root, onStatus -> WowClientDownloader.updateGame(root, target, onStatus) }) {
             checkFiles()
             versionStatus = target.copy(isOutdated = false, localVersion = target.remoteVersion)
+            if (classicForever) refreshClassicStatus()
             launchGame()
         }
     }
@@ -365,11 +433,11 @@ fun WoWForeverScreen(
             }
             else -> {
                 val updateJob = async { fetchAppUpdate() }
-                fetchVersionStatus()
+                if (!classicForever) fetchVersionStatus() else checkVersionStatus()
                 val update = updateJob.await()
                 Timber.i("WoWForeverScreen LaunchedEffect: isOutdated=${versionStatus?.isOutdated}, appUpdate=$update")
                 WoWLauncherState.shouldAutoLaunch = false
-                if (versionStatus?.isOutdated == true || update != null) {
+                if ((!classicForever && versionStatus?.isOutdated == true) || update != null) {
                     PluviaApp.events.emit(AndroidEvent.ClearBootingSplash)
                 } else {
                     launchGame()
@@ -438,7 +506,7 @@ fun WoWForeverScreen(
                         )
                         CheckItem(label = "All Files Access Permission", ready = files.hasStorageAccess)
                         CheckItem(
-                            label = if (hasSavedLogin) "Battle.net Login (Configured)" else "Battle.net Login (Configure below play button)",
+                            label = if (hasSavedLogin) "${serverMode.label} Login (Configured)" else "${serverMode.label} Login (Configure below play button)",
                             ready = hasSavedLogin,
                         )
                         appUpdate?.let {
@@ -452,7 +520,9 @@ fun WoWForeverScreen(
                         )
                         versionStatus?.let { version ->
                             CheckItem(
-                                label = if (version.isOutdated) {
+                                label = if (classicForever) {
+                                    "Official client build ${version.localVersion} (Classic Forever compatibility unverified)"
+                                } else if (version.isOutdated) {
                                     "Client Build: ${version.localVersion} (Update ${version.remoteVersion} available)"
                                 } else {
                                     "Client Build: ${version.localVersion} (Up to date)"
@@ -469,7 +539,7 @@ fun WoWForeverScreen(
                     Text(text = "Target Path: $gamePath", fontSize = 11.sp, color = WowSubtle, maxLines = 2)
 
                     Row {
-                        OptionMenu("Region: ${region.label}", Icons.Default.Public, GameRegion.entries, region, { it.label }, !isLaunching) {
+                        OptionMenu("Region: ${region.label}", Icons.Default.Public, GameRegion.entries, region, { it.label }, !isLaunching && !classicForever) {
                             GameRegion.save(context, it)
                             region = it
                         }
@@ -478,12 +548,33 @@ fun WoWForeverScreen(
                             resolution = it
                         }
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = classicForever, enabled = !isLaunching && !isUpdating, onCheckedChange = { enabled ->
+                            classicForever = enabled
+                            context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putBoolean("classic_forever", enabled).apply()
+                            hasSavedLogin = BattleNetSignIn.load(context, if (enabled) BattleNetSignIn.ServerMode.CLASSIC_FOREVER else BattleNetSignIn.ServerMode.OFFICIAL) != null
+                        })
+                        Column {
+                            Text("Experimental Classic Forever (auth.gpon.com.co)", fontSize = 13.sp, color = Color(0xFFE2E8F0))
+                            Text("Current ARM64 client compatibility is unverified; private server patch is experimental.", fontSize = 10.sp, color = WowMuted)
+                        }
+                    }
 
                     errorMessage?.let {
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(text = "Error: $it", fontSize = 12.sp, color = WowError, fontWeight = FontWeight.Medium)
                     }
                 }
+            }
+
+            if (classicForever) {
+                Spacer(modifier = Modifier.height(16.dp))
+                ClassicForeverStatusPanel(
+                    snapshot = classicStatus,
+                    localBuild = classicLocalBuild,
+                    refreshing = isRefreshingClassicStatus,
+                    onRefresh = ::refreshClassicStatus,
+                )
             }
 
             if (files.needsInstall && files.hasStorageAccess) {
@@ -514,14 +605,18 @@ fun WoWForeverScreen(
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Live servers require build ${version.remoteVersion}, but local files are build ${version.localVersion}. Logging in may fail or disconnect at realm selection.",
+                            text = if (classicForever) {
+                                "Blizzard's latest client build is ${version.remoteVersion}; local files are ${version.localVersion}. Classic Forever admission is shown separately and does not select or block this update."
+                            } else {
+                                "Live servers require build ${version.remoteVersion}, but local files are build ${version.localVersion}. Logging in may fail or disconnect at realm selection."
+                            },
                             fontSize = 12.sp,
                             color = Color(0xFFFED7D7),
                             lineHeight = 16.sp
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Tap Update below to download the latest files directly from Blizzard's CDN over Wi-Fi.",
+                            text = "Tap Update below to download the latest files directly from Blizzard's CDN.",
                             fontSize = 11.sp,
                             color = Color(0xFFCBD5E1)
                         )
@@ -631,7 +726,7 @@ fun WoWForeverScreen(
                                 modifier = Modifier.fillMaxWidth(0.85f).height(48.dp),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
-                                Text(text = "LAUNCH ANYWAY (OUTDATED)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = WowError)
+                                Text(text = if (classicForever) "PLAY WITH CURRENT CLIENT" else "LAUNCH ANYWAY (OUTDATED)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = WowError)
                             }
                         }
                         else -> PrimaryButton(
@@ -644,9 +739,10 @@ fun WoWForeverScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         LinkButton("Refresh Status", Icons.Default.Refresh) {
                             checkFiles()
@@ -657,14 +753,14 @@ fun WoWForeverScreen(
                             LinkButton("Change Location", Icons.Default.FolderOpen) { folderPicker.launch(null) }
                         }
                         LinkButton(
-                            text = if (hasSavedLogin) "Update Login" else "Configure Login",
+                            text = if (hasSavedLogin) "Update ${serverMode.label} Login" else "Configure ${serverMode.label} Login",
                             icon = Icons.Default.Key,
                         ) {
                             showLoginDialog = true
                         }
                         if (hasSavedLogin) {
                             LinkButton("Forget Saved Login", Icons.Default.Delete) {
-                                BattleNetSignIn.forget(context)
+                                BattleNetSignIn.forget(context, serverMode)
                                 BattleNetSignIn.removeLoginFile(File(gamePath))
                                 hasSavedLogin = false
                             }
@@ -679,10 +775,11 @@ fun WoWForeverScreen(
 
     if (showLoginDialog) {
         BattleNetCredentialDialog(
+            serverMode = serverMode,
             onDismiss = { showLoginDialog = false },
             onConfirm = { login ->
                 showLoginDialog = false
-                BattleNetSignIn.save(context, login)
+                BattleNetSignIn.save(context, login, serverMode)
                 hasSavedLogin = true
             },
         )
@@ -1149,21 +1246,45 @@ internal fun fitScreenSize(baseSize: String, windowWidth: Int, windowHeight: Int
     return "${(width / 2).roundToInt() * 2}x${(height / 2).roundToInt() * 2}"
 }
 
-private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, screenSize: String, onStatus: (String) -> Unit): String {
+private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, screenSize: String, classicForever: Boolean = false, onStatus: (String) -> Unit): String {
+    BattleNetSignIn.removeLoginFileOrThrow(gameRoot)
     installBundledComponents(context, gpu, onStatus)
 
     check(File(gameRoot, BUILD_INFO).exists()) { "Missing $BUILD_INFO in $gameRoot. Copy it from your WoW install." }
     try {
         ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context))
+        if (classicForever) {
+            val contract = File(context.filesDir, "forever/contract.json")
+            contract.parentFile?.mkdirs()
+            require(!java.nio.file.Files.isSymbolicLink(contract.toPath())) { "Unsafe Classic Forever contract path." }
+            val temporary = File.createTempFile("forever-contract-", ".tmp", contract.parentFile)
+            context.assets.open("forever/contract.json").use { input -> temporary.outputStream().use(input::copyTo) }
+            try {
+                java.nio.file.Files.move(temporary.toPath(), contract.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } catch (e: Exception) {
+                temporary.delete()
+                throw IllegalStateException("Couldn't install the Classic Forever contract.", e)
+            }
+            // Fail before credentials are staged or the game is started if native patching is unavailable.
+            try {
+                com.wowforever.launcher.ForeverPatchBridge
+            } catch (e: LinkageError) {
+                throw IllegalStateException("Classic Forever patch support is unavailable in this app build.", e)
+            }
+            ensureClassicForeverConfig(gameRoot, screenSize)
+        }
     } catch (e: Exception) {
         if (e.isPermissionDenied()) throw StorageAccessDeniedException(e)
         throw e
     }
 
     val arm64Exe = File(gameRoot, "$FLAVOR_DIR/$EXE_NAME")
-    BattleNetSignIn.load(context)?.let { login ->
-        BattleNetSignIn.writeLoginFile(gameRoot, login)
-        BattleNetSignIn.startLoginWatcher(gameRoot)
+    BattleNetSignIn.removeLoginFile(gameRoot)
+    if (!classicForever) {
+        BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.OFFICIAL)?.let { login ->
+            BattleNetSignIn.writeLoginFile(gameRoot, login)
+            BattleNetSignIn.startLoginWatcher(gameRoot)
+        }
     }
     if (!arm64Exe.exists()) {
         try {
@@ -1176,7 +1297,9 @@ private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, scr
 
     onStatus("Configuring ${gpu.label} container...")
     val containerManager = ContainerManager(context)
-    val config = containerConfig(context, gameRoot, gpu, screenSize)
+    val config = containerConfig(context, gameRoot, gpu, screenSize).apply {
+        put("execArgs", if (classicForever) "-d3d11 ${classicForeverConfigArgs()}" else "-d3d11")
+    }
     val container = containerManager.getContainerById(CONTAINER_ID)
     if (container == null) {
         onStatus("Creating prefix environment (first boot)...")
@@ -1293,6 +1416,301 @@ internal fun ensureGameConfig(root: File, screenSize: String, region: GameRegion
         val kept = original.filterNot { line -> forced.keys.any { line.startsWith("SET $it ", ignoreCase = true) } }
         configWtf.writeText((kept + forcedLines).joinToString("\n") + "\n")
     }
+}
+
+internal fun classicForeverConfigArgs() = "-config ClassicForever.wtf"
+internal fun classicForeverMayApply(inspectionStatus: String, sessionActive: Boolean, processAlive: Boolean) =
+    sessionActive && processAlive && inspectionStatus in setOf("VALIDATED", "ALREADY_PATCHED")
+internal fun classicForeverStartupBudgetExpired(startedAtNanos: Long, nowNanos: Long) =
+    nowNanos - startedAtNanos >= CLASSIC_FOREVER_STARTUP_BUDGET_NANOS
+
+internal const val CLASSIC_FOREVER_STARTUP_BUDGET_NANOS = 10 * 60_000_000_000L
+
+internal fun ensureClassicForeverConfig(root: File, screenSize: String) {
+    val classic = File(root, "$FLAVOR_DIR/WTF/ClassicForever.wtf")
+    classic.parentFile?.mkdirs()
+    require(!java.nio.file.Files.isSymbolicLink(classic.toPath())) { "Unsafe Classic Forever config path." }
+    if (!classic.exists()) {
+        val defaults = CONFIG_DEFAULTS.filterKeys { it != "agentUID" }
+        classic.writeText(defaults.entries.joinToString("\n") { (key, value) -> "SET $key $value" } + "\n")
+    }
+    val forced = mapOf("gxApi" to "\"D3D11\"", "portal" to "\"auth.gpon.com.co\"") +
+        RESOLUTION_KEYS.associateWith { "\"$screenSize\"" }
+    val forcedLines = forced.map { (key, value) -> "SET $key $value" }
+    val original = classic.readLines()
+    if (!original.containsAll(forcedLines)) {
+        val kept = original.filterNot { line -> forced.keys.any { line.startsWith("SET $it ", ignoreCase = true) } }
+        classic.writeText((kept + forcedLines).joinToString("\n") + "\n")
+    }
+}
+
+private object ForeverPatchWorker {
+    private class Session {
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean()
+        val scanActivation = ClassicForeverScanActivation()
+        val scanRequestedAtNanos = java.util.concurrent.atomic.AtomicLong()
+        @Volatile var processReady = false
+        @Volatile var processIdentity: Pair<Int, Long>? = null
+        var debugId: Long = 0L
+        var eventHandler: ((Any) -> Unit)? = null
+    }
+    @Volatile private var active: Session? = null
+    @Volatile private var worker: Thread? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Synchronized fun requestScan(debugId: Long): Boolean {
+        val session = active ?: return false
+        if (session.debugId != debugId || session.cancelled.get()) return false
+        if (worker?.isAlive != true) return false
+        if (session.scanActivation.isRequested) return true
+        session.scanRequestedAtNanos.set(System.nanoTime())
+        return session.scanActivation.arm { ClassicForeverPatchDebug.recordScanRequested(debugId, session.scanRequestedAtNanos.get()) }
+    }
+
+    @Synchronized fun scanIsActive(debugId: Long): Boolean {
+        val session = active ?: return false
+        val phase = ClassicForeverPatchDebug.snapshots.value.phase
+        return session.debugId == debugId && session.scanActivation.isRequested && !session.cancelled.get() && worker?.isAlive == true &&
+            phase in setOf(ClassicForeverPatchDebug.Phase.SEARCHING, ClassicForeverPatchDebug.Phase.STORE_FOUND, ClassicForeverPatchDebug.Phase.APPLYING, ClassicForeverPatchDebug.Phase.PATCHED)
+    }
+
+    @Synchronized fun stop() {
+        val session = active
+        if (session != null) {
+            session.cancelled.set(true)
+            unregisterEvents(session)
+            ClassicForeverPatchDebug.end(session.debugId)
+        } else {
+            ClassicForeverPatchDebug.reset()
+        }
+        active = null
+        worker?.interrupt()
+        worker = null
+    }
+
+    @Synchronized fun start(context: Context, root: File) {
+        stop()
+        val session = Session()
+        session.debugId = ClassicForeverPatchDebug.begin()
+        active = session
+        val loginSignal = ClassicForeverLoginSignal(
+            File(root, "$FLAVOR_DIR/Logs/Connection.log"),
+            onEvent = { event ->
+                if (active === session && !session.cancelled.get()) {
+                    ClassicForeverPatchDebug.recordConnectionEvent(session.debugId, event)
+                    Timber.i(
+                        "ClassicForever login event=%s attempt=%d code=%s eventMillis=%d readMillis=%d readNanos=%d",
+                        event.kind.name, event.attempt, event.code?.toString() ?: "none",
+                        event.eventWallMillis, event.readWallMillis, event.readMonotonicNanos,
+                    )
+                }
+            },
+        )
+        val contract = File(context.filesDir, "forever/contract.json").absolutePath
+        val exe = File(root, "$FLAVOR_DIR/$EXE_NAME").absolutePath
+        val eventHandler: (Any) -> Unit = { stopSession(session) }
+        session.eventHandler = eventHandler
+        PluviaApp.events.on<AndroidEvent.ForceCloseApp, Unit>(eventHandler)
+        PluviaApp.events.on<AndroidEvent.GuestProgramTerminated, Unit>(eventHandler)
+        worker = Thread({
+            var target: Pair<Int, Long>? = null
+            var patched = false
+            var lastNativeState: String? = null
+            var scanAttempt = 0
+            fun report(message: String, phase: ClassicForeverPatchDebug.Phase = ClassicForeverPatchDebug.Phase.ERROR) {
+                if (session.cancelled.get() || active !== session) return
+                ClassicForeverPatchDebug.setPhase(session.debugId, phase)
+                ClassicForeverPatchDebug.add(session.debugId, message)
+                Timber.i("Classic Forever patch status: %s", message)
+                mainHandler.post { if (!session.cancelled.get()) app.gamenative.ui.util.SnackbarManager.show(message) }
+            }
+            fun logNativeResult(phase: String, result: JSONObject) {
+                val coverage = result.optJSONObject("coverage")
+                val status = result.optString("status", "ERROR").takeIf { it in setOf("VALIDATED", "PATCHED", "ALREADY_PATCHED", "NOT_FOUND", "INCOMPLETE", "REJECTED", "ERROR") } ?: "UNKNOWN"
+                val errorKind = result.optString("errorKind", "none").takeIf { it.matches(Regex("[a-z_]{1,48}")) } ?: "unknown"
+                val complete = coverage?.takeIf { it.has("complete") }?.optBoolean("complete")?.toString() ?: "n/a"
+                val state = "$phase|$status|$errorKind|$complete"
+                val shouldLog = state != lastNativeState
+                lastNativeState = state
+                fun count(name: String) = coverage?.takeIf { it.has(name) }?.optLong(name)?.toString() ?: "n/a"
+                if (shouldLog) Timber.i(
+                    "ClassicForever native phase=%s status=%s errorKind=%s readBytes=%s readOps=%s readErrors=%s complete=%s",
+                    phase,
+                    status,
+                    errorKind,
+                    count("readBytes"),
+                    count("readOps"),
+                    count("readErrors"),
+                    complete,
+                )
+                if (phase == "inspect" || phase == "apply") {
+                    ClassicForeverPatchDebug.add(session.debugId, "$phase result: $status; error=$errorKind; readBytes=${count("readBytes")}; readErrors=${count("readErrors")}; complete=$complete")
+                } else if (phase == "find") {
+                    ClassicForeverPatchDebug.add(session.debugId, "process discovery: $status")
+                }
+            }
+            fun nativeOperation(operation: ClassicForeverPatchDebug.Operation, call: () -> String): JSONObject {
+                val started = ClassicForeverPatchDebug.operationBegin(session.debugId, operation)
+                Timber.i("ClassicForever timing phase=%s beginNanos=%d", operation.name, started)
+                try {
+                    return JSONObject(call())
+                } finally {
+                    val ended = System.nanoTime()
+                    ClassicForeverPatchDebug.operationEnd(session.debugId, operation, started, ended)
+                    Timber.i(
+                        "ClassicForever timing phase=%s endNanos=%d durationMs=%d",
+                        operation.name, ended, (ended - started).coerceAtLeast(0L) / 1_000_000L,
+                    )
+                }
+            }
+            try {
+                session.scanActivation.awaitWake(Long.MAX_VALUE)
+                if (active === session && !session.cancelled.get()) Timber.i("ClassicForever process discovery and memory scanning started after explicit login action")
+                while (active === session && !session.cancelled.get()) {
+                    // Preserve login diagnostics after the explicit login action; discovery does not depend on Glue.
+                    loginSignal.poll()
+                    if (target != null && !isSameProcessAlive(target!!.first, target!!.second)) {
+                        if (!patched) report("Classic Forever game process exited before patch verification.")
+                        return@Thread
+                    }
+                    if (!patched && classicForeverStartupBudgetExpired(session.scanRequestedAtNanos.get(), System.nanoTime())) {
+                        report("Classic Forever process discovery and memory scan timed out within 10 minutes of scan request; no patch was applied.")
+                        return@Thread
+                    }
+                    val identity = target
+                    if (identity == null) {
+                        val attempt = ++scanAttempt
+                        val elapsed = (System.nanoTime() - session.scanRequestedAtNanos.get()).coerceAtLeast(0L) / 1_000_000L
+                        val scanText = "Process discovery START #$attempt after scan request +${elapsed} ms"
+                        ClassicForeverPatchDebug.add(session.debugId, scanText)
+                        Timber.i("ClassicForever %s", scanText)
+                        val found = nativeOperation(ClassicForeverPatchDebug.Operation.FIND) {
+                            com.wowforever.launcher.ForeverPatchBridge.findOwnedGameProcesses(exe)
+                        }
+                        logNativeResult("find", found)
+                        when (found.optString("status")) {
+                            "INCOMPLETE" -> Unit
+                            "NOT_FOUND" -> {
+                                if (found.has("errorKind")) {
+                                    report("Classic Forever discovery rejected the executable; no patch was applied."); return@Thread
+                                }
+                            }
+                            "VALIDATED" -> {
+                                val candidates = found.optJSONArray("candidates")
+                                if (candidates?.length() == 1) {
+                                    val c = candidates.getJSONObject(0)
+                                    val pid = c.optInt("pid"); val ticks = c.optLong("startTicks")
+                                    if (pid > 0 && ticks > 0) {
+                                         target = pid to ticks
+                                         session.processIdentity = target
+                                          session.processReady = true
+                                          ClassicForeverPatchDebug.setScanReady(session.debugId)
+                                          ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.SEARCHING)
+                                          ClassicForeverPatchDebug.add(session.debugId, "Game process found; compatible memory store not yet validated")
+                                         continue
+                                     }
+                                }
+                            }
+                            else -> { report("Classic Forever discovery failed; no patch was applied."); return@Thread }
+                        }
+                    } else {
+                        val (pid, ticks) = identity
+                        val inspectAttempt = ++scanAttempt
+                        val inspectElapsed = (System.nanoTime() - session.scanRequestedAtNanos.get()).coerceAtLeast(0L) / 1_000_000L
+                        val inspectStart = "Inspect START #$inspectAttempt after scan request +${inspectElapsed} ms"
+                        ClassicForeverPatchDebug.add(session.debugId, inspectStart)
+                        Timber.i("ClassicForever %s", inspectStart)
+                        val inspected = nativeOperation(ClassicForeverPatchDebug.Operation.INSPECT) {
+                            com.wowforever.launcher.ForeverPatchBridge.inspectOwnedGame(pid, ticks, exe, contract, false)
+                        }
+                        logNativeResult("inspect", inspected)
+                        val status = inspected.optString("status", "ERROR")
+                        if (patched && status !in setOf("VALIDATED", "ALREADY_PATCHED")) {
+                            report("Classic Forever patch is no longer verified ($status).")
+                            return@Thread
+                        }
+                        if (classicForeverMayApply(status, active === session && !session.cancelled.get(), isSameProcessAlive(pid, ticks))) {
+                            if (!patched || status != "ALREADY_PATCHED") {
+                                ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.STORE_FOUND)
+                            }
+                            ClassicForeverPatchDebug.add(session.debugId, "Compatible memory store validated ($status)")
+                            val applyAttempt = ++scanAttempt
+                            val applyElapsed = (System.nanoTime() - session.scanRequestedAtNanos.get()).coerceAtLeast(0L) / 1_000_000L
+                            val applyStart = "Applying START #$applyAttempt after scan request +${applyElapsed} ms"
+                            if (!patched || status != "ALREADY_PATCHED") {
+                                ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.APPLYING)
+                            }
+                            ClassicForeverPatchDebug.add(session.debugId, applyStart)
+                            Timber.i("ClassicForever %s", applyStart)
+                            if (!patched && classicForeverStartupBudgetExpired(session.scanRequestedAtNanos.get(), System.nanoTime())) {
+                                report("Classic Forever patch inspection timed out within 10 minutes of scan request.")
+                                return@Thread
+                            }
+                            val applied = nativeOperation(ClassicForeverPatchDebug.Operation.APPLY) {
+                                com.wowforever.launcher.ForeverPatchBridge.inspectOwnedGame(pid, ticks, exe, contract, true)
+                            }
+                            logNativeResult("apply", applied)
+                            val appliedStatus = applied.optString("status", "ERROR").takeIf { it in setOf("PATCHED", "ALREADY_PATCHED", "NOT_FOUND", "INCOMPLETE", "REJECTED", "ERROR") } ?: "UNKNOWN"
+                            if (appliedStatus !in setOf("PATCHED", "ALREADY_PATCHED")) {
+                                report("Classic Forever patch failed ($appliedStatus); credentials were not logged."); return@Thread
+                            }
+                            if (active !== session || session.cancelled.get() || !isSameProcessAlive(pid, ticks)) return@Thread
+                            val firstVerifiedPatch = !patched
+                            patched = true
+                            if (firstVerifiedPatch) report("Classic Forever patch verified ($appliedStatus).", ClassicForeverPatchDebug.Phase.PATCHED)
+                            else ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.PATCHED)
+                        } else if (status !in setOf("INCOMPLETE", "NOT_FOUND")) {
+                            report("Classic Forever patch inspection failed ($status); no patch was applied."); return@Thread
+                        }
+                    }
+                    if (patched) Thread.sleep(5_000L)
+                    else Thread.sleep(500L)
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (e: Exception) {
+                if (active === session && !session.cancelled.get()) { Timber.e("Classic Forever patch worker failed (%s)", e.javaClass.simpleName); ClassicForeverPatchDebug.add(session.debugId, "Worker error: ${e.javaClass.simpleName}"); report("Classic Forever patch worker failed.") }
+            } finally {
+                if (active === session && session.cancelled.get()) unregisterEvents(session)
+            }
+        }, "classic-forever-patch").also { it.isDaemon = true; it.start() }
+    }
+
+    @Synchronized private fun stopSession(session: Session) {
+        if (active === session) stop()
+    }
+
+    @Synchronized private fun unregisterEvents(session: Session) {
+        val handler = session.eventHandler ?: return
+        session.eventHandler = null
+        PluviaApp.events.off<AndroidEvent.ForceCloseApp, Unit>(handler)
+        PluviaApp.events.off<AndroidEvent.GuestProgramTerminated, Unit>(handler)
+    }
+
+    private fun isSameProcessAlive(pid: Int, startTicks: Long): Boolean = try {
+        val stat = File("/proc/$pid/stat").readText()
+        val fields = stat.substring(stat.lastIndexOf(')') + 1).trim().split(Regex("\\s+"))
+        fields.size > 19 && fields[19].toLongOrNull() == startTicks
+    } catch (_: Exception) { false }
+}
+
+internal fun requestClassicForeverScan(sessionId: Long): Boolean = ForeverPatchWorker.requestScan(sessionId)
+internal fun classicForeverScanActive(sessionId: Long): Boolean = ForeverPatchWorker.scanIsActive(sessionId)
+
+/** One-shot scan request with a latched wake, so arming before or during worker wait cannot lose a notification. */
+internal class ClassicForeverScanActivation {
+    private val claimed = java.util.concurrent.atomic.AtomicBoolean()
+    private val wake = java.util.concurrent.CountDownLatch(1)
+    val isRequested: Boolean get() = wake.count == 0L
+
+    fun arm(onArmed: () -> Unit): Boolean {
+        if (!claimed.compareAndSet(false, true)) return false
+        onArmed()
+        wake.countDown()
+        return true
+    }
+
+    fun awaitWake(timeoutMillis: Long): Boolean = wake.await(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
 }
 
 private val RESOLUTION_KEYS = listOf("gxFullscreenResolution", "gxWindowedResolution")

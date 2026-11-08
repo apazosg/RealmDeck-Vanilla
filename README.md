@@ -8,7 +8,7 @@ The **Windows ARM64** client runs through Proton 11 ARM64EC and DXVK 2.4.1. Mali
 
 The app is named **WoW Forever Mali**, package `app.wowforever.mali`, so it installs alongside the upstream app. App update checks use this fork, not upstream Snapdragon APKs. Game files and credentials are not migrated automatically.
 
-> Unofficial community project. Not affiliated with or endorsed by Blizzard Entertainment. You need your own Battle.net account with WoW Forever access. This repo and its releases contain **no** Blizzard game files.
+> Unofficial community project. Not affiliated with or endorsed by Blizzard Entertainment. Official play requires your own Battle.net account with WoW Forever access. The optional private-server mode requires a separate account for that server. This repo and its releases contain **no** Blizzard game files.
 
 ---
 
@@ -94,12 +94,59 @@ Once your game files and Battle.net credentials are configured, the app automati
 - **Region:** tap **Region** on the setup screen to choose Americas, Europe, Korea or Taiwan. The game logs straight into that region without showing its region picker. New installs default to a guess based on the phone's country.
 - **Resolution:** tap **Resolution** on the setup screen to choose 720p or 1080p. Mali and Adreno 8xx default to 720p; Adreno 740 defaults to 1080p. The game's resolution is set from this on every launch and reshaped to fit non-16:9 screens.
 
+#### Optional: Classic Forever private server
+
+Before Play, enable **Classic Forever** on the setup screen. This saved option is
+**off by default**. It selects `auth.gpon.com.co` using a separate
+`WTF/ClassicForever.wtf`. Process discovery starts at launch, but memory inspection
+waits for the explicit saved-login action in the in-game diagnostic panel. That
+action fills the confirmed empty login form, requests scanning and sends Enter;
+it does not depend on a `Connection.log` or Glue event. Turning the option off
+restores the official launch route; the official
+`Config.wtf` is not redirected to the private server. No executable on disk or
+Android system component is patched, and root is not required.
+
+**Experimental:** RealmDeck's reference contract covers earlier beta clients,
+not the current full-release `1.60.1.70862`. The patcher refuses unrecognized
+memory layouts or incomplete scans. Even a successful patch does not establish
+server-protocol compatibility or successful login. This option does not change
+the client download channel or install an older client.
+Recent bounded tests validated and patched a compatible store in the 70862
+process, but did not establish successful authentication or world entry. See
+the trial evidence and limitations in [MALI_PORT.md](MALI_PORT.md).
+
+The setup screen also shows the public Classic Forever status feed and the local
+`wowf` build independently of Blizzard's version service. This is informational:
+an announced build is not ARM64 or patch verification, and missing, stale or
+unavailable status never blocks Play. Old data is labelled **LAST KNOWN** after
+15 minutes; refresh it manually or return to the screen. The latest-client
+updater remains available and does not select downloads from the feed.
+
+Overlay diagnostics distinguish connection-event time, log-read time and native
+operation duration. Unknown realm phases are not treated as failures; Glue or
+autologin timing is not a measurement of the actual Login button press.
+
+Classic Forever separates bounded process discovery/waiting from the explicitly
+requested memory search. The search has a ten-minute monotonic budget which is
+not extended by repeated clicks. Budgets are checked between operations and
+before first apply; they do not interrupt an in-flight native call. The native
+scanner and write policy are unchanged: memory inspection currently covers
+anonymous private `rw-p` mappings, and writing requires a validated store and a
+live, owned process. After patch verification, maintenance continues until
+shutdown.
+
+The login dialog works in either mode, with separate saved credentials for
+Battle.net and Classic Forever. Credentials are never copied between them.
+Only enter private-server credentials while Classic Forever is selected; the
+server is a separate trust destination, not Battle.net.
+
 ### Controls and signing in
 
 - **Controller:** built-in handheld controllers work in-game. WoW's own gamepad mode handles the mapping.
 - **In-game menu:** press Back (the button or the back swipe gesture) to open the sidebar. It has **Keyboard**, on-screen controls, performance overlay and **Exit**.
 - **Keyboard:** the sidebar's **Keyboard** opens the Android keyboard. On dual-screen devices like the Thor it appears on the bottom screen. Symbols like `@` work, and so does pasting.
-- **Battle.net Auto-Login:** configure credentials directly on the launcher setup screen (**Configure Login** / **Update Login**). Credentials are saved encrypted on-device via Android Keystore. On boot, the launcher generates `_forever_/login.txt`, which the WoW client automatically reads on startup to sign in natively without macro simulation or synthetic clicks. Use **Forget Saved Login** on the launcher setup screen to clear credentials and remove the login file.
+- **Saved credentials:** configure credentials for the selected server directly on the launcher setup screen (**Configure Login** / **Update Login**). Passwords are encrypted on-device via Android Keystore; the account name is stored in private app preferences. Official-mode autologin generates a temporary plaintext `_forever_/login.txt`, which the WoW client reads on startup. Classic Forever does **not** stage this file: use the floating **Login CF** control instead. Use **Forget Saved Login** on the launcher setup screen to clear the selected server's credentials and remove the login file. Private-server authentication with the current client remains unverified.
+  - **Classic Forever controlled login:** wait for the game's login form, select its **empty account field**, leave the password field empty and dismiss any game dialogs. Tap the floating **Login CF** button at the top right of the game; it appears when the initial Classic Forever session is ready. Opening it does not send input. The compact panel provides the same confirmation and action as **Menú rápido → Tools**, where full diagnostics remain available. Tap the checkbox or its label to explicitly confirm the empty-field conditions, then press **Enviar login y escanear**. Controls require a ready, focused game window; losing readiness clears confirmation. It types the account, Tab and password, requests the memory scan and sends Enter once. Startup process discovery is not the memory scan: INSPECT/APPLY wait for that action. The app does not detect the fields or dialogs; if input is interrupted, clear both fields before resetting. Do not capture or share the screen while credentials are visible. Dispatch timing is not proof that the client processed the login or the server accepted it. The existing post-patch guided retry still requires a verified patch.
   - Authenticator codes still have to be entered by hand. The game keeps running when you switch apps, so you can grab a code from an authenticator app on the same device.
 
 ---
@@ -135,9 +182,13 @@ Whenever Blizzard patches the game:
 
 Requirements: JDK 17+, Android SDK (platform 36, build-tools and platform-tools), Python 3.10+, curl, unzip, and **NDK 24.0.8215888 on Linux x86_64** to reproduce the pinned no-OpenGL control. Set `ANDROID_HOME` to the SDK directory (or `ANDROID_NDK_HOME` to that NDK).
 
+The optional private-server bridge also needs Rust/Cargo and the
+`aarch64-linux-android` Rust target (`rustup target add aarch64-linux-android`).
+
 ```bash
 printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
 tools/fetch_mali_components.sh      # Verified Wine/DXVK/Turnip + pinned PanVK and no-OpenGL control
+tools/build_forever_patcher.sh app/src/main/jniLibs/arm64-v8a/libforever_patcher_jni.so
 ./gradlew assembleModernRelease     # app/build/outputs/apk/modern/release/app-modern-release.apk
 ./gradlew assembleModernDebug       # unminified debug build, faster to iterate on
 ./gradlew :app:testModernDebugUnitTest --tests 'app.gamenative.ui.screen.wow.WowGraphicsProfileTest'
@@ -148,6 +199,12 @@ Release builds are signed with `app/keystores/keystore.properties` when it exist
 `fetch_components.sh` downloads the upstream Wine/DXVK/Turnip runtime archives and checks them against `tools/components.sha256`. If you already have them, pass a folder instead: `tools/fetch_components.sh /path/to/components`.
 
 `fetch_mali_components.sh` also verifies the PanVK producer's beta17 ZIP and stages a deterministic `panvk-mali.zip`. To reuse RealmDeck's local controls instead, run `python3 tools/stage_mali_components.py /path/to/libvulkan_panfrost.so /path/to/libGL.so.1` after fetching the upstream components. Both payloads must match the pinned hashes. Generated archives stay ignored; no game files are included.
+
+The patcher build uses its committed Cargo lockfile and emits a 16-KiB-aligned
+ARM64 JNI library. Generated `.so` files and Cargo build outputs stay ignored.
+See [`native/forever-patcher`](native/forever-patcher) for source provenance,
+guard conditions, and focused Rust tests. Omitting the library leaves official
+play available but prevents private-mode launch.
 
 ---
 
@@ -178,7 +235,7 @@ GameNative is a general game library with Steam, GOG, Epic, Amazon, EA and Rocks
 - **Package-name fixes:** several paths were hard-coded to `app.gamenative`: the bionic library path rewrite (`WINEMU_HOST_PKG` / `HOST_PKG`), the gamepad shared-memory files, the DXVK state cache and the default drives. The controller path was the reason controllers didn't work.
 - **Small robustness fixes:** non-numeric container IDs no longer crash the ID parser, and the bionic redirect library is copied in if it's missing.
 - **Keyboard fixes:** GameNative's on-screen keyboard dropped shifted symbols (`@` came through as `2`), because it sent key codes without the character or the Shift key. The fix is in `Keyboard.java` and `IMEInputReceiver.kt`. The keyboard now always goes through the IME receiver, so it appears on the Thor's bottom screen.
-- **Battle.net auto-login:** native `login.txt` client authentication managed via Keystore-encrypted credentials (`ui/screen/wow/BattleNetSignIn.kt`). Eliminates coordinate-based typing macros in favor of the game client's built-in startup authentication, with configuration available directly from the launcher setup screen.
+- **Saved login:** official Battle.net uses the client's native `login.txt` autologin; Classic Forever uses the explicitly confirmed saved-login action described above. Credentials are managed via Android Keystore (`ui/screen/wow/BattleNetSignIn.kt`), with configuration available directly from the launcher setup screen.
 - **Native In-App Game Updater (v2.0):** Live version check against Blizzard patch services, direct-from-CDN ARM64 binary and manifest downloads, CASC index synchronization, and atomic `.build.info` updates on-device over Wi-Fi without any PC dependency.
 - **Lean runtime & startup:** eliminated continuous background accelerometer polling during gameplay in favor of native OS window management, removed cold-boot bitmap allocations, guarded background performance metric collection loops, and switched DNS to native platform resolution.
 - **Removed:** every store backend (Steam and JavaSteam, GOG, Epic, Amazon, EA, Rockstar), library, login, settings, custom game scanner, and downloads screens, ExoPlayer and browser dependencies, `DownloadService`, `ContainerMigrator`, Nexus mod management, the Meta Quest/XR build, PostHog analytics, Play Integrity, the self-updater, the Room database, the notification prompt, extra bundled Box64/FEX/DXVK versions and the legacy (Android 9) build. That's roughly 135k lines of code and about half the APK size.
