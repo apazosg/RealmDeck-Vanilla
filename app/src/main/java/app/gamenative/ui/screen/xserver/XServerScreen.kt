@@ -83,6 +83,7 @@ import app.gamenative.ui.util.loadScreenEffectsConfig
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -1013,22 +1014,7 @@ fun XServerScreen(
             val profiles = manager?.getProfiles(false) ?: listOf()
 
             if (profiles.isNotEmpty()) {
-                // Use current profile (custom or Profile 0)
-                val profileIdStr = container.getExtra("profileId", "0")
-                val profileId = profileIdStr.toIntOrNull() ?: 0
-                val targetProfile = if (profileId != 0) {
-                    manager?.getProfile(profileId)
-                } else {
-                    null
-                } ?: manager?.getProfile(0) ?: profiles.getOrNull(2) ?: profiles.first()
-
                 if (!showElementEditor && !keepPausedForEditor && !showQuickMenu && !isEditMode) {
-                    Timber.d("No external devices attached, showing on-screen controls")
-                    if (!areControlsVisible) {
-                        showInputControls(targetProfile, xServerView!!.getxServer().winHandler, container)
-                        areControlsVisible = true
-                    }
-
                     PluviaApp.touchpadView?.postDelayed({
                         val view = PluviaApp.touchpadView
                         if (view != null) {
@@ -1277,25 +1263,6 @@ fun XServerScreen(
                     applyMouseCursorVisibility()
                 } else {
                     applyMouseCursorVisibility()
-
-                    // Re-evaluate whether to show on-screen controls
-                    // (same logic as scanForExternalDevices startup path)
-                    if (!hasPhysicalController && !hasPhysicalKeyboard &&
-                        !hasPhysicalMouse && !hasInternalTouchpad) {
-                        val manager = PluviaApp.inputControlsManager
-                        val profiles = manager?.getProfiles(false) ?: listOf()
-                        if (profiles.isNotEmpty() && !areControlsVisible) {
-                            val profileIdStr = container.getExtra("profileId", "0")
-                            val profileId = profileIdStr.toIntOrNull() ?: 0
-                            val targetProfile = if (profileId != 0) {
-                                manager?.getProfile(profileId)
-                            } else {
-                                null
-                            } ?: manager?.getProfile(0) ?: profiles.getOrNull(2) ?: profiles.first()
-                            showInputControls(targetProfile, xServerView!!.getxServer().winHandler, container)
-                            areControlsVisible = true
-                        }
-                    }
                 }
                 false
             }
@@ -2315,6 +2282,7 @@ fun XServerScreen(
             // Create InputControlsView and add to FrameLayout
             val icView = InputControlsView(context).apply {
                 // Configure InputControlsView
+                visibility = View.INVISIBLE
                 setXServer(xServerView.getxServer())
                 setTouchpadView(PluviaApp.touchpadView)
                 setGyroSettings(GyroSettings.fromContainer(container))
@@ -2477,52 +2445,15 @@ fun XServerScreen(
                     swapController?.stop()
                 }
             })
-            // Don't call hideInputControls() here - let the auto-show logic below handle visibility
-            // so that the view gets measured/laid out and has valid dimensions for element loading
-
-            // Auto-show on-screen controls after the view has been laid out and has proper dimensions
-            icView.post {
-                Timber.d("Auto-show logic running - view dimensions: ${icView.width}x${icView.height}")
+            // Keep the view measurable until profile elements are loaded, then hide the controls.
+            icView.doOnLayout {
                 loadedProfile?.let { profile ->
-                    // Load elements if not already loaded (view has dimensions now)
                     if (!profile.isElementsLoaded) {
-                        Timber.d("Loading profile elements for auto-show")
                         profile.loadElements(icView)
                     }
-
-                    // Only auto-show if profile has on-screen elements
-                    Timber.d("Profile has ${profile.elements.size} elements loaded")
-                    if (profile.elements.isNotEmpty()) {
-                        // Check for ACTUAL physically connected controllers, not just saved bindings
-                        val controllerManager = ControllerManager.getInstance()
-                        controllerManager.scanForDevices()
-                        val hasPhysicalController = controllerManager.getDetectedDevices().isNotEmpty()
-
-                        // Determine if controls should be shown based on priority:
-                        // 1. If touchscreen mode is true → always hide
-                        // 2. Else if physical controller detected → hide
-                        // 3. Else if physical mouse/keyboard detected → hide
-                        // 4. Else → show
-                        val shouldShowControls = when {
-                            container.isTouchscreenMode -> false
-                            hasPhysicalController -> false
-                            hasPhysicalKeyboard || hasPhysicalMouse -> false
-                            else -> true
-                        }
-
-                        if (shouldShowControls) {
-                            Timber.d("Auto-showing onscreen controls")
-                            showInputControls(profile, xServerView.getxServer().winHandler, container)
-                            areControlsVisible = true
-                        } else {
-                            Timber.d("Hiding onscreen controls")
-                            hideInputControls()
-                            areControlsVisible = false
-                        }
-                    } else {
-                        Timber.w("Profile has no elements - cannot auto-show controls")
-                    }
                 }
+                hideInputControls()
+                areControlsVisible = false
             }
             frameRating = FrameRating(context)
             frameRating?.setVisibility(View.GONE)

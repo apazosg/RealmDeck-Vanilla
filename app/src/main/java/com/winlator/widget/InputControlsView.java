@@ -234,6 +234,7 @@ public class InputControlsView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        snappingSize = w / 100;
         if (profile != null && profile.isElementsLoaded() && oldw > 0 && w != oldw) {
             cancelTouchRouting();
             profile.loadElements(this);
