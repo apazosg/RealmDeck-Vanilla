@@ -4685,7 +4685,7 @@ private suspend fun extractGraphicsDriverFiles(
                 extractGraphicsDriverComponent(context, "extra_libs", rootDir!!)
                 val renderer = GPUInformation.getRenderer(null, null)
                 if (container.wineVersion.contains("arm64ec") && renderer?.contains("Mali") != true &&
-                    !container.graphicsDriverVersion.equals("PanVK-Mali-beta17", ignoreCase = true)) {
+                    !container.graphicsDriverVersion.equals("PanVK-Mali-26.3.1", ignoreCase = true)) {
                     extractGraphicsDriverComponent(
                         context,
                         "zink_dlls",

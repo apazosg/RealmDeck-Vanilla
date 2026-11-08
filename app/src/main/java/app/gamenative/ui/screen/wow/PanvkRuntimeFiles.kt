@@ -5,8 +5,8 @@ import java.security.MessageDigest
 import org.json.JSONObject
 
 internal object PanvkRuntimeFiles {
-    const val PANVK_SIZE = 31_142_504L
-    const val PANVK_SHA256 = "5d9fdb881a66ddcd62dc06d3f6d9fe9c89b6740aaa94e3d7181d1dabab8284f9"
+    const val PANVK_SIZE = 34_850_936L
+    const val PANVK_SHA256 = "62c2b3f98ca987d5ab50b6f01e2d2c1c5b3ee995fe93666aa5da9415f65c3348"
     const val NO_GL_SIZE = 1_944L
     const val NO_GL_SHA256 = "36e36a7d3f1c6fffcaebe4c8ad3602fd72c974489bee469215fb9ed88c18124b"
 

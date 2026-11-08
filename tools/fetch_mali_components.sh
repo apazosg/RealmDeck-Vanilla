@@ -14,9 +14,9 @@ fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-URL='https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/g615-v11-csf-v0.1.0-beta.17/PanVK-Kbase-Android-g615-v11-csf-v0.1.0-beta.17-5a07217f.adpkg.zip'
+URL='https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1/Mesa-PanVK-Android-v26.3.1-795ca7ff.adpkg.zip'
 curl -fL --retry 3 -o "$WORK/panvk.zip" "$URL"
-echo "5ade77270e5c51daa26979c98e31abcc30be9c70cdc79589576b5fcedc28d632  $WORK/panvk.zip" | sha256sum -c -
+echo "0c61ef0cdd5c9314715c4a0cc34a5929dbd727ce7a30545b947577e83600b900  $WORK/panvk.zip" | sha256sum -c -
 unzip -p "$WORK/panvk.zip" libvulkan_panfrost.so > "$WORK/libvulkan_panfrost.so"
 "$CLANG" -shared -fPIC -nostdlib \
     -Wl,--no-undefined -Wl,--build-id=none -Wl,-soname,libGL.so.1 \

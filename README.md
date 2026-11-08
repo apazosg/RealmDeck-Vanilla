@@ -2,7 +2,7 @@
 
 Mali/PanVK fork of [WoW Forever for Android](https://github.com/jaredgei/wow-forever-android), porting the graphics configuration used in [RealmDeck](https://github.com/apazosg/realmdeck-android).
 
-The **Windows ARM64** client runs through Proton 11 ARM64EC and DXVK 2.4.1. Mali uses a pinned private PanVK beta17 driver through Wine's Vulkan wrapper, not Turnip or a system-driver replacement. Adreno keeps the upstream Turnip profiles. No root is required.
+The **Windows ARM64** client runs through Proton 11 ARM64EC and DXVK 2.4.1. Mali uses a pinned private PanVK 26.3.1 driver through Wine's Vulkan wrapper, not Turnip or a system-driver replacement. Adreno keeps the upstream Turnip profiles. No root is required.
 
 **Experimental port:** RealmDeck reached login and in-game on POCO xaga / Mali-G610 / Android 14 with an earlier Classic Forever client. This fork passes a launcher smoke test on that device, but its graphics route and the newer upstream client still require in-game validation. Neither result establishes support for every Mali GPU, stable gameplay, FPS, audio, or controls. See [MALI_PORT.md](MALI_PORT.md).
 
@@ -198,7 +198,7 @@ Release builds are signed with `app/keystores/keystore.properties` when it exist
 
 `fetch_components.sh` downloads the upstream Wine/DXVK/Turnip runtime archives and checks them against `tools/components.sha256`. If you already have them, pass a folder instead: `tools/fetch_components.sh /path/to/components`.
 
-`fetch_mali_components.sh` also verifies the PanVK producer's beta17 ZIP and stages a deterministic `panvk-mali.zip`. To reuse RealmDeck's local controls instead, run `python3 tools/stage_mali_components.py /path/to/libvulkan_panfrost.so /path/to/libGL.so.1` after fetching the upstream components. Both payloads must match the pinned hashes. Generated archives stay ignored; no game files are included.
+`fetch_mali_components.sh` also verifies the PanVK 26.3.1 producer ZIP and stages a deterministic `panvk-mali.zip`. To reuse RealmDeck's local controls instead, run `python3 tools/stage_mali_components.py /path/to/libvulkan_panfrost.so /path/to/libGL.so.1` after fetching the upstream components. Both payloads must match the pinned hashes. Generated archives stay ignored; no game files are included.
 
 The patcher build uses its committed Cargo lockfile and emits a 16-KiB-aligned
 ARM64 JNI library. Generated `.so` files and Cargo build outputs stay ignored.

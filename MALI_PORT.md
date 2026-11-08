@@ -50,15 +50,15 @@ against the local RealmDeck inputs and are byte-identical:
 | --- | --- |
 | Proton `proton-11.0-90624-arm64ec.wcp` | `137807f4145b1b440075f83b2b1b3501d19c4eb618784b1a28418652cae3db03` |
 | DXVK `dxvk-2.4.1-wow-aarch64-test.wcp` | `f660b5c6422b3f93cec65664f309718942e58581b5b96fa2902d55d63ce1db8a` |
-| PanVK beta17 producer ZIP | `5ade77270e5c51daa26979c98e31abcc30be9c70cdc79589576b5fcedc28d632` |
-| `libvulkan_panfrost.so` (31,142,504 bytes) | `5d9fdb881a66ddcd62dc06d3f6d9fe9c89b6740aaa94e3d7181d1dabab8284f9` |
+| PanVK 26.3.1 producer ZIP | `0c61ef0cdd5c9314715c4a0cc34a5929dbd727ce7a30545b947577e83600b900` |
+| `libvulkan_panfrost.so` (34,850,936 bytes) | `62c2b3f98ca987d5ab50b6f01e2d2c1c5b3ee995fe93666aa5da9415f65c3348` |
 | No-OpenGL `libGL.so.1` (1,944 bytes) | `36e36a7d3f1c6fffcaebe4c8ad3602fd72c974489bee469215fb9ed88c18124b` |
 
 PanVK producer: [zenithblue-oss/panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android),
-release `g615-v11-csf-v0.1.0-beta.17`, asset
-`PanVK-Kbase-Android-g615-v11-csf-v0.1.0-beta.17-5a07217f.adpkg.zip`.
+release `panvk-kbase-v26.3.1`, asset
+`Mesa-PanVK-Android-v26.3.1-795ca7ff.adpkg.zip`.
 The producer's metadata records source commit
-`5a07217f034b3e50d8c7c7794f97a2df1742613b` and `minApi=35`; packaging
+`795ca7ff3e8` and `minApi=35`; packaging
 preserves that declaration. RealmDeck's Android 14 result is narrower evidence,
 not a promise that all Android 14 devices or older releases work.
 
@@ -66,6 +66,19 @@ The data-only no-OpenGL control is rebuilt from `tools/no_opengl_shim.c` with
 NDK 24.0.8215888. It exports no GL/GLX functions and is only used by the Mali
 Wine subprocess. Packaging rejects different library sizes or hashes before
 replacing the generated archive.
+
+To reproduce the bundled asset, run `tools/fetch_mali_components.sh`; it fetches
+the pinned producer archive, builds the no-OpenGL control, validates both
+payloads, and stages the ignored `app/src/main/assets/bundled_components/panvk-mali.zip`.
+The lower-level staging command is
+`python3 tools/stage_mali_components.py /path/to/libvulkan_panfrost.so /path/to/libGL.so.1`.
+
+## User-reported device result (2026-11-08)
+
+The user reports that PanVK 26.3.1 works perfectly on a POCO X8 Pro Max after a
+validation error was corrected. This is the user's report, not an independently
+reproduced device test; no measurements or additional device verification are
+claimed here.
 
 ## Verification
 
@@ -82,7 +95,7 @@ replacing the generated archive.
   The installed private PanVK and no-OpenGL files match the pinned SHA-256
   values above. The native `Wow-ARM64.exe -d3d11` Wine process (PID 31445)
   mapped executable pages from the private
-  `contents/adrenotools/PanVK-Mali-beta17/libvulkan_panfrost.so`; Explorer also
+  `contents/adrenotools/PanVK-Mali-26.3.1/libvulkan_panfrost.so`; Explorer also
   mapped PanVK and the no-OpenGL control. The game's `Logs/gx.log` reports
   `Dx11 Device Create Successful`. The missing FEXCore extraction warning did
   not prevent this native ARM64 launch; no FEX version change was made.

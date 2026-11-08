@@ -9,7 +9,7 @@ internal data class WowGraphicsProfile(
     val mali: Boolean = false,
 ) {
     companion object {
-        const val PANVK_DRIVER = "PanVK-Mali-beta17"
+        const val PANVK_DRIVER = "PanVK-Mali-26.3.1"
         const val MALI_GRAPHICS_OPTIONS = "resourceType=ahb,bcnEmulationType=software,bcnEmulation=none,bcnEmulationCache=0"
         const val MALI_DXVK_OPTIONS = "async=0,asyncCache=0"
         const val MALI_COMPILER_OVERRIDE = "d3dcompiler_47=b"

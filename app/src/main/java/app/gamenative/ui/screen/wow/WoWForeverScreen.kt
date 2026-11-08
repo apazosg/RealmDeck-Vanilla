@@ -88,6 +88,7 @@ object WoWLauncherState {
 private const val CONTAINER_ID = "wow_forever"
 private const val READY_STATUS = "Ready to launch"
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WoWForeverScreen(
     onLaunch: (appId: String) -> Unit,

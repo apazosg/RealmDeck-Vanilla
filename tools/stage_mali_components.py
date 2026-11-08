@@ -8,7 +8,7 @@ from pathlib import Path
 import zipfile
 
 
-PANVK_SHA256 = "5d9fdb881a66ddcd62dc06d3f6d9fe9c89b6740aaa94e3d7181d1dabab8284f9"
+PANVK_SHA256 = "62c2b3f98ca987d5ab50b6f01e2d2c1c5b3ee995fe93666aa5da9415f65c3348"
 NO_GL_SHA256 = "36e36a7d3f1c6fffcaebe4c8ad3602fd72c974489bee469215fb9ed88c18124b"
 DESTINATION = Path(__file__).resolve().parents[1] / "app/src/main/assets/bundled_components/panvk-mali.zip"
 
@@ -23,20 +23,20 @@ def verified(path: Path, size: int, sha256: str) -> bytes:
 
 
 def stage(panvk: Path, no_gl: Path, destination: Path) -> None:
-    driver = verified(panvk, 31_142_504, PANVK_SHA256)
+    driver = verified(panvk, 34_850_936, PANVK_SHA256)
     shim = verified(no_gl, 1944, NO_GL_SHA256)
     metadata = {
         "schemaVersion": 1,
-        "name": "PanVK-Mali-beta17",
-        "author": "panvk-kbase-android / Mesa contributors",
-        "packageVersion": "0.1.0-beta.17",
+        "name": "PanVK-Mali-26.3.1",
+        "author": "panvk-kbase-android",
+        "packageVersion": "26.3.1",
         "vendor": "Mesa",
-        "driverVersion": "Mesa 26.3.0-devel",
+        "driverVersion": "Mesa 26.3.0-devel (git-795ca7ff3e, p0175, 2026-10-31)",
         # Preserve the producer's declaration, not a claim of broad API support.
         "minApi": 35,
-        "description": "Experimental kbase/CSF driver; RealmDeck Mali-G610 control, not universal Mali support.",
+        "description": "Experimental Mesa PanVK driver for Mali GPUs on mali_kbase; universal v6-v14 profile.",
         "libraryName": "libvulkan_panfrost.so",
-        "sourceCommit": "5a07217f034b3e50d8c7c7794f97a2df1742613b",
+        "sourceCommit": "795ca7ff3e8",
         "sourceUrl": "https://github.com/zenithblue-oss/panvk-kbase-android",
     }
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -59,7 +59,7 @@ def stage(panvk: Path, no_gl: Path, destination: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("panvk", type=Path, help="Pinned beta17 libvulkan_panfrost.so")
+    parser.add_argument("panvk", type=Path, help="Pinned PanVK 26.3.1 libvulkan_panfrost.so")
     parser.add_argument("no_gl", type=Path, help="RealmDeck no-OpenGL libGL.so.1")
     parser.add_argument("--output", type=Path, default=DESTINATION)
     args = parser.parse_args()
