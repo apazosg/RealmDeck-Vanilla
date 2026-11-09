@@ -2,6 +2,7 @@ package app.gamenative.ui.screen.wow.addons
 
 import app.gamenative.R
 import android.content.Context
+import android.net.Uri
 import app.gamenative.ui.screen.wow.WowClientDownloader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -9,6 +10,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 
 internal class ForeverAddonsService(context: Context, gamePath: String) {
@@ -37,6 +39,26 @@ internal class ForeverAddonsService(context: Context, gamePath: String) {
 
     suspend fun uninstall(addon: ForeverAddons.Addon) = serializedStore {
         val store = store(); recover(store); store.uninstall(addon.id)
+    }
+
+    suspend fun installLocal(uri: Uri, onProgress: (String) -> Unit) = serializedStore {
+        val directory = cacheDirectory()
+        val zip = File.createTempFile("local-addon-", ".zip", directory)
+        try {
+            val input = appContext.contentResolver.openInputStream(uri) ?: throw ForeverAddons.AddonException("io")
+            input.use { source -> FileOutputStream(zip).use { output ->
+                onProgress(appContext.getString(R.string.addons_import_copying))
+                source.copyTo(output)
+                output.fd.sync()
+            } }
+            val store = store(); recover(store)
+            store.installLocal(zip) {
+                onProgress(when (it) {
+                    "validating" -> appContext.getString(R.string.addons_validating)
+                    else -> appContext.getString(R.string.addons_installing)
+                })
+            }
+        } finally { zip.delete() }
     }
 
     suspend fun search(query: String, index: Int): ForeverAddonsApi.Search = io { ForeverAddonsApi.search(query, index) }

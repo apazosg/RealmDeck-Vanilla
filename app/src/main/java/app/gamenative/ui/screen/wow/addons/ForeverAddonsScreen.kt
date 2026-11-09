@@ -2,6 +2,8 @@ package app.gamenative.ui.screen.wow.addons
 
 import app.gamenative.R
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,7 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -21,10 +26,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,17 +43,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import java.time.Instant
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.text.NumberFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private val AddonsGold = Color(0xFFD6B45A)
 private val AddonsInk = Color(0xFF191713)
+private val AddonsCard = Color(0xFF2B2923)
+private val AddonsMuted = Color(0xFFB8AE98)
 
 @Composable
 internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
@@ -56,6 +73,8 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
     val service = remember(context, gamePath) { ForeverAddonsService(context, gamePath) }
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var tab by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var inventory by remember { mutableStateOf<ForeverAddonsService.Inventory?>(null) }
@@ -90,6 +109,12 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
             } finally { busy = false }
         }
     }
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) operate {
+            service.installLocal(uri) { progress = it }
+            tab = 0
+        }
+    }
     fun searchAt(index: Int) {
         val text = if (index == 0) query.trim() else submittedQuery
         if (text.isEmpty()) { searchError = context.getString(R.string.addons_search_empty); return }
@@ -104,6 +129,11 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
             finally { busy = false }
         }
     }
+    fun submitSearch() {
+        keyboardController?.hide()
+        focusManager.clearFocus()
+        searchAt(0)
+    }
 
     LaunchedEffect(service) {
         busy = true
@@ -116,33 +146,78 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
         dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false,
     )) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.92f),
+            modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.94f),
             shape = RoundedCornerShape(18.dp), color = Color(0xFF211F1A),
             contentColor = Color(0xFFF1E8D2), tonalElevation = 8.dp,
         ) {
-            Column(Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.addons_title), style = MaterialTheme.typography.headlineSmall,
-                            color = AddonsGold, fontWeight = FontWeight.Bold)
-                        Text(stringResource(R.string.addons_subtitle), style = MaterialTheme.typography.bodySmall)
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 38.dp)) {
+                    Text(stringResource(R.string.addons_title), modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium, color = AddonsGold, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { importPicker.launch(arrayOf("*/*")) }, enabled = !busy,
+                        modifier = Modifier.heightIn(min = 40.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
+                        Text(stringResource(R.string.addons_import))
                     }
-                    TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                    TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 40.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
                         Text(stringResource(R.string.addons_close))
                     }
                 }
-                TabRow(selectedTabIndex = tab, containerColor = Color.Transparent, contentColor = AddonsGold) {
-                    Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(stringResource(R.string.addons_installed)) })
-                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(stringResource(R.string.addons_search)) })
+                Row(Modifier.fillMaxWidth().padding(bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(R.string.addons_installed, R.string.addons_search).forEachIndexed { index, label ->
+                        Button(onClick = { tab = index }, modifier = Modifier.weight(1f).height(36.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            shape = RoundedCornerShape(9.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (tab == index) AddonsGold else AddonsCard,
+                                contentColor = if (tab == index) AddonsInk else AddonsMuted,
+                            )) { Text(stringResource(label), style = MaterialTheme.typography.labelLarge) }
+                    }
                 }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (tab == 1) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 7.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf(R.string.addons_curseforge, R.string.addons_wowup).forEachIndexed { index, label ->
+                            val selected = hubSelected == (index == 1)
+                            Button(onClick = {
+                                hubSelected = index == 1; page = null; hubResults = null; searchError = null
+                            }, enabled = !busy, modifier = Modifier.height(42.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                                shape = RoundedCornerShape(9.dp), colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (selected) Color(0xFF554522) else AddonsCard,
+                                    contentColor = if (selected) AddonsGold else AddonsMuted,
+                                    disabledContainerColor = AddonsCard, disabledContentColor = AddonsMuted,
+                                )) { Text(stringResource(label), style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                        }
+                        OutlinedTextField(value = query, onValueChange = { query = it.take(100) },
+                            placeholder = { Text(stringResource(R.string.addons_query), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            singleLine = true, enabled = !busy, modifier = Modifier.weight(1f).height(54.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = AddonsGold, unfocusedBorderColor = Color(0xFF625A49),
+                                focusedLabelColor = AddonsGold, cursorColor = AddonsGold,
+                                focusedTextColor = Color(0xFFF1E8D2), unfocusedTextColor = Color(0xFFF1E8D2),
+                                focusedPlaceholderColor = AddonsMuted, unfocusedPlaceholderColor = AddonsMuted,
+                                disabledTextColor = AddonsMuted,
+                            ))
+                        Button(enabled = !busy && query.isNotBlank(), onClick = { submitSearch() },
+                            modifier = Modifier.height(42.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                            shape = RoundedCornerShape(9.dp), colors = ButtonDefaults.buttonColors(
+                                containerColor = AddonsGold, contentColor = AddonsInk,
+                                disabledContainerColor = Color(0xFF514A3B), disabledContentColor = AddonsMuted,
+                            )) { Text(stringResource(R.string.addons_search_button), style = MaterialTheme.typography.labelLarge) }
+                    }
+                }
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     operationError?.let { Notice(it, true) }
                     if (tab == 0) {
                         inventoryError?.let { Notice(it, true) }
                         inventory?.let { local ->
-                            Text(stringResource(R.string.addons_destination, local.destination), color = AddonsGold,
-                                style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.addons_destination, local.destination), color = AddonsMuted,
+                                style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (local.addons.isEmpty()) Notice(stringResource(R.string.addons_empty_installed))
                             local.addons.forEach { addon ->
                                 AddonRow(addon, !busy,
@@ -150,27 +225,11 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                                     onUninstall = { operate { service.uninstall(addon) } })
                             }
                         }
-                        TextButton(enabled = !busy, onClick = { refresh() }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        TextButton(enabled = !busy, onClick = { refresh() }, modifier = Modifier.heightIn(min = 38.dp),
+                            colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
                             Text(stringResource(R.string.addons_refresh))
                         }
                     } else {
-                        Text(stringResource(R.string.addons_source), color = AddonsGold)
-                        Row {
-                            TextButton(enabled = !busy, onClick = {
-                                hubSelected = false; page = null; hubResults = null; searchError = null
-                            }) { Text(if (!hubSelected) "✓ ${stringResource(R.string.addons_curseforge)}" else stringResource(R.string.addons_curseforge)) }
-                            TextButton(enabled = !busy, onClick = {
-                                hubSelected = true; page = null; hubResults = null; searchError = null
-                            }) { Text(if (hubSelected) "✓ ${stringResource(R.string.addons_wowup)}" else stringResource(R.string.addons_wowup)) }
-                        }
-                        OutlinedTextField(value = query, onValueChange = { query = it.take(100) },
-                            label = { Text(stringResource(R.string.addons_query)) }, singleLine = true, enabled = !busy,
-                            modifier = Modifier.fillMaxWidth())
-                        Button(enabled = !busy && query.isNotBlank(), onClick = { searchAt(0) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = AddonsGold, contentColor = AddonsInk)) {
-                            Text(stringResource(R.string.addons_search_button))
-                        }
                         searchError?.let { Notice(it, true) }
                         page?.let { results ->
                             if (results.projects.isEmpty()) Notice(stringResource(R.string.addons_no_results))
@@ -180,7 +239,10 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                                     onLink = { runCatching { uriHandler.openUri(project.websiteUrl) } })
                             }
                             results.nextIndex?.let { next ->
-                                TextButton(enabled = !busy, onClick = { searchAt(next) }) { Text(stringResource(R.string.addons_next_page)) }
+                                TextButton(enabled = !busy, onClick = { searchAt(next) },
+                                    colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
+                                    Text(stringResource(R.string.addons_next_page))
+                                }
                             }
                         }
                         hubResults?.let { results ->
@@ -193,10 +255,11 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                         }
                     }
                 }
-                if (busy) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                    CircularProgressIndicator(color = AddonsGold, modifier = Modifier.height(22.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(progress.ifBlank { stringResource(R.string.addons_working) }, style = MaterialTheme.typography.bodySmall)
+                if (busy) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 5.dp).height(22.dp)) {
+                    CircularProgressIndicator(color = AddonsGold, trackColor = AddonsCard, modifier = Modifier.size(17.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(progress.ifBlank { stringResource(R.string.addons_working) }, style = MaterialTheme.typography.labelSmall,
+                        color = AddonsMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -205,28 +268,44 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
 
 @Composable
 private fun AddonRow(addon: ForeverAddons.Addon, enabled: Boolean, onToggle: (Boolean) -> Unit, onUninstall: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Color(0xFF2B2923), RoundedCornerShape(12.dp)).padding(12.dp)) {
-        Text(addon.title, color = AddonsGold, fontWeight = FontWeight.SemiBold)
+    Column(Modifier.fillMaxWidth().background(AddonsCard, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Text(addon.title, color = AddonsGold, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("${addon.version ?: stringResource(R.string.addons_unknown_version)} · ${addon.folders.joinToString()}",
-            style = MaterialTheme.typography.bodySmall)
-        if (addon.manageable) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(if (addon.enabled) R.string.addons_enabled else R.string.addons_disabled), modifier = Modifier.weight(1f))
-            Switch(checked = addon.enabled, onCheckedChange = onToggle, enabled = enabled)
-            TextButton(enabled = enabled, onClick = onUninstall) { Text(stringResource(R.string.addons_uninstall)) }
+            style = MaterialTheme.typography.bodySmall, color = AddonsMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (addon.manageable) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 40.dp)) {
+            Text(stringResource(if (addon.enabled) R.string.addons_enabled else R.string.addons_disabled),
+                modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            Switch(checked = addon.enabled, onCheckedChange = onToggle, enabled = enabled,
+                colors = SwitchDefaults.colors(checkedThumbColor = AddonsInk, checkedTrackColor = AddonsGold,
+                    uncheckedThumbColor = AddonsMuted, uncheckedTrackColor = Color(0xFF49453D),
+                    uncheckedBorderColor = Color(0xFF77705F), disabledCheckedTrackColor = Color(0xFF75633A)))
+            TextButton(enabled = enabled, onClick = onUninstall, colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
+                Text(stringResource(R.string.addons_uninstall))
+            }
         } else Text(stringResource(R.string.addons_manual_folder), color = AddonsGold, style = MaterialTheme.typography.bodySmall)
     }
 }
 
 @Composable
 private fun ProjectRow(project: ForeverAddonsApi.Project, enabled: Boolean, onInstall: () -> Unit, onLink: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Color(0xFF2B2923), RoundedCornerShape(12.dp)).padding(12.dp)) {
-        Text(project.name, color = AddonsGold, fontWeight = FontWeight.SemiBold)
-        if (project.authors.isNotEmpty()) Text(stringResource(R.string.addons_authors, project.authors.joinToString()))
-        if (project.summary.isNotBlank()) Text(project.summary, style = MaterialTheme.typography.bodySmall)
+    Column(Modifier.fillMaxWidth().background(AddonsCard, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(project.name, color = AddonsGold, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+        if (project.authors.isNotEmpty()) Text(stringResource(R.string.addons_authors, project.authors.joinToString()),
+            style = MaterialTheme.typography.labelSmall, color = AddonsMuted)
+        if (project.summary.isNotBlank()) Text(project.summary, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, color = Color(0xFFE8DFC9))
+        ProjectStats(project.downloadCount, project.updatedAt, project.rating)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(enabled = enabled && project.websiteUrl.isNotBlank(), onClick = onLink) { Text(stringResource(R.string.addons_project_page)) }
+            TextButton(enabled = project.websiteUrl.isNotBlank(), onClick = onLink,
+                colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
+                Text(stringResource(R.string.addons_project_page), style = MaterialTheme.typography.labelMedium)
+            }
             Spacer(Modifier.weight(1f))
-            Button(enabled = enabled, onClick = onInstall, colors = ButtonDefaults.buttonColors(containerColor = AddonsGold, contentColor = AddonsInk)) {
+            Button(enabled = enabled, onClick = onInstall, modifier = Modifier.heightIn(min = 36.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AddonsGold, contentColor = AddonsInk,
+                    disabledContainerColor = Color(0xFF514A3B), disabledContentColor = AddonsMuted)) {
                 Text(stringResource(R.string.addons_install))
             }
         }
@@ -235,18 +314,46 @@ private fun ProjectRow(project: ForeverAddonsApi.Project, enabled: Boolean, onIn
 
 @Composable
 private fun HubProjectRow(project: ForeverWowUpApi.Project, enabled: Boolean, onInstall: () -> Unit, onLink: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Color(0xFF2B2923), RoundedCornerShape(12.dp)).padding(12.dp)) {
-        Text(project.name, color = AddonsGold, fontWeight = FontWeight.SemiBold)
-        Text(stringResource(R.string.addons_author, project.author))
+    Column(Modifier.fillMaxWidth().background(AddonsCard, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(project.name, color = AddonsGold, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.addons_author, project.author), style = MaterialTheme.typography.labelSmall, color = AddonsMuted)
+        ProjectStats(project.downloadCount, project.updatedAt, project.rating)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(enabled = enabled, onClick = onLink) { Text(stringResource(R.string.addons_project_page)) }
+            TextButton(onClick = onLink, colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
+                Text(stringResource(R.string.addons_project_page), style = MaterialTheme.typography.labelMedium)
+            }
             Spacer(Modifier.weight(1f))
-            Button(enabled = enabled, onClick = onInstall, colors = ButtonDefaults.buttonColors(containerColor = AddonsGold, contentColor = AddonsInk)) {
+            Button(enabled = enabled, onClick = onInstall, modifier = Modifier.heightIn(min = 36.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AddonsGold, contentColor = AddonsInk,
+                    disabledContainerColor = Color(0xFF514A3B), disabledContentColor = AddonsMuted)) {
                 Text(stringResource(R.string.addons_install))
             }
         }
     }
 }
+
+@Composable
+private fun ProjectStats(downloads: Long?, updatedAt: String?, rating: Double?) {
+    val locale = LocalContext.current.resources.configuration.locales[0]
+    val values = buildList {
+        downloads?.let { add(stringResource(R.string.addons_downloads, NumberFormat.getIntegerInstance(locale).format(it))) }
+        updatedAt?.let { formatAddonDate(it, locale)?.let { formatted -> add(stringResource(R.string.addons_updated, formatted)) } }
+        rating?.takeIf { it.isFinite() && it >= 0.0 }?.let {
+            add(stringResource(R.string.addons_rating, NumberFormat.getNumberInstance(locale).format(it)))
+        }
+    }
+    if (values.isNotEmpty()) Text(values.joinToString("   ·   "), style = MaterialTheme.typography.labelSmall, color = AddonsGold,
+        maxLines = 2, overflow = TextOverflow.Ellipsis)
+}
+
+private fun formatAddonDate(value: String, locale: java.util.Locale): String? = runCatching {
+    val date = runCatching { Instant.parse(value).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
+        .recoverCatching { OffsetDateTime.parse(value).toLocalDate() }
+        .recoverCatching { LocalDate.parse(value) }.getOrThrow()
+    DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(date)
+}.getOrNull()
 
 @Composable
 private fun Notice(text: String, error: Boolean = false) {

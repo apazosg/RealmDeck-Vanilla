@@ -2,6 +2,7 @@
     <string name="addons_title">Addons</string>
     <string name="addons_subtitle">World of Warcraft · Classic Forever</string>
     <string name="addons_close">Cerrar</string>
+    <string name="addons_import">Importar addon</string>
     <string name="addons_installed">Instalados</string>
     <string name="addons_search">Buscar</string>
     <string name="addons_destination">Destino: %1$s</string>
@@ -23,11 +24,15 @@
     <string name="addons_manual_folder">Carpeta manual · solo lectura</string>
     <string name="addons_authors">Por %1$s</string>
     <string name="addons_author">Autor: %1$s</string>
+    <string name="addons_downloads">%1$s descargas</string>
+    <string name="addons_updated">Actualizado %1$s</string>
+    <string name="addons_rating">Puntuación %1$s</string>
     <string name="addons_project_page">Página del proyecto</string>
     <string name="addons_install">Instalar</string>
     <string name="addons_download_progress">Descargando: %1$s de %2$s</string>
     <string name="addons_validating">Validando archivo…</string>
     <string name="addons_installing">Instalando…</string>
+    <string name="addons_import_copying">Copiando ZIP local…</string>
     <string name="addons_error_dependency">Instala y activa primero las dependencias requeridas desde la misma fuente.</string>
     <string name="addons_error_compatibility">No se pudo verificar un paquete compatible con Forever 16001. No se instalará otra variante.</string>
     <string name="addons_error_conflict">Este addon o una de sus carpetas ya existe. No se sobrescribirá.</string>

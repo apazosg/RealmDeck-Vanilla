@@ -8,6 +8,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.LocalDate
+import java.time.OffsetDateTime
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -15,7 +18,10 @@ import org.json.JSONObject
 internal object ForeverAddonsApi {
     private const val BASE = "https://wow-forever-mali-backend.vercel.app/api/addons/"
     private const val MAX_ZIP = 64L * 1024 * 1024
-    data class Project(val id: Long, val name: String, val summary: String, val authors: List<String>, val websiteUrl: String)
+    data class Project(
+        val id: Long, val name: String, val summary: String, val authors: List<String>, val websiteUrl: String,
+        val downloadCount: Long? = null, val updatedAt: String? = null, val rating: Double? = null,
+    )
     data class Search(val projects: List<Project>, val index: Int, val nextIndex: Int?)
     data class Dependency(val projectId: Long, val name: String)
     data class Package(val projectId: Long, val fileId: Long, val name: String, val fileName: String,
@@ -74,7 +80,10 @@ internal object ForeverAddonsApi {
                 it.startsWith("https://www.curseforge.com/wow/addons/")
             }.orEmpty()
             Project(positive(item, "id"), item.getString("name").take(200), item.optString("summary").take(1000),
-                (0 until minOf(authors.length(), 10)).map { authors.getString(it).take(100) }, link)
+                (0 until minOf(authors.length(), 10)).map { authors.getString(it).take(100) }, link,
+                item.optLongOrNull("downloadCount")?.takeIf { it >= 0 },
+                item.optStringOrNull("updatedAt")?.takeIf(::isParseableDate),
+                item.optDoubleOrNull("rating")?.takeIf { it >= 0.0 && it.isFinite() })
         }, result.getInt("index"), if (result.isNull("nextIndex")) null else result.getInt("nextIndex").also {
             if (it <= index || it > 10_000) throw ApiException("invalid-response")
         })
@@ -137,6 +146,21 @@ internal object ForeverAddonsApi {
     private fun positive(value: JSONObject, key: String): Long = value.getLong(key).also {
         if (it <= 0) throw ApiException("invalid-response")
     }
+
+    private fun JSONObject.optLongOrNull(key: String): Long? = runCatching {
+        if (isNull(key)) null else opt(key)?.toString()?.toLongOrNull()
+    }.getOrNull()
+
+    private fun JSONObject.optDoubleOrNull(key: String): Double? = runCatching {
+        if (isNull(key)) null else opt(key)?.toString()?.toDoubleOrNull()
+    }.getOrNull()
+
+    private fun JSONObject.optStringOrNull(key: String): String? = runCatching {
+        if (isNull(key)) null else optString(key).takeIf(String::isNotBlank)
+    }.getOrNull()
+
+    private fun isParseableDate(value: String): Boolean = runCatching { Instant.parse(value) }.isSuccess ||
+        runCatching { OffsetDateTime.parse(value) }.isSuccess || runCatching { LocalDate.parse(value) }.isSuccess
 
     private fun bounded(input: InputStream, limit: Int): ByteArray {
         val out = ByteArrayOutputStream()

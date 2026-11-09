@@ -28,7 +28,10 @@ export interface AddonResponse {
 
 type Fetcher = typeof fetch;
 interface ServiceOptions { apiKey?: string; fetcher?: Fetcher; }
-interface Mod { id: number; name: string; summary?: string; authors?: { name?: string }[]; links?: { websiteUrl?: string }; }
+interface Mod {
+  id: number; name: string; summary?: string; authors?: { name?: string }[]; links?: { websiteUrl?: string };
+  downloadCount?: unknown; dateModified?: unknown; rating?: unknown;
+}
 interface CfFile {
   id: number; modId: number; displayName?: string; fileName?: string; fileLength?: number;
   isAvailable?: boolean; isServerPack?: boolean | null; releaseType?: number; gameVersions?: string[];
@@ -190,6 +193,18 @@ function validMod(value: unknown): value is Mod {
   return typeof value === "object" && value !== null && Number.isSafeInteger((value as Mod).id) && (value as Mod).id > 0 &&
     typeof (value as Mod).name === "string";
 }
+function downloadCount(mod: Mod): number | null {
+  return typeof mod.downloadCount === "number" && Number.isSafeInteger(mod.downloadCount) && mod.downloadCount >= 0
+    ? mod.downloadCount : null;
+}
+function updatedAt(mod: Mod): string | null {
+  if (typeof mod.dateModified !== "string") return null;
+  const timestamp = Date.parse(mod.dateModified);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
+}
+function rating(mod: Mod): number | null {
+  return typeof mod.rating === "number" && Number.isFinite(mod.rating) && mod.rating >= 0 ? mod.rating : null;
+}
 function validFile(value: unknown): value is CfFile {
   return typeof value === "object" && value !== null && Number.isSafeInteger((value as CfFile).id) &&
     (value as CfFile).id > 0 && Number.isSafeInteger((value as CfFile).modId) && (value as CfFile).modId > 0 &&
@@ -290,7 +305,7 @@ export async function routeAddonSearch(req: AddonRequest, res: AddonResponse, op
     if (!/^(0|[1-9]\d*)$/.test(rawIndex) || !Number.isSafeInteger(Number(rawIndex)) || Number(rawIndex) > 10_000) throw new AddonError(400, "invalid-index");
     const key = getKey(options);
     // Search lists projects only; file lookup and download independently verify exact Forever compatibility.
-    const url = `${API}/mods/search?gameId=${GAME_ID}&searchFilter=${encodeURIComponent(query)}&index=${Number(rawIndex)}&pageSize=${PAGE_SIZE}`;
+    const url = `${API}/mods/search?gameId=${GAME_ID}&searchFilter=${encodeURIComponent(query)}&sortField=1&sortOrder=desc&index=${Number(rawIndex)}&pageSize=${PAGE_SIZE}`;
     const result = await cfJson(url, key, options);
     const root = result as { data?: unknown; pagination?: { index?: number; pageSize?: number; resultCount?: number; totalCount?: number } };
     const data = dataOf(root);
@@ -306,6 +321,7 @@ export async function routeAddonSearch(req: AddonRequest, res: AddonResponse, op
       id: mod.id, name: mod.name.slice(0, 200), summary: typeof mod.summary === "string" ? mod.summary.slice(0, 1000) : "",
       authors: Array.isArray(mod.authors) ? mod.authors.flatMap((a) => typeof a?.name === "string" ? [a.name.slice(0, 100)] : []).slice(0, 10) : [],
       websiteUrl: safeWebsite(mod.links?.websiteUrl),
+      downloadCount: downloadCount(mod), updatedAt: updatedAt(mod), rating: rating(mod),
     }));
     const count = pagination.resultCount!;
     sendJson(res, 200, { projects, index, nextIndex: index + count < pagination.totalCount! && count > 0 ? index + count : null });

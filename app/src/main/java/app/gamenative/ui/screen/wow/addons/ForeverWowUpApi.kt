@@ -8,11 +8,15 @@ import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.time.Instant
 import org.json.JSONObject
 
 /** Hub catalog metadata is not proof of ZIP integrity or absence of dependencies. */
 internal object ForeverWowUpApi {
-    data class Project(val id: Long, val name: String, val author: String, val repository: String)
+    data class Project(
+        val id: Long, val name: String, val author: String, val repository: String,
+        val downloadCount: Long? = null, val updatedAt: String? = null, val rating: Double? = null,
+    )
     data class Release(val project: Project, val id: Long, val name: String, val url: String)
     data class Asset(val release: Release, val size: Long, val sha256: String)
     class HubException(val code: String) : IllegalStateException(code)
@@ -156,8 +160,31 @@ internal object ForeverWowUpApi {
         val repository = value.getString("repository")
         if (value.getString("source") != "GitHub" || !repositoryPattern.matches(repository)) fail("unsupported-source")
         validateUrl(repository, setOf("github.com"))
+        val updatedAt = value.optJSONArray("releases")?.let { releases ->
+            (0 until releases.length()).asSequence().mapNotNull { index -> releases.optJSONObject(index) }
+                .filterNot { it.optBoolean("prerelease", true) }
+                .filter { release ->
+                    val versions = release.optJSONArray("game_versions") ?: return@filter false
+                    (0 until versions.length()).any { versionIndex ->
+                        val version = versions.optJSONObject(versionIndex)
+                        version?.optString("game_type") == "forever" && version.optString("interface") == "16001"
+                    }
+                }
+                .mapNotNull { release ->
+                    release.optString("published_at").takeIf(String::isNotBlank)?.let { date ->
+                        runCatching { Instant.parse(date) }.getOrNull()?.let { it to date }
+                    }
+                }.maxByOrNull { it.first }?.second
+        }
+        val downloadCount = (value.opt("total_download_count") as? Number)?.let { count ->
+            runCatching {
+                val exact = count.toString().toBigDecimal().toBigIntegerExact()
+                exact.takeIf { count.toDouble().isFinite() && it.signum() >= 0 && it <= Long.MAX_VALUE.toBigInteger() }?.toLong()
+            }.getOrNull()
+        }
         return Project(positive(value, "id"), value.getString("repository_name").take(200),
-            value.getString("owner_name").take(100), repository)
+            value.getString("owner_name").take(100), repository,
+            downloadCount, updatedAt, null)
     }
 
     internal fun validateUrl(value: String, hosts: Set<String>) {
