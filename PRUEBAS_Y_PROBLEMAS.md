@@ -1,13 +1,85 @@
 # Classic Forever / Mali: pruebas y problemas
 
-Actualizado: **8 de noviembre de 2026**. Registro resumido; el historial técnico
+Actualizado: **9 de noviembre de 2026**. Registro resumido; el historial técnico
 completo está en [MALI_PORT.md](MALI_PORT.md).
 
-**Último resultado: login conseguido en el POCO X4 GT USB**, con el scanner
-restaurado y un reenvío de credenciales en la misma sesión ya parcheada. Véase
-[el análisis del positivo](#login-conseguido-en-el-x4-análisis-y-versión-de-referencia).
-La optimización está pausada por petición del usuario; no se atribuye este
-positivo al X8 ni a las revisiones anteriores de esta página.
+**Último resultado: el usuario confirmó el login automático en el POCO X8 Pro
+Max.** La APK posterior elimina el botón manual y compila; su instalación en el
+teléfono todavía no está verificada. El positivo anterior del X4 se conserva en
+[su análisis histórico](#login-conseguido-en-el-x4-análisis-y-versión-de-referencia).
+
+## Funcionamiento actual del parcheo
+
+Flujo implementado el **9 de noviembre de 2026**, en el commit `709a446`:
+
+1. **Preparación y login automático.** Al arrancar Classic Forever,
+   `prepareLaunch()` prepara `ClassicForever.wtf` y carga las credenciales de
+   `CLASSIC_FOREVER`, separadas de las oficiales. Reutiliza el mecanismo existente
+   de `_forever_/login.txt`: el propio cliente consume las credenciales e inicia
+   sesión; no se envían teclas desde un botón del overlay. Se conserva la limpieza
+   temporal existente mediante `startLoginWatcher()` y los cierres del launcher.
+2. **Escaneo activado desde el arranque.** Antes de lanzar el cliente,
+   `ForeverPatchWorker.start()` crea la sesión y el hilo, y llama inmediatamente a
+   `requestScan()`. La activación queda registrada en un latch: no se pierde si el
+   hilo todavía no ha llegado a esperar. Login y parcheo avanzan en paralelo; el
+   escáner no espera un Enter, el fin del login ni una línea de `Connection.log`.
+   El botón manual sobre el juego se ha retirado.
+3. **Descubrimiento del proceso.** El worker ejecuta `FIND` sobre el ejecutable
+   del juego propiedad de la app. Conserva PID y `startTicks` para comprobar que
+   sigue trabajando sobre la misma instancia. Si el proceso aún no existe,
+   `NOT_FOUND` sin `errorKind` se reintenta; no exige que WoW ya esté listo al
+   activar el escaneo.
+4. **Inspección y aplicación juntas.** Una vez encontrado el proceso, el worker
+   llama a `inspectOwnedGame(..., apply=true)`, registrado como `APPLY`. Esa llamada
+   busca los almacenes, los valida y aplica el parche cuando corresponde; no hay
+   una pasada `INSPECT` independiente antes de cada `APPLY`. El scanner nativo lee
+   bloques de **1 MiB**, con solape para no perder candidatos entre lecturas.
+   Usa `memchr` para localizar el primer byte del ancla y después comprueba el
+   ancla completa, la alineación y el bloque. El contrato del parche no cambia.
+5. **Mantenimiento sin repetir el escaneo completo.** Tras un resultado
+   `PATCHED` o `ALREADY_PATCHED`, el nativo conserva las direcciones verificadas,
+   asociadas a PID, `startTicks` y ejecutable. En llamadas posteriores revalida el
+   proceso y los bloques completos de esas direcciones; si siguen parcheados,
+   devuelve `ALREADY_PATCHED` sin recorrer toda la memoria. Si la identidad o un
+   bloque dejan de coincidir, descarta la caché y vuelve al recorrido normal.
+
+### Reintentos, tiempos y cierre
+
+- Antes de verificar el parche, el ciclo espera **500 ms** entre intentos; después
+  espera **5 segundos** entre mantenimientos. Son pausas entre llamadas, no una
+  garantía de duración total de cada ciclo.
+- `NOT_FOUND` e `INCOMPLETE` se reintentan únicamente si no hubo intento de
+  escritura, bytes escritos ni indicios de mutación parcial o desconocida.
+  Una comprobación incompleta de mantenimiento no demuestra que el parche haya
+  desaparecido. Los demás fallos se registran y detienen el worker.
+- El presupuesto previo al primer parche sigue siendo **10 minutos desde la
+  solicitud de escaneo**, ahora hecha al arrancar, no desde un Login del cliente.
+  Una vez verificado el parche, ese presupuesto no corta el mantenimiento.
+- La sesión anterior se cancela al iniciar otra; el cierre del juego o de la app
+  detiene su worker. También se comprueba que el proceso encontrado siga vivo.
+- **Glue es diagnóstico, no disparador ni requisito.** Se siguen registrando los
+  eventos observables de login/autenticación. Un log vacío o tardío no impide
+  parchear, y el envío de Enter del antiguo botón no es el T0 del autologin actual.
+
+### Verificación de esta revisión
+
+- APK con autologin `2297f602…`: instalada en el X8 conservando datos; el usuario
+  confirmó «funcionó!». Logcat acredita `PATCHED complete=true` y mantenimiento
+  `ALREADY_PATCHED`. La captura de `Connection.log` quedó vacía: no se usa como
+  prueba de autenticación ni como medida de Login T0. **Parche verificado y login
+  conseguido son evidencias distintas.**
+- Pasaron las 13 pruebas existentes de `BattleNetSignInTest` (2),
+  `ClassicForeverLoginFlowTest` (5) y `ClassicForeverPatchDebugTest` (6).
+- APK posterior sin botón `4c38eda1…`: compilación correcta y descarga HTTP
+  comprobada contra su SHA-256. Se entrega para descarga porque ADB se desconectó;
+  su instalación y comprobación visual en el X8 siguen pendientes.
+- Implementación: `WoWForeverScreen.kt`, `BattleNetSignIn.kt`,
+  `native/forever-patcher/core/src/patch.rs` y
+  `native/forever-patcher/src/production.rs`. El montaje del botón se retiró de
+  `XServerScreen.kt`.
+
+Las secciones siguientes conservan el historial anterior; los controles manuales,
+estados de instalación y problemas allí descritos no sustituyen este flujo actual.
 
 ## Instalaciones anteriores y estado del X8
 

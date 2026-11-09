@@ -987,3 +987,21 @@ timeline and evidence paths are in [PRUEBAS_Y_PROBLEMAS.md](PRUEBAS_Y_PROBLEMAS.
 - Optimization is paused at the user's request to analyze and record this
   working baseline. This checkpoint changed documentation and preserved existing
   evidence only; it did not change code or initiate another login.
+
+### Automatic login and optimized startup patching (2026-11-09)
+
+- Runtime commit `709a446` restores Classic Forever saved-credential `login.txt`
+  autologin and activates scanning before launching the client. Glue remains
+  diagnostic; neither its log nor a manual button is required to start patching.
+  The manual in-game login/scan overlay has been removed.
+- The initial `APPLY` combines inspection and patching. Native scanning uses
+  overlapping 1 MiB chunks and `memchr` anchor search; maintenance validates cached
+  complete stores for the same process identity instead of rescanning all memory.
+- The user confirmed automatic login on the X8 with APK `2297f602…`; device logcat
+  separately records `PATCHED complete=true` and `ALREADY_PATCHED`. Its captured
+  `Connection.log` was empty, so it is not authentication or Login T0 evidence.
+  The later no-button APK `4c38eda1…` builds and has a hash-verified HTTP download;
+  installation/visual verification on the X8 is still pending after ADB disconnected.
+- The current flow, retry/maintenance timing, cancellation and evidence limits are
+  documented in [Funcionamiento actual del parcheo](PRUEBAS_Y_PROBLEMAS.md#funcionamiento-actual-del-parcheo).
+  Earlier entries above describe historical revisions, not additional startup gates.
