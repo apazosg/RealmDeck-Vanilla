@@ -76,7 +76,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.gamenative.R
-import app.gamenative.ui.screen.wow.ClassicForeverLoginOverlay
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.ui.util.applyScreenEffectsConfig
 import app.gamenative.ui.util.loadScreenEffectsConfig
@@ -2516,17 +2515,6 @@ fun XServerScreen(
     )
         }
 
-        if (!showQuickMenu && !keepPausedForEditor && !showElementEditor &&
-            !showPhysicalControllerDialog && !showTouchGestureDialog && !showShooterModeDialog &&
-            !isEditMode && !manualResumeMode
-        ) {
-            ClassicForeverLoginOverlay(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp),
-            )
-        }
-
         // Click highlight overlay (gesture overhaul)
         if (currentGestureConfig.showClickHighlight && clickHighlightPoints.isNotEmpty()) {
             app.gamenative.ui.component.ClickHighlightOverlay(points = clickHighlightPoints)
@@ -4686,7 +4674,7 @@ private suspend fun extractGraphicsDriverFiles(
                 extractGraphicsDriverComponent(context, "extra_libs", rootDir!!)
                 val renderer = GPUInformation.getRenderer(null, null)
                 if (container.wineVersion.contains("arm64ec") && renderer?.contains("Mali") != true &&
-                    !container.graphicsDriverVersion.equals("PanVK-Mali-26.3.1", ignoreCase = true)) {
+                    !container.graphicsDriverVersion.startsWith("PanVK-Mali-", ignoreCase = true)) {
                     extractGraphicsDriverComponent(
                         context,
                         "zink_dlls",

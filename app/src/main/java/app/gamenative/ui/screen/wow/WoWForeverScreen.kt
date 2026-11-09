@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -103,7 +104,16 @@ fun WoWForeverScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val gpu = remember { detectWowGpu(context) }
+    val detectedGpu = remember { detectWowGpu(context) }
+    var panvkVersion by remember {
+        mutableStateOf(WowGraphicsProfile.panvkVersion(
+            context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
+                .getString("panvk_driver", WowGraphicsProfile.PANVK_DRIVER) ?: WowGraphicsProfile.PANVK_DRIVER
+        ))
+    }
+    val gpu = remember(detectedGpu, panvkVersion) {
+        if (detectedGpu.mali) detectedGpu.copy(driver = panvkVersion.driver) else detectedGpu
+    }
 
     var gamePath by remember { mutableStateOf(GamePath.load(context)) }
     var files by remember { mutableStateOf(GamePath.Status()) }
@@ -292,7 +302,7 @@ fun WoWForeverScreen(
                         scope.launch(Dispatchers.Main) { statusText = msg }
                     }
                 }
-                // Prepare the scanner session; process discovery starts after the explicit login action.
+                // Start patching before the client can submit its saved login automatically.
                 if (classicForever) ForeverPatchWorker.start(context, File(gamePath))
                 statusText = context.getString(R.string.cf_launcher_booting)
                 onLaunch(containerId)
@@ -603,7 +613,7 @@ fun WoWForeverScreen(
                 }
             }
             Row(Modifier.fillMaxWidth().height(32.dp).background(Color(0xE8101215)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.cf_launcher_app_version, BuildConfig.VERSION_NAME), Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp)
+                Text("${stringResource(R.string.cf_launcher_app_version, BuildConfig.VERSION_NAME)}   |   ${if (gpu.mali) "Mali / PanVK" else "Adreno / Turnip"}", Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp)
                 TextButton(onClick = { showDiagnostics = true }, modifier = Modifier.height(30.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("ⓘ  ${stringResource(R.string.cf_launcher_diagnostics)}", color = Color(0xFFF1E7D5), fontSize = 11.sp) }
             }
         }
@@ -621,6 +631,19 @@ fun WoWForeverScreen(
                 Text(stringResource(R.string.cf_launcher_official), color = Color.White)
             }
             OptionMenu(stringResource(R.string.cf_launcher_region, region.localizedLabel(context)), Icons.Default.Public, GameRegion.entries, region, { it.localizedLabel(context) }, !isLaunching && !classicForever) { GameRegion.save(context, it); region = it }
+            if (gpu.mali) {
+                OptionMenu(
+                    stringResource(R.string.cf_launcher_panvk_version, panvkVersion.label),
+                    Icons.Default.Settings,
+                    WowGraphicsProfile.PANVK_VERSIONS,
+                    panvkVersion,
+                    { it.label },
+                    true,
+                ) {
+                    panvkVersion = it
+                    context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putString("panvk_driver", it.driver).apply()
+                }
+            }
             Text(stringResource(R.string.cf_launcher_path, gamePath), color = Color.White, fontSize = 12.sp)
             TextButton(onClick = { checkFiles(); checkVersionStatus(); checkAppUpdate(); if (classicForever) refreshClassicStatus() }) { Text(stringResource(R.string.cf_launcher_refresh_status), color = WowGold) }
             if (hasSavedLogin) TextButton(onClick = { BattleNetSignIn.forget(context, serverMode); BattleNetSignIn.removeLoginFile(File(gamePath)); hasSavedLogin = false }) { Text(stringResource(R.string.cf_launcher_forget_login), color = WowGold) }
@@ -1106,7 +1129,6 @@ private class StorageAccessDeniedException(cause: Throwable) : Exception(cause)
 private fun Throwable.isPermissionDenied() =
     message?.let { "EPERM" in it || "Operation not permitted" in it } == true
 
-private const val PANVK_ASSET = "panvk-mali.zip"
 private const val PROTON_VERSION = "proton-11.0-90624-arm64ec"
 private const val DXVK_VERSION = "2.4.1-wow-aarch64-test"
 
@@ -1178,11 +1200,10 @@ private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, scr
 
     val arm64Exe = File(gameRoot, "$FLAVOR_DIR/$EXE_NAME")
     BattleNetSignIn.removeLoginFile(gameRoot)
-    if (!classicForever) {
-        BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.OFFICIAL)?.let { login ->
-            BattleNetSignIn.writeLoginFile(gameRoot, login)
-            BattleNetSignIn.startLoginWatcher(gameRoot)
-        }
+    val loginMode = if (classicForever) BattleNetSignIn.ServerMode.CLASSIC_FOREVER else BattleNetSignIn.ServerMode.OFFICIAL
+    BattleNetSignIn.load(context, loginMode)?.let { login ->
+        BattleNetSignIn.writeLoginFile(gameRoot, login)
+        BattleNetSignIn.startLoginWatcher(gameRoot)
     }
     if (!arm64Exe.exists()) {
         try {
@@ -1463,9 +1484,9 @@ private object ForeverPatchWorker {
             }
             try {
                 session.scanActivation.awaitWake(Long.MAX_VALUE)
-                if (active === session && !session.cancelled.get()) Timber.i("ClassicForever process discovery and memory scanning started after explicit login action")
+                if (active === session && !session.cancelled.get()) Timber.i("ClassicForever process discovery and memory scanning started")
                 while (active === session && !session.cancelled.get()) {
-                    // Preserve login diagnostics after the explicit login action; discovery does not depend on Glue.
+                    // Preserve login diagnostics after scan activation; discovery does not depend on Glue.
                     loginSignal.poll()
                     if (target != null && !isSameProcessAlive(target!!.first, target!!.second)) {
                         if (!patched) report(context.getString(R.string.cf_launcher_patch_process_exit))
@@ -1513,52 +1534,41 @@ private object ForeverPatchWorker {
                         }
                     } else {
                         val (pid, ticks) = identity
-                        val inspectAttempt = ++scanAttempt
-                        val inspectElapsed = (System.nanoTime() - session.scanRequestedAtNanos.get()).coerceAtLeast(0L) / 1_000_000L
-                        val inspectStart = context.getString(R.string.cf_launcher_inspect_start, inspectAttempt, inspectElapsed)
-                        ClassicForeverPatchDebug.add(session.debugId, inspectStart)
-                        Timber.i("ClassicForever %s", inspectStart)
-                        val inspected = nativeOperation(ClassicForeverPatchDebug.Operation.INSPECT) {
-                            com.wowforever.launcher.ForeverPatchBridge.inspectOwnedGame(pid, ticks, exe, contract, false)
-                        }
-                        logNativeResult("inspect", inspected)
-                        val status = inspected.optString("status", "ERROR")
-                        if (patched && status !in setOf("VALIDATED", "ALREADY_PATCHED")) {
-                            report(context.getString(R.string.cf_launcher_patch_not_verified, status))
+                        val applyAttempt = ++scanAttempt
+                        val applyElapsed = (System.nanoTime() - session.scanRequestedAtNanos.get()).coerceAtLeast(0L) / 1_000_000L
+                        val applyStart = context.getString(R.string.cf_launcher_apply_start, applyAttempt, applyElapsed)
+                        ClassicForeverPatchDebug.add(session.debugId, applyStart)
+                        Timber.i("Classic Forever %s", applyStart)
+                        if (!patched && classicForeverStartupBudgetExpired(session.scanRequestedAtNanos.get(), System.nanoTime())) {
+                            report(context.getString(R.string.cf_launcher_patch_inspect_timeout))
                             return@Thread
                         }
-                        if (classicForeverMayApply(status, active === session && !session.cancelled.get(), isSameProcessAlive(pid, ticks))) {
-                            if (!patched || status != "ALREADY_PATCHED") {
-                                ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.STORE_FOUND)
+                        if (!patched) ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.APPLYING)
+                        if (active !== session || session.cancelled.get() || !isSameProcessAlive(pid, ticks)) return@Thread
+                        val applied = nativeOperation(ClassicForeverPatchDebug.Operation.APPLY) {
+                            com.wowforever.launcher.ForeverPatchBridge.inspectOwnedGame(pid, ticks, exe, contract, true)
+                        }
+                        logNativeResult("apply", applied)
+                        val appliedStatus = applied.optString("status", "ERROR").takeIf { it in setOf("PATCHED", "ALREADY_PATCHED", "NOT_FOUND", "INCOMPLETE", "REJECTED", "ERROR") } ?: "UNKNOWN"
+                        val writeAttempted = applied.optInt("writeAttempts", 0) > 0 ||
+                            applied.optLong("bytesWritten", 0L) > 0L ||
+                            applied.optInt("possiblePartialWrites", 0) > 0 ||
+                            applied.optBoolean("mutationUnknown", false)
+                        if (appliedStatus in setOf("NOT_FOUND", "INCOMPLETE") && !writeAttempted) {
+                            // Read-only misses and incomplete scans are retried on the next cycle.
+                            if (patched) {
+                                report(context.getString(R.string.cf_launcher_patch_not_verified, appliedStatus), ClassicForeverPatchDebug.Phase.SEARCHING)
+                            } else {
+                                ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.SEARCHING)
                             }
-                            ClassicForeverPatchDebug.add(session.debugId, context.getString(R.string.cf_launcher_store_validated, status))
-                            val applyAttempt = ++scanAttempt
-                            val applyElapsed = (System.nanoTime() - session.scanRequestedAtNanos.get()).coerceAtLeast(0L) / 1_000_000L
-                            val applyStart = context.getString(R.string.cf_launcher_apply_start, applyAttempt, applyElapsed)
-                            if (!patched || status != "ALREADY_PATCHED") {
-                                ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.APPLYING)
-                            }
-                            ClassicForeverPatchDebug.add(session.debugId, applyStart)
-                            Timber.i("ClassicForever %s", applyStart)
-                            if (!patched && classicForeverStartupBudgetExpired(session.scanRequestedAtNanos.get(), System.nanoTime())) {
-                                report(context.getString(R.string.cf_launcher_patch_inspect_timeout))
-                                return@Thread
-                            }
-                            val applied = nativeOperation(ClassicForeverPatchDebug.Operation.APPLY) {
-                                com.wowforever.launcher.ForeverPatchBridge.inspectOwnedGame(pid, ticks, exe, contract, true)
-                            }
-                            logNativeResult("apply", applied)
-                            val appliedStatus = applied.optString("status", "ERROR").takeIf { it in setOf("PATCHED", "ALREADY_PATCHED", "NOT_FOUND", "INCOMPLETE", "REJECTED", "ERROR") } ?: "UNKNOWN"
-                            if (appliedStatus !in setOf("PATCHED", "ALREADY_PATCHED")) {
-                                report(context.getString(R.string.cf_launcher_patch_failed, appliedStatus)); return@Thread
-                            }
+                        } else if (appliedStatus !in setOf("PATCHED", "ALREADY_PATCHED")) {
+                            report(context.getString(R.string.cf_launcher_patch_failed, appliedStatus)); return@Thread
+                        } else {
                             if (active !== session || session.cancelled.get() || !isSameProcessAlive(pid, ticks)) return@Thread
                             val firstVerifiedPatch = !patched
                             patched = true
                             if (firstVerifiedPatch) report(context.getString(R.string.cf_launcher_patch_verified, appliedStatus), ClassicForeverPatchDebug.Phase.PATCHED)
                             else ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.PATCHED)
-                        } else if (status !in setOf("INCOMPLETE", "NOT_FOUND")) {
-                            report(context.getString(R.string.cf_launcher_patch_inspect_failed, status)); return@Thread
                         }
                     }
                     if (patched) Thread.sleep(5_000L)
@@ -1572,6 +1582,7 @@ private object ForeverPatchWorker {
                 if (active === session && session.cancelled.get()) unregisterEvents(session)
             }
         }, "classic-forever-patch").also { it.isDaemon = true; it.start() }
+        requestScan(session.debugId)
     }
 
     @Synchronized private fun stopSession(session: Session) {
@@ -1624,7 +1635,7 @@ private fun portalOf(root: File) =
 private fun installBundledComponents(context: Context, gpu: GpuProfile, onStatus: (String) -> Unit) {
     installDriver(context, "Turnip-WoW-scheduler-test", "turnip-wow-scheduler-test.zip", onStatus)
     installDriver(context, "Turnip-V32-RP6sched", "turnip-V32-RP6sched.zip", onStatus)
-    if (gpu.mali) installDriver(context, WowGraphicsProfile.PANVK_DRIVER, PANVK_ASSET, onStatus)
+    if (gpu.mali) installDriver(context, gpu.driver, WowGraphicsProfile.panvkVersion(gpu.driver).asset, onStatus)
 
     val protonDir = File(ImageFs.getSharedProtonDir(context), PROTON_VERSION)
     if (!File(protonDir, "profile.json").exists() || !File(protonDir, "bin/wine").exists()) {
@@ -1648,8 +1659,8 @@ private fun installBundledComponents(context: Context, gpu: GpuProfile, onStatus
 
 private fun installDriver(context: Context, driverName: String, assetZip: String, onStatus: (String) -> Unit) {
     val driverDir = File(context.filesDir, "contents/adrenotools/$driverName")
-    if (driverName == WowGraphicsProfile.PANVK_DRIVER) {
-        if (!PanvkRuntimeFiles.isValidInstall(driverDir)) {
+    if (WowGraphicsProfile.PANVK_VERSIONS.any { it.driver == driverName }) {
+        if (!PanvkRuntimeFiles.isValidInstall(driverName, driverDir)) {
             onStatus(context.getString(R.string.cf_launcher_repair_panvk))
             FileUtils.delete(driverDir)
             driverDir.mkdirs()
@@ -1658,7 +1669,7 @@ private fun installDriver(context: Context, driverName: String, assetZip: String
             } catch (e: Exception) {
                 throw IllegalStateException(context.getString(R.string.cf_launcher_extract_panvk_failed, assetZip), e)
             }
-            check(extracted && PanvkRuntimeFiles.isValidInstall(driverDir)) {
+            check(extracted && PanvkRuntimeFiles.isValidInstall(driverName, driverDir)) {
                 context.getString(R.string.cf_launcher_panvk_invalid, assetZip)
             }
         }

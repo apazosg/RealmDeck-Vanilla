@@ -16,6 +16,14 @@ const SCAN_TIMEOUT: Duration = Duration::from_secs(60);
 const SCAN_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const SCAN_MAX_OPS: u64 = 32_768;
 static APPLY_LOCK: Mutex<()> = Mutex::new(());
+static VERIFIED_STORES: Mutex<Option<VerifiedStores>> = Mutex::new(None);
+
+struct VerifiedStores {
+    pid: u32,
+    start_ticks: u64,
+    executable: PathBuf,
+    blocks: Vec<u64>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ProcStat {
@@ -1032,6 +1040,33 @@ fn inspect_owned(pid: i32, start_ticks: i64, executable_path: &str, contract_pat
     if let Err(e) = memory.revalidate() {
         return result_json("REJECTED", pid_u, ticks, 0, 0, Some(&budget), Some((e.kind(), e.detail().to_string())));
     }
+    if apply {
+        let mut cache = VERIFIED_STORES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let applicable = cache.as_ref().is_some_and(|verified| {
+            verified.pid == pid_u && verified.start_ticks == ticks && verified.executable == executable
+        });
+        if applicable {
+            let blocks = cache.as_ref().unwrap().blocks.clone();
+            let mut changed = false;
+            for block in &blocks {
+                match validate_full_block(&guarded, *block, &contract) {
+                    Ok(Some(true)) => {}
+                    Ok(Some(false)) | Ok(None) => { changed = true; break; }
+                    Err(_) => { changed = true; break; }
+                }
+            }
+            if !changed {
+                if let Err(e) = memory.revalidate() {
+                    *cache = None;
+                    return result_json("REJECTED", pid_u, ticks, blocks.len(), 0, Some(&budget), Some((e.kind(), e.detail().to_string())));
+                }
+                return result_json("ALREADY_PATCHED", pid_u, ticks, blocks.len(), 0, Some(&budget), None);
+            }
+            *cache = None;
+        } else {
+            *cache = None;
+        }
+    }
     let found = match forever_patcher::scan_stores(&guarded, &contract) {
         Ok(found) => found,
         Err(e) => {
@@ -1073,6 +1108,14 @@ fn inspect_owned(pid: i32, start_ticks: i64, executable_path: &str, contract_pat
         return result_json("INCOMPLETE", pid_u, ticks, found.len(), 0, Some(&budget), Some(("mutation_unknown", "a write or read-back may have partially mutated memory".to_string())));
     }
     let all_patched = found.iter().all(|store| store.already_patched);
+    if all_patched || budget.committed_bytes() > 0 {
+        *VERIFIED_STORES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(VerifiedStores {
+            pid: pid_u,
+            start_ticks: ticks,
+            executable,
+            blocks: found.iter().map(|store| store.addr).collect(),
+        });
+    }
     result_json(if all_patched { "ALREADY_PATCHED" } else { "PATCHED" }, pid_u, ticks, found.len(), 0, Some(&budget), None)
 }
 
@@ -1251,7 +1294,7 @@ mod tests {
     #[test]
     fn bounded_budget_covers_large_game_scan() {
         const ESTIMATED_SCAN_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-        const PATCH_SCAN_CHUNK_BYTES: u64 = 256 * 1024;
+        const PATCH_SCAN_CHUNK_BYTES: u64 = 1024 * 1024;
         let scan_ops = ESTIMATED_SCAN_BYTES.div_ceil(PATCH_SCAN_CHUNK_BYTES);
         assert!(ESTIMATED_SCAN_BYTES < SCAN_MAX_BYTES);
         assert!(scan_ops < SCAN_MAX_OPS);

@@ -602,9 +602,9 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
     }
 
     private void applyMaliNoOpenGLPath(EnvVars envVars, String runtimeLibraryPath) {
-        if (container == null || !WowGraphicsProfile.PANVK_DRIVER.equals(container.getGraphicsDriverVersion())) return;
+        if (container == null || !container.getGraphicsDriverVersion().startsWith("PanVK-Mali-")) return;
         File noOpenGLDir = new File(environment.getContext().getFilesDir(),
-                "contents/adrenotools/" + WowGraphicsProfile.PANVK_DRIVER + "/no-opengl");
+                "contents/adrenotools/" + container.getGraphicsDriverVersion() + "/no-opengl");
         envVars.put("LD_LIBRARY_PATH", WowGraphicsProfile.maliLibraryPath(noOpenGLDir.getAbsolutePath(), runtimeLibraryPath));
     }
 

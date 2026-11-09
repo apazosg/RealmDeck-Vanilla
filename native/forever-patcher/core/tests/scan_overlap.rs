@@ -8,7 +8,7 @@ use std::io;
 use std::sync::Mutex;
 
 const BASE: u64 = 0x1000_0000;
-const CHUNK_SIZE: u64 = 256 * 1024;
+const CHUNK_SIZE: u64 = 1024 * 1024;
 const BLOCK_OFFSET_FROM_BOUNDARY: u64 = 200;
 
 #[derive(Clone, Copy)]

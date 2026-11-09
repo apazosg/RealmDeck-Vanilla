@@ -16,7 +16,7 @@ use std::time::Duration;
 
 /// Tamaño de lectura por trozo al escanear regiones grandes (un heap puede
 /// tener cientos de MB; leerlo de golpe agotaría la RAM del móvil).
-const CHUNK_SIZE: u64 = 256 * 1024;
+const CHUNK_SIZE: u64 = 1024 * 1024;
 
 /// Almacén válido hallado en memoria.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,12 +77,25 @@ pub fn scan_stores(
             }
             if chunk.len() >= KEY_LEN {
                 let last = off + (chunk.len() - KEY_LEN) as u64;
-                let first_offset = (align - off % align) % align;
-                let mut next = off.checked_add(first_offset);
-                while let Some(abs) = next.filter(|abs| *abs <= last) {
-                    next = abs.checked_add(align);
-                    let pos = (abs - off) as usize;
-                    if chunk[pos..pos + KEY_LEN] != anchor[..] {
+                let mut pos = 0usize;
+                while pos + KEY_LEN <= chunk.len() {
+                    // libc memchr uses the platform's optimized byte-search
+                    // implementation; only occurrences of the first anchor
+                    // byte need the remaining exact comparison.
+                    let candidate = unsafe {
+                        libc::memchr(
+                            chunk.as_ptr().add(pos).cast(),
+                            anchor[0] as libc::c_int,
+                            chunk.len() - pos,
+                        )
+                    };
+                    if candidate.is_null() {
+                        break;
+                    }
+                    pos = (candidate as usize) - (chunk.as_ptr() as usize);
+                    let abs = off + pos as u64;
+                    pos += 1;
+                    if abs % align != 0 || abs > last || chunk[pos - 1..pos - 1 + KEY_LEN] != anchor[..] {
                         continue;
                     }
                     let Some(block) = abs.checked_sub(anchor_offset) else {

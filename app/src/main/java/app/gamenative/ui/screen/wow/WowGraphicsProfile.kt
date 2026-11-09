@@ -10,11 +10,21 @@ internal data class WowGraphicsProfile(
 ) {
     companion object {
         const val PANVK_DRIVER = "PanVK-Mali-26.3.1"
+        const val PANVK_BETA_DRIVER = "PanVK-Mali-beta17"
+        const val PANVK_JIMVULKAN_DRIVER = "PanVK-Mali-JimVulkan-1.5.0"
         const val MALI_GRAPHICS_OPTIONS = "resourceType=ahb,bcnEmulationType=software,bcnEmulation=none,bcnEmulationCache=0"
         const val MALI_DXVK_OPTIONS = "async=0,asyncCache=0"
         const val MALI_COMPILER_OVERRIDE = "d3dcompiler_47=b"
         private const val ADRENO_DEFAULT = "Turnip-WoW-scheduler-test"
         private const val ADRENO_8XX = "Turnip-V32-RP6sched"
+
+        val PANVK_VERSIONS = listOf(
+            PanvkVersion(PANVK_DRIVER, "26.3.1", "panvk-mali.zip"),
+            PanvkVersion(PANVK_BETA_DRIVER, "beta.17", "panvk-mali-beta17.zip"),
+            PanvkVersion(PANVK_JIMVULKAN_DRIVER, "JimVulkan 1.5.0", "panvk-mali-jimvulkan-1.5.0.zip"),
+        )
+
+        fun panvkVersion(driver: String): PanvkVersion = PANVK_VERSIONS.firstOrNull { it.driver == driver } ?: PANVK_VERSIONS.first()
 
         fun detect(renderer: String, adreno8xx: Boolean): WowGraphicsProfile {
             if (renderer.contains("Mali", ignoreCase = true)) {
@@ -32,3 +42,5 @@ internal data class WowGraphicsProfile(
             if (runtimeLibraryPath.isEmpty()) noOpenGLDirectory else "$noOpenGLDirectory:$runtimeLibraryPath"
     }
 }
+
+internal data class PanvkVersion(val driver: String, val label: String, val asset: String)

@@ -57,7 +57,7 @@ internal object ClassicForeverPatchDebug {
         state.value = Snapshot(
             sessionId = id,
             originNanos = nowNanos,
-            entries = listOf(Entry(0L, "Waiting for explicit login action; memory scan not started")),
+            entries = listOf(Entry(0L, "Waiting for login; memory scan not started")),
             phase = Phase.WAITING_FOR_LOGIN,
         )
         return id
@@ -99,7 +99,7 @@ internal object ClassicForeverPatchDebug {
         state.value = current.copy(
             phase = Phase.SEARCHING,
             scanRequestMark = mark,
-            entries = (current.entries + Entry(mark.elapsedMillis, "Memory scan requested by explicit login action")).takeLast(MAX_ENTRIES),
+            entries = (current.entries + Entry(mark.elapsedMillis, "Memory scan requested")).takeLast(MAX_ENTRIES),
         )
     }
 
@@ -231,10 +231,10 @@ private fun localizedDebugText(value: String): String {
         value == "rejected" -> "rechazado"
         value == "not accepted" -> "no aceptado"
         value == "not attempted" -> "no intentado"
-        value == "Waiting for explicit login action; memory scan not started" -> tr(value, "Esperando la acción explícita de inicio de sesión; el escaneo de memoria no ha comenzado")
+        value == "Waiting for login; memory scan not started" -> tr(value, "Esperando el inicio de sesión; el escaneo de memoria no ha comenzado")
         value == "Memory store validated" -> tr(value, "Almacén de memoria validado")
         value == "Patch verified" -> tr(value, "Parche verificado")
-        value == "Memory scan requested by explicit login action" -> tr(value, "Escaneo de memoria solicitado mediante la acción explícita de inicio de sesión")
+        value == "Memory scan requested" -> tr(value, "Escaneo de memoria solicitado")
         value.startsWith("Login Enter dispatch ended: ") -> "Finalizó el envío de Enter para Login: ${localizedDebugText(value.substringAfter(": "))}"
         value.startsWith("Private Glue observed") -> tr(value, "Private Glue detectado${value.removePrefix("Private Glue observed")}")
         value.startsWith("Authentication result ") -> value.replaceFirst("Authentication result", "Resultado de autenticación")

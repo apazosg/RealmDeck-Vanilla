@@ -5,21 +5,30 @@ import java.security.MessageDigest
 import org.json.JSONObject
 
 internal object PanvkRuntimeFiles {
-    const val PANVK_SIZE = 34_850_936L
-    const val PANVK_SHA256 = "62c2b3f98ca987d5ab50b6f01e2d2c1c5b3ee995fe93666aa5da9415f65c3348"
+    private data class DriverDigest(val size: Long, val sha256: String)
+
+    private val driverDigests = mapOf(
+        WowGraphicsProfile.PANVK_DRIVER to DriverDigest(34_850_936L, "62c2b3f98ca987d5ab50b6f01e2d2c1c5b3ee995fe93666aa5da9415f65c3348"),
+        WowGraphicsProfile.PANVK_BETA_DRIVER to DriverDigest(31_142_504L, "5d9fdb881a66ddcd62dc06d3f6d9fe9c89b6740aaa94e3d7181d1dabab8284f9"),
+        WowGraphicsProfile.PANVK_JIMVULKAN_DRIVER to DriverDigest(18_762_536L, "6baf04f6075fe57d0dc1738039cf91d8db6ce98c9203dd9dc3d638f42c49e62a"),
+    )
     const val NO_GL_SIZE = 1_944L
     const val NO_GL_SHA256 = "36e36a7d3f1c6fffcaebe4c8ad3602fd72c974489bee469215fb9ed88c18124b"
 
-    fun isValidInstall(driverDir: File): Boolean =
-        validMetadata(File(driverDir, "meta.json")) &&
-            matches(File(driverDir, "libvulkan_panfrost.so"), PANVK_SIZE, PANVK_SHA256) &&
-            matches(File(driverDir, "no-opengl/libGL.so.1"), NO_GL_SIZE, NO_GL_SHA256)
+    fun isValidInstall(driverDir: File): Boolean = isValidInstall(WowGraphicsProfile.PANVK_DRIVER, driverDir)
 
-    private fun validMetadata(file: File): Boolean {
+    fun isValidInstall(driver: String, driverDir: File): Boolean {
+        val digest = driverDigests[driver] ?: return false
+        return validMetadata(File(driverDir, "meta.json"), driver) &&
+            matches(File(driverDir, "libvulkan_panfrost.so"), digest.size, digest.sha256) &&
+            matches(File(driverDir, "no-opengl/libGL.so.1"), NO_GL_SIZE, NO_GL_SHA256)
+    }
+
+    private fun validMetadata(file: File, driver: String): Boolean {
         if (!file.isFile || file.length() == 0L) return false
         return runCatching {
             val metadata = JSONObject(file.readText())
-            metadata.optString("name") == WowGraphicsProfile.PANVK_DRIVER &&
+            metadata.optString("name") == driver &&
                 metadata.optString("libraryName") == "libvulkan_panfrost.so"
         }.getOrDefault(false)
     }

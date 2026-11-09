@@ -19,7 +19,7 @@ class ClassicForeverPatchDebugTest {
         assertEquals(ClassicForeverPatchDebug.Phase.SEARCHING, ClassicForeverPatchDebug.snapshots.value.phase)
         ClassicForeverPatchDebug.recordLoginEnter(id, "accepted", 2_500_000_000L)
         val entries = ClassicForeverPatchDebug.snapshots.value.entries
-        assertTrue(entries.any { it.elapsedMillis == 1_000L && it.message == "Memory scan requested by explicit login action" })
+        assertTrue(entries.any { it.elapsedMillis == 1_000L && it.message == "Memory scan requested" })
         assertTrue(entries.any { it.elapsedMillis == 1_500L && it.message == "Login Enter dispatch ended: accepted" })
         repeat(20) { ClassicForeverPatchDebug.add(id, "rollover-$it", 3_000_000_000L + it) }
         val rolled = ClassicForeverPatchDebug.snapshots.value
@@ -49,7 +49,7 @@ class ClassicForeverPatchDebugTest {
         val oldId = ClassicForeverPatchDebug.begin(nowNanos = 10L)
         val newId = ClassicForeverPatchDebug.begin(nowNanos = 20L)
         assertEquals(ClassicForeverPatchDebug.Phase.WAITING_FOR_LOGIN, ClassicForeverPatchDebug.snapshots.value.phase)
-        assertTrue(ClassicForeverPatchDebug.snapshots.value.entries.single().message.contains("Waiting for explicit login action"))
+        assertTrue(ClassicForeverPatchDebug.snapshots.value.entries.single().message.contains("Waiting for login"))
         ClassicForeverPatchDebug.add(oldId, "stale", nowNanos = 30L)
         ClassicForeverPatchDebug.setLatestLoginError(oldId, 309)
         assertEquals(newId, ClassicForeverPatchDebug.snapshots.value.sessionId)
