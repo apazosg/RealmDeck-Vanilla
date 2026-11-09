@@ -918,8 +918,6 @@ private fun ToolsQuickMenuTab(
             .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        app.gamenative.ui.screen.wow.ClassicForeverPatchDebugPanel(Modifier.fillMaxWidth())
-
         QuickMenuSectionHeader(
             title = if (isLoadingProcesses) {
                 stringResource(R.string.main_loading)

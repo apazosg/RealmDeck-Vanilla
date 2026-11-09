@@ -7,11 +7,9 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.material3.Button
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -134,7 +132,6 @@ internal fun runClassicForeverLoginSequence(
 @Composable
 internal fun ClassicForeverLoginFlowPanel(snapshot: ClassicForeverPatchDebug.Snapshot) {
     val context = LocalContext.current
-    var status by remember { mutableStateOf<String?>(null) }
     val id = snapshot.sessionId
     var hideAt by remember(id) { mutableStateOf<Long?>(null) }
     var hidden by remember(id) { mutableStateOf(false) }
@@ -148,7 +145,7 @@ internal fun ClassicForeverLoginFlowPanel(snapshot: ClassicForeverPatchDebug.Sna
     FilledIconButton(
         onClick = {
             hideAt = SystemClock.elapsedRealtime() + 120_000L
-            status = startSavedLogin(context, snapshot)
+            startSavedLogin(context, snapshot)
         },
         modifier = Modifier.size(40.dp).border(1.dp, Color(0xFFC69A48), RoundedCornerShape(5.dp)),
         shape = RoundedCornerShape(5.dp),
@@ -158,15 +155,6 @@ internal fun ClassicForeverLoginFlowPanel(snapshot: ClassicForeverPatchDebug.Sna
         ),
     ) {
         Icon(Icons.Default.Key, contentDescription = context.getString(app.gamenative.R.string.cf_wow_send_login_scan))
-    }
-    status?.let {
-        Text(
-            text = it,
-            color = Color.White,
-            modifier = Modifier
-                .background(Color.Black.copy(alpha = 0.85f))
-                .padding(8.dp),
-        )
     }
 }
 

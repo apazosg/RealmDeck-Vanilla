@@ -5,8 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import android.os.Handler
-import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1353,7 +1351,6 @@ private object ForeverPatchWorker {
     }
     @Volatile private var active: Session? = null
     @Volatile private var worker: Thread? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Synchronized fun requestScan(debugId: Long): Boolean {
         val session = active ?: return false
@@ -1419,7 +1416,6 @@ private object ForeverPatchWorker {
                 ClassicForeverPatchDebug.setPhase(session.debugId, phase)
                 ClassicForeverPatchDebug.add(session.debugId, message)
                 Timber.i("Classic Forever patch status: %s", message)
-                mainHandler.post { if (!session.cancelled.get()) app.gamenative.ui.util.SnackbarManager.show(message) }
             }
             fun logNativeResult(phase: String, result: JSONObject) {
                 val coverage = result.optJSONObject("coverage")
