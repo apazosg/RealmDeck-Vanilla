@@ -57,6 +57,7 @@ import app.gamenative.ui.screen.wow.WowClientDownloader.FLAVOR_DIR
 import app.gamenative.ui.screen.wow.WowClientDownloader.LEGACY_FLAVOR_DIR
 import app.gamenative.ui.screen.wow.WowClientDownloader.LEGACY_PRODUCT
 import app.gamenative.ui.screen.wow.WowClientDownloader.TARGET_PRODUCT
+import app.gamenative.ui.screen.wow.addons.ForeverAddonsScreen
 import app.gamenative.ui.theme.WowBackgroundGradient
 import app.gamenative.ui.theme.WowBronze
 import app.gamenative.ui.theme.WowError
@@ -138,6 +139,7 @@ fun WoWForeverScreen(
     var showUpgradeDialog by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showAddons by remember { mutableStateOf(false) }
 
     suspend fun fetchAppUpdate(): AppUpdater.Release? {
         val release = AppUpdater.check()
@@ -474,6 +476,7 @@ fun WoWForeverScreen(
                     Spacer(Modifier.width(6.dp))
                     Text("CLASSIC FOREVER", color = WowGold, fontSize = 16.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
                 }
+                TextButton(onClick = { showAddons = true }, modifier = Modifier.height(36.dp)) { Text("ADDONS", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
                 TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/mjVnZdKYX"))) }, modifier = Modifier.height(36.dp)) { Text("DISCORD", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
                 TextButton(onClick = { showSettings = true }, modifier = Modifier.height(36.dp).padding(end = 14.dp)) { Text("⚙ ${stringResource(R.string.cf_launcher_settings).uppercase()}", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
             }
@@ -605,6 +608,8 @@ fun WoWForeverScreen(
             }
         }
     }
+
+    if (showAddons) ForeverAddonsScreen(gamePath = gamePath, onDismiss = { showAddons = false })
 
     if (showSettings) AlertDialog(onDismissRequest = { showSettings = false }, title = { Text(stringResource(R.string.cf_launcher_settings), color = WowGold) }, text = {
         Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
