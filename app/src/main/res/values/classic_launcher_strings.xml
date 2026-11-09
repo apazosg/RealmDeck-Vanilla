@@ -44,6 +44,9 @@
     <string name="cf_launcher_build_gpu">Path: %1$s\nApp build: %2$s\nGPU: %3$s</string>
     <string name="cf_launcher_client_versions">Client %1$s / %2$s%3$s</string>
     <string name="cf_launcher_update_available_suffix"> (update available)</string>
+    <string name="cf_launcher_cf_build_announced">Blizzard version %1$s is announced by Classic Forever; actual compatibility is not verified.</string>
+    <string name="cf_launcher_cf_build_not_announced">Blizzard version %1$s is not announced by Classic Forever; possible compatibility problems.</string>
+    <string name="cf_launcher_cf_build_unknown">Blizzard version %1$s: Classic Forever version status is unknown or expired; possible compatibility problems.</string>
     <string name="cf_launcher_app_update_available">App update available: %1$s</string>
     <string name="cf_launcher_update_app">Update app</string>
     <string name="cf_launcher_upgrade_title">WoW Forever Has Launched</string>

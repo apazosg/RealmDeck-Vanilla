@@ -532,6 +532,9 @@ fun WoWForeverScreen(
                                     Text(stringResource(if (classicForever) R.string.cf_launcher_play_current else R.string.cf_launcher_launch_without_update), color = WowGold, fontSize = 10.sp)
                                 }
                             }
+                            if (classicForever && versionStatus?.isOutdated == true) {
+                                ClassicForeverRemoteBuildNotice(versionStatus?.remoteVersion, classicStatus, statusClock)
+                            }
                              Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
                                  Text(stringResource(R.string.cf_launcher_server, serverMode.label), Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp, maxLines = 1)
                              }
@@ -581,6 +584,9 @@ fun WoWForeverScreen(
                             TextButton(onClick = ::launchGame, enabled = canPlay, modifier = Modifier.height(30.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                                 Text(stringResource(if (classicForever) R.string.cf_launcher_play_current else R.string.cf_launcher_launch_without_update), color = WowGold, fontSize = 10.sp)
                             }
+                        }
+                        if (classicForever && versionStatus?.isOutdated == true) {
+                            ClassicForeverRemoteBuildNotice(versionStatus?.remoteVersion, classicStatus, statusClock)
                         }
                          Row(verticalAlignment = Alignment.CenterVertically) {
                              Text(stringResource(R.string.cf_launcher_selected, serverMode.label), color = Color(0xFFE9DCC6), fontSize = 10.sp)
@@ -1669,4 +1675,24 @@ private fun installDriver(context: Context, driverName: String, assetZip: String
 private fun extractBundledWcp(context: Context, assetName: String, destination: File): Boolean {
     destination.mkdirs()
     return TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, "bundled_components/$assetName", destination)
+}
+
+@Composable
+private fun ClassicForeverRemoteBuildNotice(
+    remoteVersion: String?,
+    snapshot: ClassicForeverStatusSnapshot?,
+    now: Long,
+) {
+    if (remoteVersion == null) return
+    val admission = if (snapshot?.isCurrent(now) == true) {
+        snapshot.feed.buildAdmission(remoteVersion)
+    } else {
+        BuildAdmission.UNKNOWN
+    }
+    val message = when (admission) {
+        BuildAdmission.ANNOUNCED -> stringResource(R.string.cf_launcher_cf_build_announced, remoteVersion)
+        BuildAdmission.NOT_ANNOUNCED -> stringResource(R.string.cf_launcher_cf_build_not_announced, remoteVersion)
+        BuildAdmission.UNKNOWN -> stringResource(R.string.cf_launcher_cf_build_unknown, remoteVersion)
+    }
+    Text(message, color = if (admission == BuildAdmission.ANNOUNCED) Color(0xFFE4D5B8) else WowGold, fontSize = 9.sp, lineHeight = 11.sp)
 }
