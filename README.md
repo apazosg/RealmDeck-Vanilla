@@ -1,6 +1,6 @@
 # WoW Forever Mali
 
-Mali/PanVK fork of [WoW Forever for Android](https://github.com/jaredgei/wow-forever-android), porting the graphics configuration used in [RealmDeck](https://github.com/apazosg/realmdeck-android).
+An independently developed Mali/PanVK adaptation, originally based on and inspired by [WoW Forever for Android](https://github.com/jaredgei/wow-forever-android). This project has since evolved with substantial changes of its own, including the graphics configuration used in [RealmDeck](https://github.com/apazosg/realmdeck-android).
 
 The **Windows ARM64** client runs through Proton 11 ARM64EC and DXVK 2.4.1. Mali uses a pinned private PanVK beta17 driver through Wine's Vulkan wrapper, not Turnip or a system-driver replacement. Adreno keeps the upstream Turnip profiles. No root is required.
 
