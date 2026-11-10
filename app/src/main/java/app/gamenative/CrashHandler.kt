@@ -90,7 +90,9 @@ class CrashHandler(
     }
 
     override fun uncaughtException(thread: Thread, throwable: Throwable) {
-        saveCrashToFile(throwable)
+        runCatching { saveCrashToFile(throwable) }
+        val stack = StringWriter().apply { throwable.printStackTrace(PrintWriter(this)) }.toString()
+        runCatching { Diagnostics.report(context, "crash", throwable.javaClass.name, throwable.message ?: "Uncaught exception", stackTrace = stack, synchronous = true) }
         defaultHandler?.uncaughtException(thread, throwable)
     }
 

@@ -194,6 +194,7 @@ fun WoWForeverScreen(
             } catch (e: Exception) {
                 Timber.e(e, "Error downloading app update")
                 errorMessage = context.getString(R.string.cf_launcher_app_download_failed, e.message ?: "")
+                app.gamenative.Diagnostics.report(context, "update", "app_download_failed", e.message ?: "App update download failed")
                 isDownloadingAppUpdate = false
             }
         }
@@ -289,6 +290,10 @@ fun WoWForeverScreen(
             return
         }
         isLaunching = true
+        app.gamenative.Diagnostics.beginGameSession(
+            context, File(gamePath), region.name, if (classicForever) "private" else "official",
+            GPUInformation.getRenderer(context), gpu.driver,
+        )
         ForeverPatchWorker.stop()
         BattleNetSignIn.removeLoginFile(File(gamePath))
         errorMessage = null
@@ -320,6 +325,7 @@ fun WoWForeverScreen(
                 ForeverPatchWorker.stop()
                 Timber.e(e, "Error launching WoW Forever")
                 errorMessage = e.message ?: context.getString(R.string.cf_launcher_launch_failed)
+                app.gamenative.Diagnostics.report(context, "launch", "launch_failed", e.message ?: "WoW launch failed")
                 statusText = context.getString(R.string.cf_launcher_launch_failed)
                 isLaunching = false
             }
@@ -357,6 +363,7 @@ fun WoWForeverScreen(
         val reset: (Any) -> Unit = {
             resetLaunch()
             BattleNetSignIn.removeLoginFile(File(gamePath))
+            app.gamenative.Diagnostics.endGameSession()
         }
         PluviaApp.events.on<AndroidEvent.ForceCloseApp, Unit>(reset)
         PluviaApp.events.on<AndroidEvent.GuestProgramTerminated, Unit>(reset)
@@ -389,13 +396,17 @@ fun WoWForeverScreen(
         onDispose { view.keepScreenOn = false }
     }
 
-    fun downloadGameFiles(failure: String, work: (File, (String) -> Unit) -> Unit, onSuccess: () -> Unit) {
+    fun downloadGameFiles(source: String, failure: String, work: (File, (String) -> Unit) -> Unit, onSuccess: () -> Unit) {
         if (isUpdating || isLaunching) return
         if (!files.hasStorageAccess) {
             showStoragePermissionDialog = true
             return
         }
         isUpdating = true
+        app.gamenative.Diagnostics.setGameContext(
+            context, File(gamePath), region.name, if (classicForever) "private" else "official",
+            GPUInformation.getRenderer(context), gpu.driver,
+        )
         updateStatusText = context.getString(R.string.cf_launcher_connecting)
         errorMessage = null
         scope.launch {
@@ -409,6 +420,7 @@ fun WoWForeverScreen(
                 Timber.e(e, failure)
                 if (e.isPermissionDenied()) denyStorageAccess()
                 errorMessage = "$failure: ${e.message}"
+                app.gamenative.Diagnostics.report(context, source, "game_operation_failed", errorMessage ?: failure)
                 isUpdating = false
             }
         }
@@ -416,7 +428,7 @@ fun WoWForeverScreen(
 
     fun performInstall() {
         showUpgradeDialog = false
-        downloadGameFiles(context.getString(R.string.cf_launcher_install_failed), WowClientDownloader::install) {
+        downloadGameFiles("install", context.getString(R.string.cf_launcher_install_failed), WowClientDownloader::install) {
             versionStatus = null
             if (checkFiles()) {
                 checkVersionStatus()
@@ -428,7 +440,7 @@ fun WoWForeverScreen(
 
     fun performUpdate() {
         val target = versionStatus ?: return
-        downloadGameFiles(context.getString(R.string.cf_launcher_update_failed), { root, onStatus -> WowClientDownloader.updateGame(root, target, onStatus) }) {
+        downloadGameFiles("update", context.getString(R.string.cf_launcher_update_failed), { root, onStatus -> WowClientDownloader.updateGame(root, target, onStatus) }) {
             checkFiles()
             versionStatus = target.copy(isOutdated = false, localVersion = target.remoteVersion)
             if (classicForever) refreshClassicStatus()
@@ -516,9 +528,6 @@ fun WoWForeverScreen(
                                 Row(Modifier.weight(1f).fillMaxHeight().border(1.dp, goldLine, RoundedCornerShape(4.dp)).background(panel).then(if (classicForever) Modifier.clickable { refreshClassicStatus() } else Modifier).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                          Text(statusLabel, color = if (fresh && classicStatus?.feed?.let { it.login == true && it.world == true } == true) Color(0xFF85D54A) else Color(0xFFE4D5B8), fontSize = 10.sp, maxLines = 1)
-                                        if (isUpdating) Text(updateStatusText, color = WowGold, fontSize = 9.sp, maxLines = 1)
-                                        else if (isLaunching) Text(statusText, color = WowGold, fontSize = 9.sp, maxLines = 1)
-                                        else errorMessage?.let { Text(it, color = WowError, fontSize = 9.sp, maxLines = 1) }
                                     }
                                     if (classicForever) Text(if (isRefreshingClassicStatus) "…" else "↻", color = WowGold, fontSize = 14.sp)
                                 }
@@ -537,6 +546,15 @@ fun WoWForeverScreen(
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.width(122.dp).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), shape = RoundedCornerShape(5.dp)) { Text(stringResource(R.string.cf_launcher_game_files), color = WowGold, fontSize = 10.sp, maxLines = 1) }
+                            }
+                            if (isUpdating || isLaunching || errorMessage != null) {
+                                Column(Modifier.fillMaxWidth().heightIn(max = 84.dp).verticalScroll(rememberScrollState())) {
+                                    when {
+                                        errorMessage != null -> Text(errorMessage!!, color = WowError, fontSize = 11.sp)
+                                        isUpdating -> Text(updateStatusText, color = WowGold, fontSize = 11.sp)
+                                        else -> Text(statusText, color = WowGold, fontSize = 11.sp)
+                                    }
+                                }
                             }
                             if (versionStatus?.isOutdated == true && !files.needsInstall) {
                                 TextButton(onClick = ::launchGame, enabled = canPlay, modifier = Modifier.fillMaxWidth().height(30.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
@@ -603,8 +621,8 @@ fun WoWForeverScreen(
                              Text(stringResource(R.string.cf_launcher_selected, serverMode.label), color = Color(0xFFE9DCC6), fontSize = 10.sp)
                          }
                         if (isLaunching || isUpdating) LinearProgressIndicator(Modifier.fillMaxWidth(0.8f), color = WowGold)
-                        if (isUpdating) Text(updateStatusText, color = WowGold, fontSize = 11.sp, maxLines = 2)
-                        errorMessage?.let { Text(it, color = WowError, fontSize = 11.sp, maxLines = 2) }
+                        if (isUpdating) Text(updateStatusText, color = WowGold, fontSize = 11.sp)
+                        errorMessage?.let { Text(it, color = WowError, fontSize = 11.sp) }
                     }
                         Column(Modifier.width(quickPanelWidth)) {
                             QuickConfiguration(panel, goldLine, resolution, context, !isLaunching) { resolution = it }
@@ -630,19 +648,20 @@ fun WoWForeverScreen(
                 RadioButton(!classicForever, enabled = !isLaunching && !isUpdating, onClick = { classicForever = false; context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putBoolean("classic_forever", false).apply(); hasSavedLogin = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.OFFICIAL) != null })
                 Text(stringResource(R.string.cf_launcher_official), color = Color.White)
             }
-            OptionMenu(stringResource(R.string.cf_launcher_region, region.localizedLabel(context)), Icons.Default.Public, GameRegion.entries, region, { it.localizedLabel(context) }, !isLaunching && !classicForever) { GameRegion.save(context, it); region = it }
+            OptionMenu(stringResource(R.string.cf_launcher_region, region.localizedLabel(context)), Icons.Default.Public, GameRegion.entries, region, { it.localizedLabel(context) }, !isLaunching) { GameRegion.save(context, it); region = it }
             if (gpu.mali) {
                 OptionMenu(
                     stringResource(R.string.cf_launcher_panvk_version, panvkVersion.label),
                     Icons.Default.Settings,
-                    WowGraphicsProfile.PANVK_VERSIONS,
+                    WowGraphicsProfile.PANVK_VERSIONS.sortedByDescending { it.releaseDate },
                     panvkVersion,
-                    { it.label },
+                    { context.getString(R.string.cf_launcher_panvk_details, it.label, it.releaseDate, it.mesaVersion) },
                     true,
                 ) {
                     panvkVersion = it
                     context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putString("panvk_driver", it.driver).apply()
                 }
+                Text(stringResource(R.string.cf_launcher_panvk_order), color = WowMuted, fontSize = 10.sp)
             }
             Text(stringResource(R.string.cf_launcher_path, gamePath), color = Color.White, fontSize = 12.sp)
             TextButton(onClick = { checkFiles(); checkVersionStatus(); checkAppUpdate(); if (classicForever) refreshClassicStatus() }) { Text(stringResource(R.string.cf_launcher_refresh_status), color = WowGold) }
@@ -1425,6 +1444,12 @@ private object ForeverPatchWorker {
                     )
                 }
             },
+            onFreshLoginError = { code ->
+                app.gamenative.Diagnostics.report(
+                    context, "login", code.toString(), "Fresh login error $code",
+                    ClassicForeverPatchDebug.snapshots.value.entries.map { it.message },
+                )
+            },
         )
         val contract = File(context.filesDir, "forever/contract.json").absolutePath
         val exe = File(root, "$FLAVOR_DIR/$EXE_NAME").absolutePath
@@ -1433,6 +1458,12 @@ private object ForeverPatchWorker {
         PluviaApp.events.on<AndroidEvent.ForceCloseApp, Unit>(eventHandler)
         PluviaApp.events.on<AndroidEvent.GuestProgramTerminated, Unit>(eventHandler)
         worker = Thread({
+            val loginObserver = Thread({
+                while (active === session && !session.cancelled.get()) {
+                    loginSignal.poll()
+                    try { Thread.sleep(1_000) } catch (_: InterruptedException) { return@Thread }
+                }
+            }, "ClassicForeverLoginDiagnostics").apply { isDaemon = true; start() }
             var target: Pair<Int, Long>? = null
             var patched = false
             var lastNativeState: String? = null
@@ -1441,6 +1472,10 @@ private object ForeverPatchWorker {
                 if (session.cancelled.get() || active !== session) return
                 ClassicForeverPatchDebug.setPhase(session.debugId, phase)
                 ClassicForeverPatchDebug.add(session.debugId, message)
+                if (phase == ClassicForeverPatchDebug.Phase.ERROR) app.gamenative.Diagnostics.report(
+                    context, "patch", "patch_failed", message,
+                    ClassicForeverPatchDebug.snapshots.value.entries.map { it.message },
+                )
                 Timber.i("Classic Forever patch status: %s", message)
             }
             fun logNativeResult(phase: String, result: JSONObject) {
@@ -1486,8 +1521,6 @@ private object ForeverPatchWorker {
                 session.scanActivation.awaitWake(Long.MAX_VALUE)
                 if (active === session && !session.cancelled.get()) Timber.i("ClassicForever process discovery and memory scanning started")
                 while (active === session && !session.cancelled.get()) {
-                    // Preserve login diagnostics after scan activation; discovery does not depend on Glue.
-                    loginSignal.poll()
                     if (target != null && !isSameProcessAlive(target!!.first, target!!.second)) {
                         if (!patched) report(context.getString(R.string.cf_launcher_patch_process_exit))
                         return@Thread
@@ -1579,6 +1612,7 @@ private object ForeverPatchWorker {
             } catch (e: Exception) {
                 if (active === session && !session.cancelled.get()) { Timber.e("Classic Forever patch worker failed (%s)", e.javaClass.simpleName); ClassicForeverPatchDebug.add(session.debugId, context.getString(R.string.cf_launcher_patch_worker_error, e.javaClass.simpleName)); report(context.getString(R.string.cf_launcher_patch_worker_failed)) }
             } finally {
+                loginObserver.interrupt()
                 if (active === session && session.cancelled.get()) unregisterEvents(session)
             }
         }, "classic-forever-patch").also { it.isDaemon = true; it.start() }

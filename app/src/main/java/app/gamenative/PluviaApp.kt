@@ -44,6 +44,8 @@ class PluviaApp : Application() {
 
         CrashHandler.initialize(this)
         PrefManager.init(this)
+        Diagnostics.initialize(this)
+        runCatching { if (Diagnostics.queuedReports(this).isNotEmpty()) Diagnostics.schedule(this) }
     }
 
     companion object {

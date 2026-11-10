@@ -19,9 +19,9 @@ internal data class WowGraphicsProfile(
         private const val ADRENO_8XX = "Turnip-V32-RP6sched"
 
         val PANVK_VERSIONS = listOf(
-            PanvkVersion(PANVK_DRIVER, "26.3.1", "panvk-mali.zip"),
-            PanvkVersion(PANVK_BETA_DRIVER, "beta.17", "panvk-mali-beta17.zip"),
-            PanvkVersion(PANVK_JIMVULKAN_DRIVER, "JimVulkan 1.5.0", "panvk-mali-jimvulkan-1.5.0.zip"),
+            PanvkVersion(PANVK_DRIVER, "Zenith 26.3.1", "panvk-mali.zip", "26.3.0-devel", "2026-10-31"),
+            PanvkVersion(PANVK_BETA_DRIVER, "Zenith beta.17", "panvk-mali-beta17.zip", "26.3.0-devel", "2026-10-07"),
+            PanvkVersion(PANVK_JIMVULKAN_DRIVER, "JimVulkan 1.5.0 (r9)", "panvk-mali-jimvulkan-1.5.0.zip", "27.0.0-devel", "2026-11-03"),
         )
 
         fun panvkVersion(driver: String): PanvkVersion = PANVK_VERSIONS.firstOrNull { it.driver == driver } ?: PANVK_VERSIONS.first()
@@ -43,4 +43,4 @@ internal data class WowGraphicsProfile(
     }
 }
 
-internal data class PanvkVersion(val driver: String, val label: String, val asset: String)
+internal data class PanvkVersion(val driver: String, val label: String, val asset: String, val mesaVersion: String, val releaseDate: String)

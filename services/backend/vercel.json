@@ -7,6 +7,9 @@
   "functions": {
     "api/addons/search.ts": { "maxDuration": 30 },
     "api/addons/file.ts": { "maxDuration": 30 },
-    "api/addons/download.ts": { "maxDuration": 60 }
-  }
+    "api/addons/download.ts": { "maxDuration": 60 },
+    "api/diagnostics/reports.ts": { "maxDuration": 30 },
+    "api/diagnostics/purge.ts": { "maxDuration": 30 }
+  },
+  "crons": [{ "path": "/api/diagnostics/purge", "schedule": "0 3 * * *" }]
 }
