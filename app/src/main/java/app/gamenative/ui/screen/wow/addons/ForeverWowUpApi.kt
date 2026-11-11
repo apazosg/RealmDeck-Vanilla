@@ -56,15 +56,14 @@ internal object ForeverWowUpApi {
 
     /** No auth/cookies are attached; every redirect is checked before connecting. */
     fun download(cache: File, asset: Asset, progress: (Long, Long) -> Unit): File {
-        if (asset.size !in 1..64L * 1024 * 1024 || !asset.sha256.matches(Regex("[a-f0-9]{64}"))) fail("integrity-unavailable")
+        if (asset.size <= 0 || !asset.sha256.matches(Regex("[a-f0-9]{64}"))) fail("integrity-unavailable")
         validateUrl(asset.release.url, setOf("github.com"))
         if (!asset.release.url.startsWith(asset.release.project.repository + "/releases/download/")) fail("invalid-response")
         val target = File.createTempFile("forever-hub-", ".zip", cache)
-        val deadline = System.nanoTime() + 120_000_000_000L
         var url = asset.release.url
         try {
             for (hop in 0..3) {
-                if (System.nanoTime() > deadline || Thread.currentThread().isInterrupted) fail("timeout")
+                if (Thread.currentThread().isInterrupted) fail("timeout")
                 validateUrl(url, if (hop == 0) setOf("github.com") else
                     setOf("release-assets.githubusercontent.com", "objects.githubusercontent.com"))
                 val connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -88,7 +87,7 @@ internal object ForeverWowUpApi {
                     connection.inputStream.use { input -> FileOutputStream(target).use { output ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
-                            if (System.nanoTime() > deadline || Thread.currentThread().isInterrupted) fail("timeout")
+                            if (Thread.currentThread().isInterrupted) fail("timeout")
                             val n = input.read(buffer)
                             if (n < 0) break
                             count += n
@@ -151,7 +150,7 @@ internal object ForeverWowUpApi {
         val asset = matches.single()
         val size = asset.getLong("size")
         val digest = asset.optString("digest")
-        if (size !in 1..64L * 1024 * 1024) fail("archive-too-large")
+        if (size <= 0) fail("invalid-response")
         if (!digest.matches(Regex("sha256:[a-f0-9]{64}"))) fail("integrity-unavailable")
         return Asset(release, size, digest.removePrefix("sha256:"))
     }

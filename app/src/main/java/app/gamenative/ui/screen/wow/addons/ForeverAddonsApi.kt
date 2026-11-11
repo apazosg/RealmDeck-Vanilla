@@ -17,7 +17,7 @@ import org.json.JSONObject
 /** Public addon routes only. No diagnostics capability or CurseForge key is used here. */
 internal object ForeverAddonsApi {
     private const val BASE = "https://wow-forever-mali-backend.vercel.app/api/addons/"
-    private const val MAX_ZIP = 64L * 1024 * 1024
+    private val directDownloadHosts = setOf("edge.forgecdn.net", "media.forgecdn.net", "mediafilez.forgecdn.net")
     data class Project(
         val id: Long, val name: String, val summary: String, val authors: List<String>, val websiteUrl: String,
         val downloadCount: Long? = null, val updatedAt: String? = null, val rating: Double? = null,
@@ -25,7 +25,7 @@ internal object ForeverAddonsApi {
     data class Search(val projects: List<Project>, val index: Int, val nextIndex: Int?)
     data class Dependency(val projectId: Long, val name: String)
     data class Package(val projectId: Long, val fileId: Long, val name: String, val fileName: String,
-        val size: Long, val sha1: String, val requiredDependencies: List<Dependency>)
+        val size: Long, val sha1: String, val requiredDependencies: List<Dependency>, val downloadUrl: String?)
     class ApiException(val code: String) : IllegalStateException(code)
 
     private fun connection(route: String): HttpURLConnection = (URL(BASE + route).openConnection() as HttpURLConnection).apply {
@@ -95,52 +95,77 @@ internal object ForeverAddonsApi {
         if (!item.getBoolean("compatible") || positive(item, "projectId") != projectId) throw ApiException("invalid-response")
         val size = item.getLong("size")
         val hash = item.getString("sha1").lowercase()
-        if (size !in 1..MAX_ZIP || !hash.matches(Regex("[a-f0-9]{40}"))) throw ApiException("invalid-response")
+        if (size <= 0 || !hash.matches(Regex("[a-f0-9]{40}"))) throw ApiException("invalid-response")
         val deps = item.getJSONArray("requiredDependencies")
-        if (deps.length() > 100) throw ApiException("invalid-response")
         return Package(projectId, positive(item, "fileId"), item.getString("name").take(200),
             item.getString("fileName").take(200), size, hash, (0 until deps.length()).map { i ->
                 val dep = deps.getJSONObject(i)
                 Dependency(positive(dep, "projectId"), dep.getString("name").take(200))
-            })
+            }, item.optString("downloadUrl").takeIf(String::isNotBlank)?.also(::validateDownloadUrl))
     }
 
     /** The caller deletes the returned private-cache ZIP in finally, after Store.install. */
     fun download(cacheDir: File, file: Package, onProgress: (Long, Long) -> Unit): File {
         val target = File.createTempFile("forever-addon-", ".zip", cacheDir)
-        val conn = connection("download?projectId=${file.projectId}&fileId=${file.fileId}")
-        val started = System.nanoTime()
+        var url = file.downloadUrl ?: "${BASE}download?projectId=${file.projectId}&fileId=${file.fileId}"
         try {
-            conn.setRequestProperty("Accept", "application/zip")
-            if (conn.responseCode != 200) error(conn)
-            val advertised = conn.getHeaderField("Content-Length")?.toLongOrNull()
-            if (advertised != null && advertised != file.size) throw ApiException("download-invalid")
             val hash = MessageDigest.getInstance("SHA-1")
             var count = 0L
-            conn.inputStream.use { input ->
-                FileOutputStream(target).use { output ->
+            var complete = false
+            for (hop in 0..3) {
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false; connectTimeout = 20_000; readTimeout = 30_000
+                    setRequestProperty("Accept-Encoding", "identity")
+                    if (file.downloadUrl == null) setRequestProperty("Accept", "application/zip")
+                }
+                try {
+                    val code = conn.responseCode
+                    if (code in setOf(301, 302, 303, 307, 308)) {
+                        if (hop == 3) throw ApiException("invalid-response")
+                        val location = conn.getHeaderField("Location") ?: throw ApiException("invalid-response")
+                        val next = URL(URL(url), location).toString()
+                        validateDownloadUrl(next)
+                        url = next
+                        continue
+                    }
+                    if (code != 200) {
+                        if (file.downloadUrl == null) error(conn)
+                        throw ApiException("service-unavailable")
+                    }
+                    val advertised = conn.getHeaderField("Content-Length")?.toLongOrNull()
+                    if (advertised != null && advertised != file.size) throw ApiException("download-invalid")
+                    conn.inputStream.use { input -> FileOutputStream(target).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
-                        if (Thread.currentThread().isInterrupted || System.nanoTime() - started > 120_000_000_000L)
-                            throw ApiException("upstream-timeout")
+                        if (Thread.currentThread().isInterrupted) throw ApiException("upstream-timeout")
                         val n = input.read(buffer)
                         if (n < 0) break
                         count += n
-                        if (count > file.size || count > MAX_ZIP) throw ApiException("download-invalid")
+                        if (count > file.size) throw ApiException("download-invalid")
                         output.write(buffer, 0, n)
                         hash.update(buffer, 0, n)
                         onProgress(count, file.size)
                     }
                     output.fd.sync()
-                }
+                    } }
+                    complete = true
+                    break
+                } finally { conn.disconnect() }
             }
+            if (!complete) throw ApiException("invalid-response")
             val actual = hash.digest().joinToString("") { "%02x".format(it) }
             if (count != file.size || actual != file.sha1) throw ApiException("download-invalid")
             return target
         } catch (failure: Throwable) {
             target.delete()
             throw failure
-        } finally { conn.disconnect() }
+        }
+    }
+
+    private fun validateDownloadUrl(value: String) {
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: throw ApiException("invalid-response")
+        if (uri.scheme != "https" || uri.host?.lowercase() !in directDownloadHosts || uri.userInfo != null || uri.port !in listOf(-1, 443))
+            throw ApiException("invalid-response")
     }
 
     private fun positive(value: JSONObject, key: String): Long = value.getLong(key).also {

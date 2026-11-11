@@ -33,7 +33,11 @@
     <string name="addons_validating">Validating archive…</string>
     <string name="addons_installing">Installing…</string>
     <string name="addons_import_copying">Copying local ZIP…</string>
+    <string name="addons_dependency_progress">%1$s — %2$s</string>
+    <string name="addons_downloading">Downloading…</string>
+    <string name="addons_enabling">Enabling…</string>
     <string name="addons_error_dependency">Install and enable the required dependencies from the same source first.</string>
+    <string name="addons_error_dependency_cycle">The required addon dependencies contain a cycle.</string>
     <string name="addons_error_compatibility">A compatible Forever 16001 package could not be verified. No other variant will be installed.</string>
     <string name="addons_error_conflict">This addon or one of its folders already exists. It will not be overwritten.</string>
     <string name="addons_error_archive">The ZIP is damaged or is not a supported addon package.</string>

@@ -75,7 +75,7 @@ internal object ForeverAddons {
         private fun installArchive(zip: File, metadata: PackageMetadata?, onProgress: (String) -> Unit) {
             requireClean()
             if (metadata != null && (metadata.source !in setOf("curseforge", "wowup") || metadata.projectId <= 0 || metadata.fileId <= 0 || metadata.title.length > 200 ||
-                metadata.requiredProjectIds.any { it <= 0 } || metadata.requiredProjectIds.size > 100)) fail("metadata")
+                metadata.requiredProjectIds.any { it <= 0 })) fail("metadata")
             val old = readState()
             val current = inventory(old)
             if (metadata != null && old.any { it.source == metadata.source && it.projectId == metadata.projectId }) fail("conflict")
@@ -241,17 +241,16 @@ internal object ForeverAddons {
         }
 
         private fun extract(file: File): List<String> {
-            if (!file.isFile || Files.isSymbolicLink(file.toPath()) || file.length() !in 22..MAX_ZIP) fail("archive")
+            if (!file.isFile || Files.isSymbolicLink(file.toPath()) || file.length() < 22) fail("archive")
             val count = validateCentralDirectory(file)
             val names = HashSet<String>()
             val tops = linkedSetOf<String>()
-            var expanded = 0L
             var actual = 0
             ZipFile(file).use { zip ->
                 val entries = zip.entries()
                 while (entries.hasMoreElements()) {
                     val entry = entries.nextElement()
-                    if (++actual > MAX_ENTRIES) fail("archive")
+                    actual++
                     val raw = entry.name
                     if (raw.length > 1024 || raw.contains('\\') || raw.contains(':') || raw.startsWith('/') ||
                         raw.any { it.code < 32 }) fail("archive")
@@ -261,10 +260,9 @@ internal object ForeverAddons {
                     folder(parts.first())
                     if (!names.add(key(raw.removeSuffix("/")))) fail("archive")
                     tops += parts.first()
-                    if (tops.size > 1000) fail("archive")
                     val target = stage.resolve(parts.joinToString("/"))
                     if (entry.isDirectory) { mkdir(target); continue }
-                    if (parts.size < 2 || entry.size !in 0..MAX_ENTRY) fail("archive")
+                    if (parts.size < 2 || entry.size < 0) fail("archive")
                     mkdir(target.parent)
                     if (exists(target)) fail("archive")
                     val crc = CRC32()
@@ -274,8 +272,8 @@ internal object ForeverAddons {
                         while (true) {
                             val n = input.read(buffer)
                             if (n < 0) break
-                            size += n; expanded += n
-                            if (size > MAX_ENTRY || expanded > MAX_EXPANDED) fail("archive")
+                            size += n
+                            if (size > entry.size) fail("archive")
                             crc.update(buffer, 0, n); output.write(buffer, 0, n)
                         }
                         output.fd.sync()
@@ -305,7 +303,7 @@ internal object ForeverAddons {
             val offset = u32(b, end + 16)
             val boundary = length - tail.size + end
             if (u16(b, end + 4) != 0 || u16(b, end + 6) != 0 || u16(b, end + 8) != count ||
-                count !in 1..MAX_ENTRIES || size == 0xffffffffL || offset + size != boundary) fail("archive")
+                count == 0 || size == 0xffffffffL || offset + size != boundary) fail("archive")
             var pos = offset
             repeat(count) {
                 if (pos + 46 > boundary) fail("archive")
@@ -395,14 +393,12 @@ internal object ForeverAddons {
             if (!exists(path)) return emptyList()
             if (!Files.isDirectory(path, NOFOLLOW_LINKS)) fail("unsafe-path")
             val files = path.toFile().listFiles() ?: fail("io")
-            if (files.size > MAX_ENTRIES) fail("unsafe-state")
             return files.map { it.toPath().also { p -> safe(p); if (!Files.isDirectory(p, NOFOLLOW_LINKS)) fail("unsafe-path") } }
         }
         private fun validateTree(path: Path) {
-            var count = 0
             fun visit(p: Path, depth: Int) {
                 safe(p)
-                if (++count > MAX_ENTRIES || depth > 32) fail("unsafe-path")
+                if (depth > 32) fail("unsafe-path")
                 if (Files.isDirectory(p, NOFOLLOW_LINKS)) {
                     (p.toFile().listFiles() ?: fail("io")).forEach { visit(it.toPath(), depth + 1) }
                 } else if (!Files.isRegularFile(p, NOFOLLOW_LINKS)) fail("unsafe-path")
@@ -467,9 +463,6 @@ internal object ForeverAddons {
     private fun fail(code: String): Nothing = throw AddonException(code)
     private fun u16(b: ByteBuffer, p: Int) = b.getShort(p).toInt() and 0xffff
     private fun u32(b: ByteBuffer, p: Int) = b.getInt(p).toLong() and 0xffffffffL
-    private const val MAX_ZIP = 64L * 1024 * 1024
-    private const val MAX_EXPANDED = 256L * 1024 * 1024
-    private const val MAX_ENTRY = 32L * 1024 * 1024
     private const val MAX_ENTRIES = 10_000
     private const val MAX_STATE = 1024 * 1024
     private const val MAX_TOC = 256 * 1024

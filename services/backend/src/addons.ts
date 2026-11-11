@@ -3,10 +3,9 @@ const GAME_ID = 1;
 const VERSION = "1.60.1";
 const PAGE_SIZE = 20;
 const MAX_JSON = 2 * 1024 * 1024;
-const MAX_ZIP = 64 * 1024 * 1024;
 const TIMEOUT_MS = 12_000;
-// The download route carries metadata fetches plus up to MAX_ZIP streamed bytes, so it needs its own
-// budget below the platform maxDuration; TIMEOUT_MS alone would cut legitimate downloads short.
+// The legacy download route needs its own budget below the platform maxDuration; TIMEOUT_MS alone
+// would cut legitimate downloads short.
 const DOWNLOAD_MS = 45_000;
 const API_KEY_ENV = "CURSEFORGE_API_KEY";
 
@@ -91,7 +90,8 @@ async function upstream(url: string, key: string, options: ServiceOptions, signa
   try {
     if (signal?.aborted) throw new AddonError(504, "upstream-timeout");
     const headers = new Headers({ Accept: "application/octet-stream" });
-    if (apiKeyMode === "api" || apiKeyMode === "cdn") headers.set("x-api-key", key);
+    const directCdnHost = new URL(url).hostname.toLowerCase();
+    if (apiKeyMode === "api" || (apiKeyMode === "cdn" && directCdnHost !== "mediafilez.forgecdn.net")) headers.set("x-api-key", key);
     const fetcher = options.fetcher ?? fetch;
     let response = await fetcher(url, {
       headers,
@@ -230,7 +230,25 @@ function sha1(file: CfFile): string | null {
 function fileAccepted(file: CfFile, modId: number, versionTypeId: number): boolean {
   return file.modId === modId && file.isAvailable === true && file.isServerPack !== true && file.releaseType === 1 &&
     hasExactCompatibility(file, versionTypeId) && validDependencies(file) && sha1(file) !== null && typeof file.fileName === "string" &&
-    Number.isSafeInteger(file.fileLength) && file.fileLength! > 0 && file.fileLength! <= MAX_ZIP;
+    Number.isSafeInteger(file.fileLength) && file.fileLength! > 0;
+}
+
+function validatedDownloadUrl(value: unknown): string {
+  if (typeof value !== "string") throw new AddonError(502, "upstream-invalid-response");
+  let parsed: URL;
+  try { parsed = new URL(value); } catch { throw new AddonError(502, "upstream-invalid-response"); }
+  const authority = /^https:\/\/([^/?#]+)/i.exec(value)?.[1] ?? "";
+  if (parsed.protocol !== "https:" || !["edge.forgecdn.net", "media.forgecdn.net", "mediafilez.forgecdn.net"].includes(parsed.hostname.toLowerCase()) ||
+      authority.includes(":") || authority.includes("@") || parsed.port || parsed.username || parsed.password || parsed.hash) {
+    throw new AddonError(502, "upstream-invalid-response");
+  }
+  return value;
+}
+
+function publicDownloadUrl(value: unknown): string {
+  const parsed = new URL(validatedDownloadUrl(value));
+  parsed.hostname = "mediafilez.forgecdn.net";
+  return parsed.href;
 }
 
 async function projectFiles(projectId: number, key: string, options: ServiceOptions): Promise<{ mod: Mod; files: CfFile[] }> {
@@ -256,7 +274,6 @@ async function projectFiles(projectId: number, key: string, options: ServiceOpti
 async function publicDependencies(file: CfFile, key: string, options: ServiceOptions): Promise<{ projectId: number; name: string }[]> {
   if (!validDependencies(file)) throw new AddonError(502, "upstream-invalid-response");
   const ids = [...new Set((file.dependencies ?? []).filter((d) => d.relationType === 3).map((d) => d.modId))];
-  if (ids.length > 10) throw new AddonError(502, "upstream-invalid-response");
   const dependencies = await Promise.all(ids.map(async (projectId) => {
     const result = await cfJson(`${API}/mods/${projectId}`, key, options);
     const mod = typeof result === "object" && result !== null ? (result as { data?: unknown }).data : null;
@@ -338,9 +355,12 @@ export async function routeAddonFile(req: AddonRequest, res: AddonResponse, opti
     const { mod, files } = await projectFiles(projectId, key, options);
     if (files.length === 0) throw new AddonError(409, "no-compatible-file");
     const file = files[0]!;
+    const downloadResponse = await cfJson(`${API}/mods/${projectId}/files/${file.id}/download-url`, key, options);
+    const downloadUrl = typeof downloadResponse === "object" && downloadResponse !== null
+      ? (downloadResponse as { data?: unknown }).data : null;
     sendJson(res, 200, { projectId, fileId: file.id, name: file.displayName ?? file.fileName, fileName: file.fileName,
       size: file.fileLength, sha1: sha1(file), requiredDependencies: await publicDependencies(file, key, options), compatible: true,
-      projectName: mod.name });
+      projectName: mod.name, downloadUrl: publicDownloadUrl(downloadUrl) });
   } catch (error) { const [status, code] = errorStatus(error); sendJson(res, status, { error: code }); }
   finally { activeRoutes--; }
 }
@@ -363,19 +383,12 @@ export async function routeAddonDownload(req: AddonRequest, res: AddonResponse, 
     const response = await cfJson(`${API}/mods/${projectId}/files/${fileId}/download-url`, key, options);
     const downloadUrl = typeof response === "object" && response !== null ? (response as { data?: unknown }).data : null;
     if (typeof downloadUrl !== "string") throw new AddonError(502, "upstream-invalid-response");
-    let parsed: URL;
-    try { parsed = new URL(downloadUrl); } catch { throw new AddonError(502, "upstream-invalid-response"); }
-    const authority = /^https:\/\/([^/?#]+)/i.exec(downloadUrl)?.[1] ?? "";
-    if (parsed.protocol !== "https:" || !["edge.forgecdn.net", "media.forgecdn.net"].includes(parsed.hostname.toLowerCase()) ||
-        authority.includes(":") || authority.includes("@") || parsed.port || parsed.username || parsed.password || parsed.hash) {
-      throw new AddonError(502, "upstream-invalid-response");
-    }
-    const downloadResponse = await upstream(downloadUrl, key, options, requestAbort.signal, "cdn");
+    const validatedUrl = validatedDownloadUrl(downloadUrl);
+    const downloadResponse = await upstream(validatedUrl, key, options, requestAbort.signal, "cdn");
     // Only the exact credential-free mediafilez hop is accepted by upstream().
     const declaredHeader = downloadResponse.headers.get("content-length");
     const declared = declaredHeader === null ? null : Number(declaredHeader);
     if (declared !== null && (!Number.isSafeInteger(declared) || declared < 0)) { await cancelBody(downloadResponse); throw new AddonError(502, "upstream-invalid-response"); }
-    if (declared !== null && declared > MAX_ZIP) { await cancelBody(downloadResponse); throw new AddonError(502, "download-too-large"); }
     if (declared !== null && declared !== file.fileLength) { await cancelBody(downloadResponse); throw new AddonError(502, "download-length-mismatch"); }
     if (!downloadResponse.body || !res.write || !res.end) { await cancelBody(downloadResponse); throw new AddonError(502, "stream-unavailable"); }
     res.setHeader("Cache-Control", "no-store");
@@ -396,7 +409,7 @@ export async function routeAddonDownload(req: AddonRequest, res: AddonResponse, 
         if (requestAbort.signal.aborted) throw new AddonError(504, "upstream-timeout");
         if (done) break;
         total += value.byteLength;
-        if (total > MAX_ZIP || total > file.fileLength!) throw new AddonError(502, "download-too-large");
+        if (total > file.fileLength!) throw new AddonError(502, "download-too-large");
         if (!res.write(value)) await waitForDrain(res, requestAbort.signal);
       }
       completed = true;

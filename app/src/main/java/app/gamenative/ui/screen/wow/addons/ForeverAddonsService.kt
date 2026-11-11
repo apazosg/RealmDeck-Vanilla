@@ -66,26 +66,71 @@ internal class ForeverAddonsService(context: Context, gamePath: String) {
 
     suspend fun install(project: ForeverAddonsApi.Project, onProgress: (String) -> Unit) = serializedStore {
         val store = store(); recover(store)
-        val metadata = ForeverAddonsApi.file(project.id)
         val current = store.list()
-        if (current.any { it.source == "curseforge" && it.projectId == project.id })
-            throw ForeverAddons.AddonException("conflict")
-        val missing = metadata.requiredDependencies.filter { dep -> current.none {
-            it.source == "curseforge" && it.projectId == dep.projectId && it.enabled
-        } }
-        if (missing.isNotEmpty()) throw ForeverAddons.AddonException("dependency-missing")
-        val zip = ForeverAddonsApi.download(cacheDirectory(), metadata) { received, total ->
-            onProgress(appContext.getString(R.string.addons_download_progress, formatBytes(received), formatBytes(total)))
-        }
-        try {
-            store.install(zip, ForeverAddons.PackageMetadata(metadata.projectId, metadata.fileId,
-                project.name, metadata.name, metadata.requiredDependencies.map { it.projectId })) {
-                onProgress(when (it) {
-                    "validating" -> appContext.getString(R.string.addons_validating)
-                    else -> appContext.getString(R.string.addons_installing)
-                })
+        val root = ForeverAddonsApi.Dependency(project.id, project.name)
+        val installed = current.filter { it.source == "curseforge" && it.projectId != null }.associateBy { it.projectId!! }
+        val packages = linkedMapOf<Long, ForeverAddonsApi.Package>()
+        val edges = mutableMapOf<Long, List<Long>>()
+        val installedDependencies = linkedSetOf<Long>()
+        val pending = ArrayDeque<Long>().apply { addLast(project.id) }
+        while (pending.isNotEmpty()) {
+            val id = pending.removeFirst()
+            if (id in packages) continue
+            val pkg = ForeverAddonsApi.file(id)
+            packages[id] = pkg
+            edges[id] = pkg.requiredDependencies.mapNotNull { dep ->
+                if (dep.projectId in installed) {
+                    installedDependencies += dep.projectId
+                    null
+                } else dep.projectId
             }
-        } finally { zip.delete() }
+            pkg.requiredDependencies.forEach { dep ->
+                if (dep.projectId !in installed && dep.projectId !in packages) pending.addLast(dep.projectId)
+            }
+        }
+        // Kahn ordering detects cycles without recursion and completes the plan before changing storage.
+        val remaining = edges.mapValues { it.value.toMutableSet() }.toMutableMap()
+        val ready = ArrayDeque<Long>().apply { edges.forEach { (id, deps) -> if (deps.isEmpty()) addLast(id) } }
+        val order = mutableListOf<Long>()
+        while (ready.isNotEmpty()) {
+            val done = ready.removeFirst(); order += done
+            remaining.forEach { (id, deps) -> if (deps.remove(done) && deps.isEmpty()) ready.addLast(id) }
+        }
+        if (order.size != packages.size) throw ForeverAddons.AddonException("dependency-cycle")
+        if (project.id in installed) installedDependencies += project.id
+        installedDependencies.forEach { id ->
+            val existing = installed.getValue(id)
+            if (!existing.enabled) {
+                onProgress(appContext.getString(R.string.addons_dependency_progress, existing.title,
+                    appContext.getString(R.string.addons_enabling)))
+                store.setEnabled(existing.id, true)
+            }
+        }
+        order.forEach { id ->
+            val existing = installed[id]
+            if (existing != null) {
+                return@forEach
+            }
+            val metadata = packages.getValue(id)
+            val dependencyIds = metadata.requiredDependencies.map { it.projectId }
+            val displayName = if (id == root.projectId) project.name else metadata.name
+            onProgress(appContext.getString(R.string.addons_dependency_progress, displayName,
+                appContext.getString(R.string.addons_downloading)))
+            val zip = ForeverAddonsApi.download(cacheDirectory(), metadata) { received, total ->
+                onProgress(appContext.getString(R.string.addons_dependency_progress, displayName,
+                    appContext.getString(R.string.addons_download_progress, formatBytes(received), formatBytes(total))))
+            }
+            try {
+                store.install(zip, ForeverAddons.PackageMetadata(metadata.projectId, metadata.fileId,
+                    displayName, metadata.name, dependencyIds)) {
+                    val phase = when (it) {
+                        "validating" -> appContext.getString(R.string.addons_validating)
+                        else -> appContext.getString(R.string.addons_installing)
+                    }
+                    onProgress(appContext.getString(R.string.addons_dependency_progress, displayName, phase))
+                }
+            } finally { zip.delete() }
+        }
     }
 
     suspend fun installHub(project: ForeverWowUpApi.Project, onProgress: (String) -> Unit) = serializedStore {
@@ -111,6 +156,7 @@ internal class ForeverAddonsService(context: Context, gamePath: String) {
         val key = when (failure) {
             is ForeverAddons.AddonException -> when (failure.code) {
                 "dependency-missing" -> R.string.addons_error_dependency
+                "dependency-cycle" -> R.string.addons_error_dependency_cycle
                 "compatibility-unverified" -> R.string.addons_error_compatibility
                 "conflict" -> R.string.addons_error_conflict
                 "archive" -> R.string.addons_error_archive
