@@ -1,10 +1,13 @@
 package app.gamenative.ui.screen.wow.addons
 
 import app.gamenative.R
+import app.gamenative.ui.screen.wow.WowForeverDialogStyle
+import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,10 +65,10 @@ import java.text.NumberFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-private val AddonsGold = Color(0xFFD6B45A)
-private val AddonsInk = Color(0xFF191713)
-private val AddonsCard = Color(0xFF2B2923)
-private val AddonsMuted = Color(0xFFB8AE98)
+private val AddonsGold = WowForeverDialogStyle.gold
+private val AddonsInk = WowForeverDialogStyle.ink
+private val AddonsCard = WowForeverDialogStyle.panel
+private val AddonsMuted = WowForeverDialogStyle.muted
 
 @Composable
 internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
@@ -146,8 +149,8 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
         dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false,
     )) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.94f),
-            shape = RoundedCornerShape(18.dp), color = Color(0xFF211F1A),
+            modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.94f).frameBorder(),
+            shape = WowForeverDialogStyle.shape, color = WowForeverDialogStyle.background,
             contentColor = Color(0xFFF1E8D2), tonalElevation = 8.dp,
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
@@ -164,11 +167,12 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                         Text(stringResource(R.string.addons_close))
                     }
                 }
+                androidx.compose.material3.HorizontalDivider(color = WowForeverDialogStyle.border)
                 Row(Modifier.fillMaxWidth().padding(bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(R.string.addons_installed, R.string.addons_search).forEachIndexed { index, label ->
                         Button(onClick = { tab = index }, modifier = Modifier.weight(1f).height(36.dp),
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            shape = RoundedCornerShape(9.dp),
+                            shape = RoundedCornerShape(5.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (tab == index) AddonsGold else AddonsCard,
                                 contentColor = if (tab == index) AddonsInk else AddonsMuted,
@@ -184,7 +188,7 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                                 hubSelected = index == 1; page = null; hubResults = null; searchError = null
                             }, enabled = !busy, modifier = Modifier.height(42.dp),
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 0.dp),
-                                shape = RoundedCornerShape(9.dp), colors = ButtonDefaults.buttonColors(
+                                 shape = RoundedCornerShape(5.dp), colors = ButtonDefaults.buttonColors(
                                     containerColor = if (selected) Color(0xFF554522) else AddonsCard,
                                     contentColor = if (selected) AddonsGold else AddonsMuted,
                                     disabledContainerColor = AddonsCard, disabledContentColor = AddonsMuted,

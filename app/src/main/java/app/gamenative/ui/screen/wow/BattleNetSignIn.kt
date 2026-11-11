@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,6 +27,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.gamenative.Crypto
 import app.gamenative.R
+import app.gamenative.ui.screen.wow.WowForeverDialogStyle
+import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -134,6 +138,7 @@ fun BattleNetCredentialDialog(
         keyboard?.show()
     }
     AlertDialog(
+        modifier = Modifier.frameBorder(),
         onDismissRequest = onDismiss,
         title = { Text(context.getString(R.string.cf_wow_login_title, serverMode.label)) },
         text = {
@@ -149,6 +154,14 @@ fun BattleNetCredentialDialog(
                     label = { Text(context.getString(if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) R.string.cf_wow_username_email else R.string.cf_wow_email)) },
                     singleLine = true,
                     modifier = Modifier.focusRequester(emailFocus),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = WowForeverDialogStyle.gold,
+                        unfocusedBorderColor = WowForeverDialogStyle.border,
+                        focusedLabelColor = WowForeverDialogStyle.gold,
+                        cursorColor = WowForeverDialogStyle.gold,
+                        focusedTextColor = WowForeverDialogStyle.muted,
+                        unfocusedTextColor = WowForeverDialogStyle.muted,
+                    ),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) KeyboardType.Text else KeyboardType.Email,
                     ),
@@ -160,6 +173,14 @@ fun BattleNetCredentialDialog(
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = WowForeverDialogStyle.gold,
+                        unfocusedBorderColor = WowForeverDialogStyle.border,
+                        focusedLabelColor = WowForeverDialogStyle.gold,
+                        cursorColor = WowForeverDialogStyle.gold,
+                        focusedTextColor = WowForeverDialogStyle.muted,
+                        unfocusedTextColor = WowForeverDialogStyle.muted,
+                    ),
                 )
             }
         },
@@ -167,9 +188,14 @@ fun BattleNetCredentialDialog(
             TextButton(
                 enabled = email.isNotBlank() && password.isNotEmpty(),
                 onClick = { onConfirm(BattleNetSignIn.Login(email.trim(), password)) },
+                colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold),
             ) { Text(context.getString(R.string.cf_wow_save)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(context.getString(R.string.cf_wow_cancel)) } },
+        dismissButton = { TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold)) { Text(context.getString(R.string.cf_wow_cancel)) } },
+        containerColor = WowForeverDialogStyle.background,
+        titleContentColor = WowForeverDialogStyle.gold,
+        textContentColor = WowForeverDialogStyle.muted,
+        shape = WowForeverDialogStyle.shape,
     )
 }
 

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.text.format.Formatter
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.gamenative.BuildConfig
 import app.gamenative.R
@@ -59,6 +62,8 @@ import app.gamenative.ui.screen.wow.WowClientDownloader.LEGACY_FLAVOR_DIR
 import app.gamenative.ui.screen.wow.WowClientDownloader.LEGACY_PRODUCT
 import app.gamenative.ui.screen.wow.WowClientDownloader.TARGET_PRODUCT
 import app.gamenative.ui.screen.wow.addons.ForeverAddonsScreen
+import app.gamenative.ui.screen.wow.WowForeverDialogStyle
+import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
 import app.gamenative.ui.theme.WowBackgroundGradient
 import app.gamenative.ui.theme.WowBronze
 import app.gamenative.ui.theme.WowError
@@ -117,6 +122,8 @@ fun WoWForeverScreen(
 
     var gamePath by remember { mutableStateOf(GamePath.load(context)) }
     var files by remember { mutableStateOf(GamePath.Status()) }
+    var gameFilesSize by remember { mutableStateOf<Long?>(null) }
+    var gameFilesSizeRevision by remember { mutableIntStateOf(0) }
     var isLaunching by remember { mutableStateOf(false) }
     var launchJob by remember { mutableStateOf<Job?>(null) }
     var classicForever by remember { mutableStateOf(context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).getBoolean("classic_forever", false)) }
@@ -124,6 +131,7 @@ fun WoWForeverScreen(
     var hasSavedLogin by remember(classicForever) { mutableStateOf(BattleNetSignIn.load(context, serverMode) != null) }
     var region by remember(gamePath, files) { mutableStateOf(GameRegion.current(context, gamePath)) }
     var resolution by remember { mutableStateOf(RenderResolution.current(context, gpu.screenSize)) }
+    var cameraZoom by remember { mutableFloatStateOf(prefs(context).getFloat("camera_zoom", 2.6f)) }
     var showLoginDialog by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf(READY_STATUS) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -247,6 +255,17 @@ fun WoWForeverScreen(
         }
     }
 
+    LaunchedEffect(showDiagnostics, gamePath, gameFilesSizeRevision, files.hasStorageAccess) {
+        gameFilesSize = null
+        if (showDiagnostics && files.hasStorageAccess) {
+            val requestedPath = gamePath
+            val size = withContext(Dispatchers.IO) {
+                runCatching { File(requestedPath).walkTopDown().filter { it.isFile }.sumOf { it.length() } }.getOrNull()
+            }
+            if (gamePath == requestedPath && files.hasStorageAccess) gameFilesSize = size
+        }
+    }
+
     LaunchedEffect(classicForever, gamePath) {
         if (!classicForever) {
             classicStatus = null
@@ -344,6 +363,7 @@ fun WoWForeverScreen(
         // Storage access may have just been granted, which can reveal an install that was invisible before.
         if (!isUpdating && !isLaunching) gamePath = GamePath.load(context)
         checkFiles()
+        gameFilesSizeRevision++
         isLaunching = false
         statusText = READY_STATUS
         BattleNetSignIn.removeLoginFile(File(gamePath))
@@ -423,6 +443,7 @@ fun WoWForeverScreen(
                     work(File(gamePath)) { msg -> scope.launch(Dispatchers.Main) { updateStatusText = msg } }
                 }
                 isUpdating = false
+                gameFilesSizeRevision++
                 onSuccess()
             } catch (e: Exception) {
                 Timber.e(e, failure)
@@ -618,7 +639,7 @@ fun WoWForeverScreen(
                                 Text(if (isLaunching) statusText else stringResource(when { isUpdating -> R.string.cf_launcher_updating; !files.hasStorageAccess -> R.string.cf_launcher_allow_files; files.needsInstall -> if (files.isLegacyBeta) R.string.cf_launcher_update_client else R.string.cf_launcher_install_game; versionStatus?.isOutdated == true -> R.string.cf_launcher_update_game; else -> R.string.cf_launcher_play }), fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 11.sp)
                             }
                             Spacer(Modifier.width(8.dp))
-                            OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.width(122.dp).height(40.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), shape = RoundedCornerShape(5.dp)) { Text(stringResource(R.string.cf_launcher_game_files), color = WowGold, fontSize = 10.sp) }
+                             OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.width(122.dp).height(40.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), shape = RoundedCornerShape(5.dp)) { Text(stringResource(R.string.cf_launcher_game_files), color = WowGold, fontSize = 10.sp) }
                         }
                         if (versionStatus?.isOutdated == true && !files.needsInstall) {
                             TextButton(onClick = ::launchGame, enabled = canPlay, modifier = Modifier.height(30.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
@@ -651,43 +672,77 @@ fun WoWForeverScreen(
 
     if (showAddons) ForeverAddonsScreen(gamePath = gamePath, onDismiss = { showAddons = false })
 
-    if (showSettings) AlertDialog(onDismissRequest = { showSettings = false }, title = { Text(stringResource(R.string.cf_launcher_settings), color = WowGold) }, text = {
-        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.cf_launcher_server_title), color = WowGold)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(classicForever, enabled = !isLaunching && !isUpdating, onClick = { classicForever = true; context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putBoolean("classic_forever", true).apply(); hasSavedLogin = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.CLASSIC_FOREVER) != null })
-                Text(stringResource(R.string.cf_launcher_classic_forever), color = Color.White)
-                RadioButton(!classicForever, enabled = !isLaunching && !isUpdating, onClick = { classicForever = false; context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putBoolean("classic_forever", false).apply(); hasSavedLogin = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.OFFICIAL) != null })
-                Text(stringResource(R.string.cf_launcher_official), color = Color.White)
-            }
-            OptionMenu(stringResource(R.string.cf_launcher_region, region.localizedLabel(context)), Icons.Default.Public, GameRegion.entries, region, { it.localizedLabel(context) }, !isLaunching) { GameRegion.save(context, it); region = it }
-            if (gpu.mali) {
-                OptionMenu(
-                    stringResource(R.string.cf_launcher_panvk_version, panvkVersion.label),
-                    Icons.Default.Settings,
-                    WowGraphicsProfile.PANVK_VERSIONS.sortedByDescending { it.releaseDate },
-                    panvkVersion,
-                    { context.getString(R.string.cf_launcher_panvk_details, it.label, it.releaseDate, it.mesaVersion) },
-                    true,
-                ) {
-                    panvkVersion = it
-                    context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putString("panvk_driver", it.driver).apply()
+    if (showSettings) Dialog(
+        onDismissRequest = { showSettings = false },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val twoColumns = maxWidth >= 600.dp
+            val gameSettings: @Composable ColumnScope.() -> Unit = {
+                Text(stringResource(R.string.cf_launcher_server_title), color = WowGold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(classicForever, enabled = !isLaunching && !isUpdating, onClick = { classicForever = true; context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putBoolean("classic_forever", true).apply(); hasSavedLogin = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.CLASSIC_FOREVER) != null }, colors = RadioButtonDefaults.colors(selectedColor = WowGold, unselectedColor = WowMuted))
+                    Text(stringResource(R.string.cf_launcher_classic_forever), color = Color.White)
+                    RadioButton(!classicForever, enabled = !isLaunching && !isUpdating, onClick = { classicForever = false; context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putBoolean("classic_forever", false).apply(); hasSavedLogin = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.OFFICIAL) != null }, colors = RadioButtonDefaults.colors(selectedColor = WowGold, unselectedColor = WowMuted))
+                    Text(stringResource(R.string.cf_launcher_official), color = Color.White)
                 }
-                Text(stringResource(R.string.cf_launcher_panvk_order), color = WowMuted, fontSize = 10.sp)
+                OptionMenu(stringResource(R.string.cf_launcher_region, region.localizedLabel(context)), Icons.Default.Public, GameRegion.entries, region, { it.localizedLabel(context) }, !isLaunching) { GameRegion.save(context, it); region = it }
+                Text(stringResource(R.string.cf_launcher_camera_distance), color = WowGold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(stringResource(R.string.cf_launcher_camera_nearer), color = Color.White, fontSize = 12.sp)
+                    Text(stringResource(R.string.cf_launcher_camera_farther), color = Color.White, fontSize = 12.sp)
+                }
+                Slider(value = cameraZoom, onValueChange = { cameraZoom = it; prefs(context).edit().putFloat("camera_zoom", it).apply() }, valueRange = 1f..2.6f, steps = 15, enabled = !isLaunching, colors = SliderDefaults.colors(thumbColor = WowGold, activeTrackColor = WowGold, inactiveTrackColor = WowBronze))
+                Text(stringResource(R.string.cf_launcher_camera_distance_value, String.format(java.util.Locale.ROOT, "%.1f", cameraZoom)), color = Color.White, fontSize = 12.sp)
+                if (gpu.mali) {
+                    OptionMenu(stringResource(R.string.cf_launcher_panvk_version, panvkVersion.label), Icons.Default.Settings, WowGraphicsProfile.PANVK_VERSIONS.sortedByDescending { it.releaseDate }, panvkVersion, { context.getString(R.string.cf_launcher_panvk_details, it.label, it.releaseDate, it.mesaVersion) }, true) {
+                        panvkVersion = it
+                        context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putString("panvk_driver", it.driver).apply()
+                    }
+                    Text(stringResource(R.string.cf_launcher_panvk_order), color = WowMuted, fontSize = 10.sp)
+                }
             }
-            Text(stringResource(R.string.cf_launcher_path, gamePath), color = Color.White, fontSize = 12.sp)
-            Text(stringResource(R.string.cf_launcher_app_version, BuildConfig.VERSION_NAME), color = Color.White, fontSize = 12.sp)
-            TextButton(onClick = ::checkAppUpdate, enabled = !isCheckingAppUpdate) {
-                Text(stringResource(if (isCheckingAppUpdate) R.string.cf_launcher_app_checking else R.string.cf_launcher_app_check_updates), color = WowGold)
+            val appSettings: @Composable ColumnScope.() -> Unit = {
+                Text(stringResource(R.string.cf_launcher_path, gamePath), color = Color.White, fontSize = 12.sp)
+                Text(stringResource(R.string.cf_launcher_app_version, BuildConfig.VERSION_NAME), color = Color.White, fontSize = 12.sp)
+                TextButton(onClick = ::checkAppUpdate, enabled = !isCheckingAppUpdate) { Text(stringResource(if (isCheckingAppUpdate) R.string.cf_launcher_app_checking else R.string.cf_launcher_app_check_updates), color = WowGold) }
+                Text(stringResource(when { isCheckingAppUpdate -> R.string.cf_launcher_app_checking; appUpdateCheckFailed -> R.string.cf_launcher_app_check_error; appUpdate != null -> R.string.cf_launcher_app_update_found; else -> R.string.cf_launcher_app_up_to_date }), color = if (appUpdateCheckFailed) WowError else WowMuted, fontSize = 11.sp)
+                appUpdate?.let { update -> TextButton(onClick = { showAppUpdateDialog = true }) { Text(stringResource(R.string.cf_launcher_app_update_whats_new) + " / " + stringResource(R.string.cf_launcher_update_app), color = WowGold) } }
+                TextButton(onClick = { checkFiles(); checkVersionStatus(); checkAppUpdate(); if (classicForever) refreshClassicStatus() }) { Text(stringResource(R.string.cf_launcher_refresh_status), color = WowGold) }
+                if (hasSavedLogin) TextButton(onClick = { BattleNetSignIn.forget(context, serverMode); BattleNetSignIn.removeLoginFile(File(gamePath)); hasSavedLogin = false }) { Text(stringResource(R.string.cf_launcher_forget_login), color = WowGold) }
             }
-            Text(stringResource(when { isCheckingAppUpdate -> R.string.cf_launcher_app_checking; appUpdateCheckFailed -> R.string.cf_launcher_app_check_error; appUpdate != null -> R.string.cf_launcher_app_update_found; else -> R.string.cf_launcher_app_up_to_date }), color = if (appUpdateCheckFailed) WowError else WowMuted, fontSize = 11.sp)
-            appUpdate?.let { update -> TextButton(onClick = { showAppUpdateDialog = true }) { Text(stringResource(R.string.cf_launcher_app_update_whats_new) + " / " + stringResource(R.string.cf_launcher_update_app), color = WowGold) } }
-            TextButton(onClick = { checkFiles(); checkVersionStatus(); checkAppUpdate(); if (classicForever) refreshClassicStatus() }) { Text(stringResource(R.string.cf_launcher_refresh_status), color = WowGold) }
-            if (hasSavedLogin) TextButton(onClick = { BattleNetSignIn.forget(context, serverMode); BattleNetSignIn.removeLoginFile(File(gamePath)); hasSavedLogin = false }) { Text(stringResource(R.string.cf_launcher_forget_login), color = WowGold) }
+            Surface(
+                modifier = Modifier.widthIn(max = 1100.dp).fillMaxWidth().heightIn(max = 650.dp).frameBorder(),
+                shape = WowForeverDialogStyle.shape,
+                color = WowForeverDialogStyle.background,
+            ) {
+                Column(Modifier.padding(20.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.cf_launcher_settings), Modifier.weight(1f), color = WowGold, style = MaterialTheme.typography.titleLarge)
+                        TextButton(onClick = { showSettings = false }, colors = ButtonDefaults.textButtonColors(contentColor = WowGold)) { Text(stringResource(R.string.cf_launcher_close)) }
+                    }
+                    HorizontalDivider(color = WowForeverDialogStyle.border)
+                    Spacer(Modifier.height(8.dp))
+                    if (twoColumns) {
+                        Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            Column(Modifier.weight(1f).border(1.dp, WowForeverDialogStyle.border, WowForeverDialogStyle.shape).background(WowForeverDialogStyle.panel, WowForeverDialogStyle.shape).padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = gameSettings)
+                            Column(Modifier.weight(1f).border(1.dp, WowForeverDialogStyle.border, WowForeverDialogStyle.shape).background(WowForeverDialogStyle.panel, WowForeverDialogStyle.shape).padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = appSettings)
+                        }
+                    } else {
+                        Column(Modifier.weight(1f, fill = false).border(1.dp, WowForeverDialogStyle.border, WowForeverDialogStyle.shape).background(WowForeverDialogStyle.panel, WowForeverDialogStyle.shape).padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            gameSettings()
+                            appSettings()
+                        }
+                    }
+                }
+            }
         }
-    }, confirmButton = { TextButton(onClick = { showSettings = false }) { Text(stringResource(R.string.cf_launcher_close)) } })
+    }
 
-    if (showDiagnostics) AlertDialog(onDismissRequest = { showDiagnostics = false }, title = { Text(stringResource(R.string.cf_launcher_diagnostic_title), color = WowGold) }, text = {
+    if (showDiagnostics) AlertDialog(modifier = Modifier.frameBorder(), onDismissRequest = { showDiagnostics = false }, title = { Text(stringResource(R.string.cf_launcher_diagnostic_title), color = WowGold) }, text = {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             if (classicForever) ClassicForeverStatusPanel(classicStatus, classicLocalBuild, isRefreshingClassicStatus, ::refreshClassicStatus)
             CheckItem(if (files.exeExists) context.getString(R.string.cf_launcher_arm64_binary, EXE_NAME) else context.getString(R.string.cf_launcher_arm64_play), files.exeExists)
@@ -695,7 +750,8 @@ fun WoWForeverScreen(
             CheckItem(stringResource(R.string.cf_launcher_install_info, BUILD_INFO), files.hasForever)
             CheckItem(stringResource(R.string.cf_launcher_storage_permission), files.hasStorageAccess)
             CheckItem(stringResource(R.string.cf_launcher_login, serverMode.label), hasSavedLogin)
-            Text(stringResource(R.string.cf_launcher_build_gpu, gamePath, BuildConfig.VERSION_NAME, gpu.edition), color = Color.White, fontSize = 12.sp)
+             Text(stringResource(R.string.cf_launcher_build_gpu, gamePath, BuildConfig.VERSION_NAME, gpu.edition), color = Color.White, fontSize = 12.sp)
+             gameFilesSize?.let { Text(stringResource(R.string.cf_launcher_space_used, Formatter.formatFileSize(context, it)), color = Color.White, fontSize = 12.sp) }
             versionStatus?.let { Text(stringResource(R.string.cf_launcher_client_versions, it.localVersion, it.remoteVersion, if (it.isOutdated) context.getString(R.string.cf_launcher_update_available_suffix) else ""), color = Color.White) }
             appUpdate?.let { Text(stringResource(R.string.cf_launcher_app_update_available, it.version), color = WowGold) }
             if (files.needsInstall && files.hasStorageAccess) InstallCard(files.isLegacyBeta, gamePath, GamePath.freeSpaceBytes(gamePath), !isUpdating && !isLaunching) { folderPicker.launch(null) }
@@ -703,7 +759,7 @@ fun WoWForeverScreen(
             appUpdate?.let { TextButton(onClick = { showAppUpdateDialog = true }) { Text(stringResource(R.string.cf_launcher_update_app), color = WowGold) } }
             errorMessage?.let { Text(it, color = WowError) }
         }
-    }, confirmButton = { TextButton(onClick = { showDiagnostics = false }) { Text(stringResource(R.string.cf_launcher_close)) } })
+    }, confirmButton = { TextButton(onClick = { showDiagnostics = false }, colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold)) { Text(stringResource(R.string.cf_launcher_close)) } }, containerColor = WowForeverDialogStyle.background, titleContentColor = WowForeverDialogStyle.gold, textContentColor = WowForeverDialogStyle.muted, shape = WowForeverDialogStyle.shape)
 
     if (showLoginDialog) {
         BattleNetCredentialDialog(
@@ -719,6 +775,7 @@ fun WoWForeverScreen(
 
     if (showUpgradeDialog) {
         AlertDialog(
+            modifier = Modifier.frameBorder(),
             onDismissRequest = { showUpgradeDialog = false },
             title = { Text(text = stringResource(R.string.cf_launcher_upgrade_title), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = WowGold) },
             text = {
@@ -732,8 +789,8 @@ fun WoWForeverScreen(
             confirmButton = {
                 Button(
                     onClick = ::performInstall,
-                    colors = ButtonDefaults.buttonColors(containerColor = WowBronze, contentColor = Color.White),
-                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = WowForeverDialogStyle.gold, contentColor = WowForeverDialogStyle.ink),
+                    shape = WowForeverDialogStyle.shape,
                 ) {
                     Text(stringResource(R.string.cf_launcher_upgrade_now), fontWeight = FontWeight.Bold)
                 }
@@ -744,20 +801,23 @@ fun WoWForeverScreen(
                         showUpgradeDialog = false
                         folderPicker.launch(null)
                     }) {
-                        Text(stringResource(R.string.cf_launcher_choose_folder), color = WowMuted)
+                        Text(stringResource(R.string.cf_launcher_choose_folder), color = WowForeverDialogStyle.gold)
                     }
                     TextButton(onClick = { showUpgradeDialog = false }) {
-                        Text(stringResource(R.string.cf_launcher_later), color = WowMuted)
+                        Text(stringResource(R.string.cf_launcher_later), color = WowForeverDialogStyle.gold)
                     }
                 }
             },
-            containerColor = Color(0xFF1B2838),
-            shape = RoundedCornerShape(16.dp),
+            containerColor = WowForeverDialogStyle.background,
+            titleContentColor = WowForeverDialogStyle.gold,
+            textContentColor = WowForeverDialogStyle.muted,
+            shape = WowForeverDialogStyle.shape,
         )
     }
 
     if (showStoragePermissionDialog) {
         AlertDialog(
+            modifier = Modifier.frameBorder(),
             onDismissRequest = { showStoragePermissionDialog = false },
             title = { Text(text = stringResource(R.string.cf_launcher_storage_title), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = WowGold) },
             text = {
@@ -774,25 +834,28 @@ fun WoWForeverScreen(
                         showStoragePermissionDialog = false
                         StorageUtils.requestManageExternalStoragePermission(context)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = WowBronze, contentColor = Color.White),
-                    shape = RoundedCornerShape(10.dp)
+                    colors = ButtonDefaults.buttonColors(containerColor = WowForeverDialogStyle.gold, contentColor = WowForeverDialogStyle.ink),
+                    shape = WowForeverDialogStyle.shape
                 ) {
                     Text(stringResource(R.string.cf_launcher_open_settings), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showStoragePermissionDialog = false }) {
-                    Text(stringResource(R.string.cf_launcher_cancel), color = WowMuted)
+                    Text(stringResource(R.string.cf_launcher_cancel), color = WowForeverDialogStyle.gold)
                 }
             },
-            containerColor = Color(0xFF1B2838),
-            shape = RoundedCornerShape(16.dp),
+            containerColor = WowForeverDialogStyle.background,
+            titleContentColor = WowForeverDialogStyle.gold,
+            textContentColor = WowForeverDialogStyle.muted,
+            shape = WowForeverDialogStyle.shape,
         )
     }
 
     if (showAppUpdateDialog) {
         appUpdate?.let { update ->
             AlertDialog(
+                modifier = Modifier.frameBorder(),
                 onDismissRequest = {
                     if (!isDownloadingAppUpdate) showAppUpdateDialog = false
                 },
@@ -839,8 +902,8 @@ fun WoWForeverScreen(
                     Button(
                         onClick = ::performAppUpdate,
                         enabled = !isDownloadingAppUpdate,
-                        colors = ButtonDefaults.buttonColors(containerColor = WowBronze, contentColor = Color.White),
-                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = WowForeverDialogStyle.gold, contentColor = WowForeverDialogStyle.ink),
+                        shape = WowForeverDialogStyle.shape,
                     ) {
                         Text(
                             text = when {
@@ -855,18 +918,21 @@ fun WoWForeverScreen(
                 dismissButton = {
                     if (!isDownloadingAppUpdate) {
                         TextButton(onClick = { showAppUpdateDialog = false }) {
-                            Text(stringResource(R.string.cf_launcher_later), color = WowMuted)
+                            Text(stringResource(R.string.cf_launcher_later), color = WowForeverDialogStyle.gold)
                         }
                     }
                 },
-                containerColor = Color(0xFF1B2838),
-                shape = RoundedCornerShape(16.dp),
+                containerColor = WowForeverDialogStyle.background,
+                titleContentColor = WowForeverDialogStyle.gold,
+                textContentColor = WowForeverDialogStyle.muted,
+                shape = WowForeverDialogStyle.shape,
             )
         }
     }
 
     if (showAppUpdatePermissionDialog) {
         AlertDialog(
+            modifier = Modifier.frameBorder(),
             onDismissRequest = { showAppUpdatePermissionDialog = false },
             title = {
                 Text(
@@ -891,19 +957,21 @@ fun WoWForeverScreen(
                         pendingInstallPermission = true
                         AppUpdater.openInstallPermissionSettings(context)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = WowBronze, contentColor = Color.White),
-                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = WowForeverDialogStyle.gold, contentColor = WowForeverDialogStyle.ink),
+                    shape = WowForeverDialogStyle.shape,
                 ) {
                     Text(stringResource(R.string.cf_launcher_open_settings), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAppUpdatePermissionDialog = false }) {
-                    Text(stringResource(R.string.cf_launcher_cancel), color = WowMuted)
+                    Text(stringResource(R.string.cf_launcher_cancel), color = WowForeverDialogStyle.gold)
                 }
             },
-            containerColor = Color(0xFF1B2838),
-            shape = RoundedCornerShape(16.dp),
+            containerColor = WowForeverDialogStyle.background,
+            titleContentColor = WowForeverDialogStyle.gold,
+            textContentColor = WowForeverDialogStyle.muted,
+            shape = WowForeverDialogStyle.shape,
         )
     }
 }
@@ -1210,6 +1278,7 @@ private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, scr
     check(File(gameRoot, BUILD_INFO).exists()) { context.getString(R.string.cf_launcher_missing_build_info, BUILD_INFO, gameRoot.absolutePath) }
     try {
         ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context))
+        installCameraZoomAddon(gameRoot, prefs(context).getFloat("camera_zoom", 2.6f))
         if (classicForever) {
             val contract = File(context.filesDir, "forever/contract.json")
             contract.parentFile?.mkdirs()
@@ -1266,6 +1335,22 @@ private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, scr
     }
     check(containerManager.hasContainer(CONTAINER_ID)) { context.getString(R.string.cf_launcher_container_failed) }
     return CONTAINER_ID
+}
+
+private fun installCameraZoomAddon(gameRoot: File, zoom: Float) {
+    val addon = File(gameRoot, "$FLAVOR_DIR/Interface/AddOns/WoWForeverCameraZoom")
+    addon.mkdirs()
+    File(addon, "WoWForeverCameraZoom.toc").writeText("## Title: WoW Forever Camera Zoom\n## Interface: 16001\nWoWForeverCameraZoom.lua\n")
+    File(addon, "WoWForeverCameraZoom.lua").writeText(
+        "local frame = CreateFrame(\"Frame\")\n" +
+            "frame:RegisterEvent(\"PLAYER_ENTERING_WORLD\")\n" +
+            "frame:SetScript(\"OnEvent\", function()\n" +
+            "  C_Timer.After(1, function()\n" +
+            "    SetCVar(\"cameraDistanceMaxZoomFactor\", \"${zoom.coerceIn(1f, 2.6f)}\")\n" +
+            "    CameraZoomOut(50)\n" +
+            "  end)\n" +
+            "end)\n",
+    )
 }
 
 private fun containerConfig(context: Context, gameRoot: File, gpu: GpuProfile, screenSize: String): JSONObject {

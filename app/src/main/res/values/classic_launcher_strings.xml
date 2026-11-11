@@ -16,6 +16,7 @@
     <string name="cf_launcher_update_game">UPDATE GAME</string>
     <string name="cf_launcher_play">PLAY</string>
     <string name="cf_launcher_game_files">Game files</string>
+    <string name="cf_launcher_space_used">Space used: %1$s</string>
     <string name="cf_launcher_play_current">PLAY CURRENT CLIENT</string>
     <string name="cf_launcher_launch_without_update">LAUNCH WITHOUT UPDATING</string>
     <string name="cf_launcher_server">Server: %1$s</string>
