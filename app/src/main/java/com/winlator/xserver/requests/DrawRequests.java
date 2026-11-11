@@ -44,11 +44,13 @@ public abstract class DrawRequests {
             throw new UnsupportedOperationException("GC Function other than COPY is not supported.");
         }
 
+        boolean mutated = false;
         switch (format) {
             case BITMAP:
                 if (leftPad != 0) throw new UnsupportedOperationException("PutImage.leftPad cannot be != 0.");
                 if (depth == 1) {
                     drawable.drawImage((short)0, (short)0, dstX, dstY, width, height, (byte)1, data, width, height);
+                    mutated = true;
                 }
                 else throw new BadMatch();
                 break;
@@ -58,9 +60,18 @@ public abstract class DrawRequests {
             case Z_PIXMAP:
                 if (leftPad == 0) {
                     drawable.drawImage((short)0, (short)0, dstX, dstY, width, height, depth, data, width, height);
+                    mutated = true;
                 }
                 else throw new BadMatch();
                 break;
+        }
+        if (mutated && app.gamenative.Diagnostics.isPerformanceSampling()) {
+            long clippedW = Math.max(0L, Math.min((long) width, (long) drawable.width - dstX) - Math.max(0L, -(long) dstX));
+            long clippedH = Math.max(0L, Math.min((long) height, (long) drawable.height - dstY) - Math.max(0L, -(long) dstY));
+            boolean largeUpdate = clippedW > 0 && clippedH > 0
+                    && clippedW * clippedH * 5 >= (long) drawable.width * drawable.height * 4;
+            app.gamenative.Diagnostics.recordX11Update(
+                    app.gamenative.Diagnostics.X11_PUT_IMAGE, drawableId, client.xServer.windowManager, largeUpdate);
         }
     }
 
@@ -116,6 +127,14 @@ public abstract class DrawRequests {
         if (srcDrawable.visual.depth != dstDrawable.visual.depth) throw new BadMatch();
 
         dstDrawable.copyArea(srcX, srcY, dstX, dstY, width, height, srcDrawable, graphicsContext.getFunction());
+        if (app.gamenative.Diagnostics.isPerformanceSampling()) {
+            long clippedW = Math.max(0L, Math.min((long) width, (long) dstDrawable.width - dstX) - Math.max(0L, -(long) dstX));
+            long clippedH = Math.max(0L, Math.min((long) height, (long) dstDrawable.height - dstY) - Math.max(0L, -(long) dstY));
+            boolean largeUpdate = clippedW > 0 && clippedH > 0
+                    && clippedW * clippedH * 5 >= (long) dstDrawable.width * dstDrawable.height * 4;
+            app.gamenative.Diagnostics.recordX11Update(
+                    app.gamenative.Diagnostics.X11_COPY_AREA, dstDrawableId, client.xServer.windowManager, largeUpdate);
+        }
     }
 
     public static void polyLine(XClient client, XInputStream inputStream, XOutputStream outputStream) throws XRequestError {

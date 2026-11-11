@@ -93,6 +93,7 @@ class PluviaApp : Application() {
         fun shutdownEnvironment() {
             val env = xEnvironment
             Timber.i("shutdownEnvironment: env=%s", env != null)
+            runCatching { Diagnostics.endGameSession() }
 
             // per-step catch so one failing teardown doesn't prevent the rest from running
             runCatching { touchpadView?.releasePointerCapture() }

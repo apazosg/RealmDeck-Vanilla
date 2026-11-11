@@ -658,6 +658,20 @@ fun XServerScreen(
         performanceHudView?.setConfig(config)
     }
 
+    LaunchedEffect(xServerView, fpsLimiterEnabled, fpsLimiterTarget, lsfgMultiplier, lsfgFlowScale, lsfgPerformanceMode) {
+        val renderer = xServerView?.renderer ?: return@LaunchedEffect
+        app.gamenative.Diagnostics.updatePerformanceConfiguration(
+            renderer.javaClass.simpleName,
+            container.screenSize.ifBlank { "unknown" },
+            if (fpsLimiterEnabled) fpsLimiterTarget.toString() else "unlimited",
+            "configuredAvailable=$isLsfgAvailable,multiplier=$lsfgMultiplier,flowScale=$lsfgFlowScale,performanceMode=$lsfgPerformanceMode",
+            container.dxWrapper,
+            container.dxWrapperConfig,
+            DXVKHelper.parseConfig(container.dxWrapperConfig).get("version") ?: "unknown",
+            container.wineVersion.ifBlank { "unknown" },
+        )
+    }
+
     LaunchedEffect(xServerView?.renderer) {
         val screenEffectsConfig = loadScreenEffectsConfig(container)
         when (val renderer = xServerView?.renderer) {
@@ -1994,6 +2008,7 @@ fun XServerScreen(
                             if (!xServerState.value.winStarted && window.isApplicationWindow()) {
                                 if (shouldShowMouseCursor()) renderer?.setCursorVisible(true)
                                 xServerState.value.winStarted = true
+                                app.gamenative.Diagnostics.onGameWindowStarted()
                             }
                             if (!getxServer().isFlatPresentationEnabled) return
                             if (frameRatingWindowId == -1 && window.isApplicationWindow()) {
@@ -3546,6 +3561,7 @@ private fun setupXEnvironment(
     }
 
     ProcessHelper.addDebugCallback { line ->
+        app.gamenative.Diagnostics.captureGraphicsLog(line)
         if (captureLogs) {
             logFile?.appendText(line + "\n")
         }

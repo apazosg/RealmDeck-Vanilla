@@ -17,6 +17,11 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -27,22 +32,84 @@ import org.json.JSONObject
 internal object Diagnostics {
     private const val ENDPOINT = "https://wow-forever-mali-backend.vercel.app/api/diagnostics/reports"
     private const val WORK_NAME = "diagnostics-reports"
-    private const val MAX_REPORT_BYTES = 1024 * 1024
+    internal const val MAX_REPORT_BYTES = 1024 * 1024
     private const val MAX_ATTACHMENT_BYTES = 48 * 1024
     private const val MAX_QUEUE_BYTES = 20L * 1024 * 1024
+    private const val MAX_PERFORMANCE_QUEUE_BYTES = 20L * 1024 * 1024
     private const val MAX_QUEUE_AGE_MILLIS = 7L * 24 * 60 * 60 * 1000
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "diagnostics-capture").apply { isDaemon = true } }
+    private val performanceTimer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "performance-intervals").apply { isDaemon = true } }
     private val idLock = Any()
+    private val graphicsLogLock = Any()
+    private data class GraphicsLogEntry(val message: String, var repeats: Int = 1)
+    private val graphicsLog = ArrayList<GraphicsLogEntry>(32)
+    private const val MAX_GRAPHICS_ENTRIES = 32
+    private const val MAX_GRAPHICS_MESSAGE_CHARS = 256
+    private const val MAX_GRAPHICS_BUFFER_CHARS = 8 * 1024
+    private const val MAX_GRAPHICS_ATTACHMENT_BYTES = 32 * 1024
+    private const val MAX_GRAPHICS_BUFFER_BYTES = 16 * 1024
+    private val processDiagnosticsStartedAtMillis = System.currentTimeMillis()
     internal val queueLock = Any()
     @Volatile private var processSessionId: String? = null
     @Volatile private var gameSessionId: String? = null
     @Volatile private var activeGameContext: JSONObject? = null
     @Volatile private var activeGameRoot: String? = null
+    @Volatile private var appContext: Context? = null
+    private var graphicsSessionStartedAtMillis = processDiagnosticsStartedAtMillis // guarded by idLock
+    private class PerformanceBank {
+        val writers = AtomicInteger(0)
+        val sources = IntArray(32)
+        val drawables = IntArray(32)
+        val windows = IntArray(32)
+        val parents = IntArray(32)
+        val kinds = IntArray(32) // 1 window, 2 pixmap, 0 unknown
+        val app = BooleanArray(32)
+        val focused = BooleanArray(32)
+        val operations = LongArray(32)
+        val appOperations = LongArray(32)
+        val focusedOperations = LongArray(32)
+        val largeOperations = LongArray(32)
+        val acceptedOperations = LongArray(32)
+        val firstOffsets = LongArray(32)
+        val lastOffsets = LongArray(32)
+        var entryCount = 0
+        var overflowOperations = 0L
+        var startedNs = 0L
+        var endedNs = 0L
+        var startedAt = ""
+        var reportContext: ReportContext? = null
+        var frames = 0L
+        var intervals = 0L
+        var totalNs = 0L
+        var over50 = 0L
+        var over100 = 0L
+        val histogram = LongArray(1002)
+        var firstNs = 0L
+        var lastNs = 0L
+        var windowId = 0
+        var sourceCode = 0
+    }
+    private val performanceBank = AtomicReference(PerformanceBank())
+    private val performanceEnabled = AtomicBoolean(false)
+    private var gameWindowStarted = false // guarded by idLock
+    private var samplingForeground = false // guarded by idLock
+    private var nextSampleNs = 0L // guarded by idLock
+    private var closeSampleTask: ScheduledFuture<*>? = null
+    private var startSampleTask: ScheduledFuture<*>? = null
+    private val lastPerformanceSummary = AtomicReference(JSONObject())
+
+    const val X11_PRESENT = 1
+    const val X11_SHM = 2
+    const val X11_PUT_IMAGE = 3
+    const val X11_COPY_AREA = 4
+    private const val SAMPLE_NS = 5_000_000_000L
+    private const val SAMPLE_INTERVAL_NS = 900_000_000_000L
 
     private data class ReportContext(val sessionId: String, val occurredAt: String, val gameRoot: String?, val gameContext: String?)
 
     fun initialize(context: Context) {
         val app = context.applicationContext
+        appContext = app
         runCatching {
             val cleanup = PeriodicWorkRequestBuilder<DiagnosticsCleanupWorker>(1, TimeUnit.DAYS).build()
             WorkManager.getInstance(app).enqueueUniquePeriodicWork(CLEANUP_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, cleanup)
@@ -51,10 +118,21 @@ internal object Diagnostics {
     }
 
     fun beginGameSession(context: Context, root: File, region: String, mode: String, gpu: String, driver: String) {
+        val session = UUID.randomUUID().toString()
         synchronized(idLock) {
-            gameSessionId = UUID.randomUUID().toString()
+            endGameSession()
+            synchronized(graphicsLogLock) { graphicsLog.clear() }
+            graphicsSessionStartedAtMillis = System.currentTimeMillis()
+            gameSessionId = session
             setGameContext(context, root, region, mode, gpu, driver)
+            performanceBank.set(PerformanceBank())
+            lastPerformanceSummary.set(JSONObject())
+            gameWindowStarted = false
+            samplingForeground = PluviaApp.isActivityInForeground
+            nextSampleNs = 0L
+            performanceEnabled.set(false)
         }
+        hashDriverIdentity(context.applicationContext, driver, session)
     }
 
     fun setGameContext(context: Context, root: File, region: String, mode: String, gpu: String, driver: String) {
@@ -70,18 +148,341 @@ internal object Diagnostics {
             .put("mode", mode)
             .put("gpu", gpu.take(200))
             .put("driver", driver.take(200))
+            .put("driverIdentity", "unknown")
+            .put("config", JSONObject().put("renderer", "unknown").put("resolution", "unknown")
+                .put("fpsLimit", "unknown").put("frameGeneration", "unknown")
+                .put("frameGenerationAvailability", "unknown").put("gameSettingsHash", "unknown")
+                .put("dxWrapper", "unknown").put("dxWrapperConfig", "unknown")
+                .put("dxvkVersion", "unknown").put("protonVersion", "unknown"))
         synchronized(idLock) {
             activeGameRoot = root.absolutePath
             activeGameContext = gameContext
         }
     }
 
+    fun updatePerformanceConfiguration(renderer: String, resolution: String, fpsLimit: String,
+                                      frameGeneration: String, dxWrapper: String, dxWrapperConfig: String,
+                                      dxvkVersion: String, wineVersion: String) {
+        synchronized(idLock) {
+            val game = activeGameContext?.let { JSONObject(it.toString()) } ?: return
+            game.put("config", JSONObject().put("renderer", renderer).put("resolution", resolution)
+                .put("fpsLimit", fpsLimit).put("frameGeneration", frameGeneration)
+                .put("frameGenerationAvailability", frameGeneration).put("gameSettingsHash", "unknown")
+                .put("dxWrapper", dxWrapper).put("dxWrapperConfig", dxWrapperConfig)
+                .put("dxvkVersion", dxvkVersion.ifBlank { "unknown" })
+                .put("wineVersion", wineVersion.ifBlank { "unknown" })
+                .put("protonVersion", wineVersion.takeIf { it.startsWith("proton-", ignoreCase = true) } ?: "unknown"))
+            val changed = game.optJSONObject("config")?.toString() != activeGameContext?.optJSONObject("config")?.toString()
+            if (changed) closePerformanceSampleLocked(upload = false)
+            activeGameContext = game
+        }
+    }
+
+    private fun hashDriverIdentity(context: Context, driver: String, session: String) {
+        io.execute {
+            val identity = runCatching {
+                val root = File(context.filesDir, "contents/adrenotools/$driver")
+                val libraries = root.walkTopDown().filter { it.isFile && it.extension == "so" }.sortedBy { it.relativeTo(root).path }.toList()
+                if (libraries.isEmpty()) return@runCatching "unknown"
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                libraries.forEach { file ->
+                    digest.update(file.relativeTo(root).path.toByteArray(Charsets.UTF_8))
+                    file.inputStream().buffered().use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+                    }
+                }
+                "sha256:" + digest.digest().joinToString("") { "%02x".format(it) }
+            }.getOrDefault("unknown")
+            synchronized(idLock) {
+                if (gameSessionId == session) activeGameContext?.let { game ->
+                    game.put("driverIdentity", identity)
+                }
+            }
+        }
+    }
+
     fun endGameSession() {
         synchronized(idLock) {
+            val id = gameSessionId ?: return
+            samplingForeground = false
+            closePerformanceSampleLocked(upload = true)
+            cancelPerformanceTasksLocked()
+            appContext?.let(::schedule)
             gameSessionId = null
             activeGameContext = null
             activeGameRoot = null
+            gameWindowStarted = false
         }
+    }
+
+    @JvmStatic fun isPerformanceSampling(): Boolean = performanceEnabled.get()
+
+    @JvmStatic fun recordX11Update(source: Int, drawableId: Int,
+                                   windowManager: com.winlator.xserver.WindowManager, largeUpdate: Boolean) {
+        if (!performanceEnabled.get()) return
+        val bank = performanceBank.get()
+        bank.writers.incrementAndGet()
+        val now = System.nanoTime()
+        if (performanceBank.get() !== bank || !performanceEnabled.get() || now >= bank.endedNs) {
+            bank.writers.decrementAndGet()
+            return
+        }
+        val window = windowManager.getWindow(drawableId)
+        var parentAppId = 0
+        var ancestor = window
+        while (ancestor != null) {
+            if (ancestor.isApplicationWindow()) { parentAppId = ancestor.id; break }
+            ancestor = ancestor.parent
+        }
+        val appWindow = window?.isApplicationWindow() == true
+        val focused = window != null && windowManager.getFocusedWindow() === window
+        var slot = -1
+        for (i in 0 until bank.entryCount) {
+            if (bank.sources[i] == source && bank.drawables[i] == drawableId) { slot = i; break }
+        }
+        if (slot < 0 && bank.entryCount < bank.sources.size) {
+            slot = bank.entryCount++
+            bank.sources[slot] = source
+            bank.drawables[slot] = drawableId
+            bank.windows[slot] = window?.id ?: 0
+            bank.parents[slot] = parentAppId
+            bank.kinds[slot] = if (window != null) 1 else 2
+            bank.app[slot] = appWindow
+            bank.focused[slot] = focused
+            bank.firstOffsets[slot] = now - bank.startedNs
+        }
+        if (slot >= 0) {
+            bank.operations[slot]++
+            if (appWindow) bank.appOperations[slot]++
+            if (focused) bank.focusedOperations[slot]++
+            if (largeUpdate) bank.largeOperations[slot]++
+            val legacyAccepted = (source == X11_PRESENT && appWindow && focused) ||
+                (source == X11_SHM && appWindow && focused && largeUpdate)
+            if (legacyAccepted) bank.acceptedOperations[slot]++
+            // Present can target a render child of the application window, independently of focus.
+            if ((source == X11_PRESENT && parentAppId != 0) || (source == X11_SHM && legacyAccepted)) {
+                if (bank.frames == 0L) { bank.sourceCode = source; bank.windowId = window!!.id }
+                if (bank.sourceCode == source && bank.windowId == window!!.id) recordLegacyFrame(bank, now)
+            }
+            bank.lastOffsets[slot] = now - bank.startedNs
+        } else {
+            bank.overflowOperations++
+        }
+        bank.writers.decrementAndGet()
+    }
+
+    private fun recordLegacyFrame(bank: PerformanceBank, now: Long) {
+        bank.frames++
+        val previous = bank.lastNs
+        bank.lastNs = now
+        if (previous == 0L) bank.firstNs = now
+        else {
+            val delta = now - previous
+            if (delta > 0L) {
+                bank.intervals++; bank.totalNs += delta
+                val ms = delta / 1_000_000L
+                bank.histogram[if (ms > 1000) 1001 else ms.toInt()]++
+                if (delta > 50_000_000L) bank.over50++
+                if (delta > 100_000_000L) bank.over100++
+            }
+        }
+    }
+
+    fun onGameWindowStarted() {
+        synchronized(idLock) {
+            gameWindowStarted = true
+            if (samplingForeground && gameSessionId != null && !performanceEnabled.get()) {
+                nextSampleNs = 0L
+                scheduleSampleStartLocked(0L)
+            }
+        }
+    }
+
+    private fun cancelPerformanceTasksLocked() {
+        closeSampleTask?.cancel(false); closeSampleTask = null
+        startSampleTask?.cancel(false); startSampleTask = null
+        performanceEnabled.set(false)
+    }
+
+    private fun scheduleSampleStartLocked(delayNs: Long) {
+        if (!gameWindowStarted || !samplingForeground || gameSessionId == null || startSampleTask != null) return
+        val scheduledSession = gameSessionId
+        startSampleTask = performanceTimer.schedule({
+            synchronized(idLock) {
+                if (gameSessionId != scheduledSession) return@synchronized
+                startSampleTask = null
+                if (!gameWindowStarted || !samplingForeground) return@synchronized
+                val now = System.nanoTime()
+                if (nextSampleNs != 0L && now < nextSampleNs) {
+                    scheduleSampleStartLocked(nextSampleNs - now)
+                    return@synchronized
+                }
+                if (nextSampleNs != 0L) appContext?.let(::schedule)
+                val bank = PerformanceBank()
+                bank.startedNs = now
+                bank.endedNs = now + SAMPLE_NS
+                bank.startedAt = Instant.now().toString()
+                val session = gameSessionId ?: return@synchronized
+                bank.reportContext = ReportContext(session, bank.startedAt, activeGameRoot, activeGameContext?.toString())
+                performanceBank.set(bank)
+                performanceEnabled.set(true)
+                closeSampleTask = performanceTimer.schedule({ closeScheduledSample(bank) }, SAMPLE_NS, TimeUnit.NANOSECONDS)
+            }
+        }, delayNs.coerceAtLeast(0L), TimeUnit.NANOSECONDS)
+    }
+
+    private fun closeScheduledSample(bank: PerformanceBank) {
+        synchronized(idLock) {
+            if (performanceBank.get() !== bank) return
+            closePerformanceSampleLocked(upload = false)
+            if (samplingForeground && gameWindowStarted && gameSessionId != null) {
+                val now = System.nanoTime()
+                if (nextSampleNs == 0L || nextSampleNs <= now) nextSampleNs = bank.startedNs + SAMPLE_INTERVAL_NS
+                scheduleSampleStartLocked((nextSampleNs - now).coerceAtLeast(0L))
+            }
+        }
+    }
+
+    private fun closePerformanceSampleLocked(upload: Boolean) {
+        val bank = performanceBank.get()
+        if (bank.startedNs == 0L) { performanceEnabled.set(false); return }
+        performanceEnabled.set(false)
+        closeSampleTask?.cancel(false); closeSampleTask = null
+        bank.endedNs = minOf(System.nanoTime(), bank.endedNs).coerceAtLeast(bank.startedNs + 1L)
+        val context = appContext ?: return
+        performanceBank.set(PerformanceBank())
+        if (samplingForeground && gameWindowStarted && gameSessionId != null) {
+            val now = System.nanoTime()
+            if (nextSampleNs == 0L || nextSampleNs <= now) nextSampleNs = bank.startedNs + SAMPLE_INTERVAL_NS
+            scheduleSampleStartLocked((nextSampleNs - now).coerceAtLeast(0L))
+        }
+        runCatching { io.execute {
+            while (bank.writers.get() != 0) Thread.yield()
+            runCatching { createPerformanceReport(context, bank) }
+            if (upload) schedule(context)
+        } }
+    }
+
+    private fun createPerformanceReport(context: Context, bank: PerformanceBank) {
+        runCatching {
+            val reportContext = bank.reportContext ?: return
+            val installationId = synchronized(idLock) {
+                val prefs = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
+                prefs.getString("installationId", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("installationId", it).commit() }
+            }
+            val intervals = bank.intervals
+            val total = bank.totalNs
+            val histogram = JSONArray().also { arr -> for (count in bank.histogram) arr.put(count) }
+            val game = reportContext.gameContext?.let(::JSONObject) ?: JSONObject()
+            val durationNs = (bank.endedNs - bank.startedNs).coerceAtLeast(1L)
+            val durationMs = (durationNs / 1_000_000).coerceAtLeast(1L)
+            val started = Instant.parse(bank.startedAt)
+            val ended = started.plusNanos(durationNs)
+            val settingsName = if (game.optString("mode") == "private") "ClassicForever.wtf" else "Config.wtf"
+            val settings = reportContext.gameRoot?.let { File(it, "${WowClientDownloader.FLAVOR_DIR}/WTF/$settingsName") }
+            val settingsHash = runCatching {
+                val modified = settings?.lastModified() ?: 0L
+                val length = settings?.length() ?: 0L
+                // Use saved settings predating the interval; boundary/concurrent writes are ambiguous.
+                if (settings?.isFile != true || modified <= 0L || modified >= started.toEpochMilli()) "unknown" else {
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    settings.inputStream().buffered().use { input ->
+                        val buffer = ByteArray(8192)
+                        while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+                    }
+                    if (settings.lastModified() != modified || settings.length() != length) "unknown"
+                    else "sha256:" + digest.digest().joinToString("") { "%02x".format(it) }
+                }
+            }.getOrDefault("unknown")
+            game.optJSONObject("config")?.put("gameSettingsHash", settingsHash)?.put("gameSettingsSource", "saved-wtf")
+            val percentile = { p: Double -> percentile(bank, p) }
+            val source = when (bank.sourceCode) { X11_PRESENT -> "x11_present_submission"; X11_SHM -> "x11_mitshm_submission"; else -> "x11_submission_probe" }
+            val entries = JSONArray()
+            for (i in 0 until bank.entryCount) entries.put(JSONObject()
+                .put("source", sourceName(bank.sources[i])).put("drawableId", bank.drawables[i])
+                .put("drawableType", if (bank.kinds[i] == 1) "window" else "pixmap")
+                .put("windowId", bank.windows[i]).put("applicationAncestorWindowId", bank.parents[i])
+                .put("applicationWindow", bank.app[i]).put("focusedWindow", bank.focused[i])
+                .put("operations", bank.operations[i]).put("applicationWindowOperations", bank.appOperations[i])
+                .put("focusedWindowOperations", bank.focusedOperations[i]).put("largeUpdateOperations", bank.largeOperations[i])
+                .put("legacyAcceptedOperations", bank.acceptedOperations[i])
+                .put("firstOffsetMs", bank.firstOffsets[i] / 1_000_000.0).put("lastOffsetMs", bank.lastOffsets[i] / 1_000_000.0))
+            val observedSpanMs = if (bank.firstNs > 0L) (bank.lastNs - bank.firstNs) / 1_000_000.0 else 0.0
+            val report = JSONObject().put("schemaVersion", 1).put("reportId", UUID.randomUUID().toString())
+                .put("installationId", installationId).put("sessionId", reportContext.sessionId)
+                .put("startedAt", started.toString())
+                .put("endedAt", ended.toString())
+                .put("captureProbe", JSONObject().put("version", 1).put("kind", "x11_operation_counts")
+                    .put("entries", entries).put("overflowOperations", bank.overflowOperations))
+                .put("sampling", JSONObject().put("windowMs", 5000).put("intervalMs", 900000)
+                    .put("durationMs", durationMs).put("observedFrameSpanMs", observedSpanMs)
+                    .put("diagnosticOnly", bank.frames == 0L))
+                .put("context", JSONObject().put("app", context.packageName)
+                    .put("build", context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "unknown")
+                    .put("device", JSONObject().put("manufacturer", Build.MANUFACTURER).put("brand", Build.BRAND)
+                        .put("model", Build.MODEL).put("device", Build.DEVICE).put("androidVersion", Build.VERSION.RELEASE).put("sdkInt", Build.VERSION.SDK_INT))
+                    .put("game", game))
+                .put("metrics", JSONObject().put("source", source).put("diagnosticOnly", bank.frames == 0L)
+                    .put("durationMs", durationMs)
+                    .put("frameCount", bank.frames).put("intervalCount", intervals).put("totalFrameTimeNs", total)
+                    .put("histogram", histogram).put("stuttersOver50ms", bank.over50).put("stuttersOver100ms", bank.over100)
+                    .put("fps", if (total > 0) intervals * 1_000_000_000.0 / total else 0.0)
+                    .put("p50Ms", percentile(0.50)).put("p95Ms", percentile(0.95)).put("p99Ms", percentile(0.99)))
+            val dir = File(context.filesDir, "performance").apply { mkdirs() }
+            val id = report.getString("reportId")
+            val destination = File(dir, "$id.json")
+            val temporary = File(dir, "$id.tmp")
+            synchronized(queueLock) {
+                temporary.writeBytes(report.toString().toByteArray(Charsets.UTF_8))
+                if (!temporary.renameTo(destination)) { temporary.delete(); return }
+                pruneLocked(dir, System.currentTimeMillis(), MAX_PERFORMANCE_QUEUE_BYTES)
+            }
+            synchronized(idLock) {
+                if (gameSessionId == reportContext.sessionId || gameSessionId == null) {
+                    lastPerformanceSummary.set(JSONObject().put("sessionId", reportContext.sessionId)
+                        .put("reportId", id).put("startedAt", started.toString()).put("endedAt", ended.toString())
+                        .put("metrics", JSONObject(report.getJSONObject("metrics").toString())))
+                }
+            }
+        }
+    }
+
+    private fun sourceName(source: Int): String = when (source) {
+        X11_PRESENT -> "present"
+        X11_SHM -> "shm"
+        X11_PUT_IMAGE -> "put_image"
+        X11_COPY_AREA -> "copy_area"
+        else -> "unknown"
+    }
+
+    fun flushPerformanceOnBackground() {
+        synchronized(idLock) {
+            samplingForeground = false
+            closePerformanceSampleLocked(upload = true)
+            cancelPerformanceTasksLocked()
+            appContext?.let(::schedule)
+        }
+    }
+    fun resumePerformanceInterval() {
+        synchronized(idLock) {
+            if (gameSessionId != null) {
+                samplingForeground = true
+                if (gameWindowStarted) {
+                    val now = System.nanoTime()
+                    scheduleSampleStartLocked(if (nextSampleNs == 0L || nextSampleNs <= now) 0L else nextSampleNs - now)
+                }
+            }
+        }
+    }
+
+    private fun performanceSummary(): JSONObject = JSONObject(lastPerformanceSummary.get().toString())
+
+    private fun percentile(bank: PerformanceBank, p: Double): Double {
+        val n = bank.intervals; if (n == 0L) return 0.0
+        val target = kotlin.math.ceil(n * p).toLong().coerceAtLeast(1L); var cumulative = 0L
+        for (i in 0 until 1002) { cumulative += bank.histogram[i]; if (cumulative >= target) return if (i <= 1000) i + 1.0 else 1001.0 }
+        return 1001.0
     }
 
     private fun sessionId(): String = gameSessionId ?: processSessionId ?: synchronized(idLock) {
@@ -98,17 +499,77 @@ internal object Diagnostics {
         synchronous: Boolean = false,
     ) {
         runCatching {
-            val snapshot = synchronized(idLock) {
-                ReportContext(sessionId(), Instant.now().toString(), activeGameRoot, activeGameContext?.toString())
+            val reportCapture = synchronized(idLock) {
+                val reportTimeMillis = System.currentTimeMillis()
+                val snapshot = ReportContext(sessionId(), Instant.ofEpochMilli(reportTimeMillis).toString(), activeGameRoot, activeGameContext?.toString())
+                val graphicsSnapshot = synchronized(graphicsLogLock) { graphicsLogTextLocked() }
+                val startTimeMillis = if (gameSessionId != null) graphicsSessionStartedAtMillis else processDiagnosticsStartedAtMillis
+                ReportCapture(snapshot, graphicsSnapshot, startTimeMillis, reportTimeMillis)
             }
             val capturedEvents = events.toList()
             val app = context.applicationContext
-            val task = Runnable { runCatching { createAndQueue(app, source, code, message, capturedEvents, stackTrace, snapshot) } }
+            val task = Runnable { runCatching { createAndQueue(app, source, code, message, capturedEvents, stackTrace, reportCapture) } }
             if (synchronous) task.run() else io.execute(task)
         }
     }
 
-    private fun createAndQueue(context: Context, source: String, code: String, message: String, events: List<String>, stackTrace: String?, snapshot: ReportContext) {
+    @JvmStatic fun captureGraphicsLog(line: String) {
+        val trimmed = line.trim().take(MAX_GRAPHICS_MESSAGE_CHARS)
+        val lower = trimmed.lowercase()
+        val isStandardDxvkLevel = lower.startsWith("warn:") || lower.startsWith("err:")
+        val graphicsIdentifier = lower.contains("dxvk") || lower.contains("vulkan") || lower.contains("panvk") || lower.contains("mesa") || lower.contains("mali") || lower.contains("gpu")
+        val warningOrFailure = lower.contains("warn") || lower.contains("error") || lower.contains("failed") || lower.contains("failure") || lower.contains("out of memory") || lower.contains("out-of-memory") || lower.contains("oom")
+        val isVulkanErrorCode = lower.contains("vk_error_")
+        if (!(isStandardDxvkLevel || isVulkanErrorCode || (graphicsIdentifier && warningOrFailure))) return
+        synchronized(graphicsLogLock) {
+            val existing = graphicsLog.firstOrNull { it.message == trimmed }
+            if (existing != null) {
+                if (existing.repeats < Int.MAX_VALUE) existing.repeats++
+            } else {
+                if (graphicsLog.size == MAX_GRAPHICS_ENTRIES) graphicsLog.removeAt(0)
+                graphicsLog.add(GraphicsLogEntry(trimmed))
+            }
+        }
+    }
+
+    private fun graphicsLogTextLocked(): String {
+        val retained = ArrayList<String>(graphicsLog.size)
+        var chars = 0
+        var dropped = false
+        val truncationMarker = "[older guest graphics records truncated]\n"
+        for (entry in graphicsLog.asReversed()) {
+            val line = "guest/game-graphics: ${entry.message} (repeats=${entry.repeats})\n"
+            if (chars + line.length + truncationMarker.length > MAX_GRAPHICS_BUFFER_CHARS) { dropped = true; continue }
+            retained.add(line)
+            chars += line.length
+        }
+        val text = buildString {
+            if (dropped) append(truncationMarker)
+            retained.forEach(::append)
+        }
+        return boundedUtf8(text, MAX_GRAPHICS_BUFFER_BYTES, "[guest graphics buffer truncated]\n")
+    }
+
+    private fun boundedUtf8(value: String, maxBytes: Int, marker: String): String {
+        if (value.toByteArray(Charsets.UTF_8).size <= maxBytes) return value
+        val room = maxBytes - marker.toByteArray(Charsets.UTF_8).size
+        val result = StringBuilder()
+        var used = 0
+        var index = 0
+        while (index < value.length) {
+            val point = Character.codePointAt(value, index)
+            val text = String(Character.toChars(point))
+            val size = text.toByteArray(Charsets.UTF_8).size
+            if (used + size <= room) { result.append(text); used += size } else break
+            index += Character.charCount(point)
+        }
+        return result.append(marker).toString()
+    }
+
+    private data class ReportCapture(val context: ReportContext, val graphicsSnapshot: String, val graphicsStartedAtMillis: Long, val reportTimeMillis: Long)
+
+    private fun createAndQueue(context: Context, source: String, code: String, message: String, events: List<String>, stackTrace: String?, capture: ReportCapture) {
+        val snapshot = capture.context
         val installationId = synchronized(idLock) {
             val prefs = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
             prefs.getString("installationId", null) ?: UUID.randomUUID().toString().also {
@@ -125,6 +586,18 @@ internal object Diagnostics {
         stackTrace?.let { addAttachment(attachments, "stackTrace", it) }
         val appLog = runCatching { CrashHandler.getAppLogs(256) }.getOrNull()
         if (!appLog.isNullOrBlank()) addAttachment(attachments, "appLog", appLog)
+        val hostGraphicsLogs = runCatching { CrashHandler.getGraphicsLogs(256, capture.graphicsStartedAtMillis, capture.reportTimeMillis) }.getOrNull().orEmpty()
+        val graphicsCombined = buildString {
+            append(capture.graphicsSnapshot)
+            if (hostGraphicsLogs.isNotBlank()) {
+                if (isNotEmpty()) append('\n')
+                append(hostGraphicsLogs)
+            }
+        }
+        if (graphicsCombined.isNotBlank()) {
+            val redactedGraphics = redact(graphicsCombined)
+            attachments.put("graphicsLog", boundedUtf8(redactedGraphics, MAX_GRAPHICS_ATTACHMENT_BYTES, "[redacted graphics log truncated at 32 KiB]\n"))
+        }
 
         val gameContext = snapshot.gameContext?.let(::JSONObject)
         val body = JSONObject()
@@ -147,10 +620,11 @@ internal object Diagnostics {
                     .put("sdkInt", Build.VERSION.SDK_INT))
                 .put("game", gameContext ?: JSONObject()))
             .put("events", JSONArray(events.take(32).map { redact(it).take(500) }))
+            .put("performanceSummary", performanceSummary())
             .put("attachments", attachments)
         var bytes = body.toString().toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_REPORT_BYTES) {
-            for (key in listOf("appLog", "wineLog", "connectionLog", "stackTrace")) {
+            for (key in listOf("appLog", "wineLog", "connectionLog", "stackTrace", "graphicsLog")) {
                 attachments.remove(key)
                 bytes = body.toString().toByteArray(Charsets.UTF_8)
                 if (bytes.size <= MAX_REPORT_BYTES) break
@@ -167,7 +641,7 @@ internal object Diagnostics {
                 temporary.delete()
                 return
             }
-            pruneLocked(directory, System.currentTimeMillis())
+            pruneLocked(directory, System.currentTimeMillis(), MAX_QUEUE_BYTES)
         }
         schedule(context)
     }
@@ -202,21 +676,21 @@ internal object Diagnostics {
 
     internal fun prune(context: Context, nowMillis: Long = System.currentTimeMillis()) {
         synchronized(queueLock) {
-            val directory = File(context.filesDir, "diagnostics")
-            pruneLocked(directory, nowMillis)
+            pruneLocked(File(context.filesDir, "diagnostics"), nowMillis, MAX_QUEUE_BYTES)
+            pruneLocked(File(context.filesDir, "performance"), nowMillis, MAX_PERFORMANCE_QUEUE_BYTES)
         }
     }
 
-    private fun pruneLocked(directory: File, nowMillis: Long) {
+    private fun pruneLocked(directory: File, nowMillis: Long, maxBytes: Long) {
         val managed = directory.listFiles()?.filter(::isManagedQueueFile).orEmpty()
         if (managed.isEmpty()) return
         val cutoff = nowMillis - MAX_QUEUE_AGE_MILLIS
         managed.filter { it.lastModified() <= cutoff }.forEach { it.delete() }
         val remaining = managed.filter { it.exists() }
         var totalBytes = remaining.sumOf { it.length() }
-        if (totalBytes <= MAX_QUEUE_BYTES) return
+        if (totalBytes <= maxBytes) return
         for (file in remaining.sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })) {
-            if (totalBytes <= MAX_QUEUE_BYTES) break
+            if (totalBytes <= maxBytes) break
             val size = file.length()
             if (file.delete()) totalBytes -= size
         }
@@ -267,9 +741,43 @@ internal class DiagnosticsCleanupWorker(context: Context, params: WorkerParamete
 internal class DiagnosticsUploadWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
         val client = OkHttpClient.Builder().callTimeout(java.time.Duration.ofSeconds(10)).build()
+        var retryPerformance = false
+        val performanceFiles = File(applicationContext.filesDir, "performance").listFiles()?.filter { it.extension == "json" }.orEmpty()
+        if (performanceFiles.isNotEmpty()) {
+            val reports = JSONArray()
+            val included = mutableListOf<File>()
+            for (file in performanceFiles) {
+                val parsed = runCatching {
+                    synchronized(Diagnostics.queueLock) { if (file.isFile) JSONObject(file.readText()) else null }
+                }.getOrNull() ?: continue
+                val candidate = JSONArray(reports.toString()).put(parsed)
+                val body = JSONObject().put("schemaVersion", 1).put("reports", candidate).toString()
+                if (included.size >= 100 || body.toByteArray(Charsets.UTF_8).size > Diagnostics.MAX_REPORT_BYTES) continue
+                reports.put(parsed); included += file
+            }
+            if (included.isNotEmpty()) {
+                val response = try {
+                    val body = JSONObject().put("schemaVersion", 1).put("reports", reports).toString()
+                    client.newCall(Request.Builder().url("https://wow-forever-mali-backend.vercel.app/api/performance/reports")
+                        .post(body.toRequestBody("application/json".toMediaType())).build()).execute()
+                } catch (_: Exception) { null }
+                if (response == null) retryPerformance = true else response.use {
+                    val ack = if (it.isSuccessful) runCatching { JSONObject(it.body?.string().orEmpty()) }.getOrNull() else null
+                    if (ack?.optBoolean("stored") == true) {
+                        val ids = ack.optJSONArray("reportIds")
+                        if (ids != null) for (file in included) {
+                            if ((0 until ids.length()).any { n -> ids.optString(n) == file.nameWithoutExtension }) {
+                                synchronized(Diagnostics.queueLock) { file.delete() }
+                            }
+                        }
+                    } else retryPerformance = true
+                }
+            }
+        }
+        if (File(applicationContext.filesDir, "performance").listFiles()?.any { it.extension == "json" } == true) retryPerformance = true
         while (true) {
             val files = Diagnostics.queuedReports(applicationContext)
-            if (files.isEmpty()) return Result.success()
+            if (files.isEmpty()) return if (retryPerformance) Result.retry() else Result.success()
             for (file in files) {
                 val reportId = file.nameWithoutExtension
                 val response = try {

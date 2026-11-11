@@ -102,7 +102,6 @@ public class MITSHMExtension implements Extension {
 
         Drawable drawable = client.xServer.drawableManager.getDrawable(drawableId);
         if (drawable == null) throw new BadDrawable(drawableId);
-
         GraphicsContext graphicsContext = client.xServer.graphicsContextManager.getGraphicsContext(gcId);
         if (graphicsContext == null) throw new BadGraphicsContext(gcId);
 
@@ -119,12 +118,18 @@ public class MITSHMExtension implements Extension {
         // counts as a presented frame.
         int clippedW = Math.min((int) srcWidth, drawable.width - Math.max(0, (int) dstX));
         int clippedH = Math.min((int) srcHeight, drawable.height - Math.max(0, (int) dstY));
-        if (clippedW > 0 && clippedH > 0
-                && clippedW * clippedH * 5 >= drawable.width * drawable.height * 4
-                && client.connectorClient != null) {
-            long delayNs = com.winlator.xserver.ShmFramePacer.framePresented(drawableId);
-            if (delayNs > 0) {
-                client.connectorClient.getConnector().pauseClientReads(client.connectorClient, delayNs);
+        boolean largeUpdate = clippedW > 0 && clippedH > 0
+                && clippedW * clippedH * 5 >= drawable.width * drawable.height * 4;
+        if (app.gamenative.Diagnostics.isPerformanceSampling()) {
+            app.gamenative.Diagnostics.recordX11Update(
+                    app.gamenative.Diagnostics.X11_SHM, drawableId, client.xServer.windowManager, largeUpdate);
+        }
+        if (largeUpdate) {
+            if (client.connectorClient != null) {
+                long delayNs = com.winlator.xserver.ShmFramePacer.framePresented(drawableId);
+                if (delayNs > 0) {
+                    client.connectorClient.getConnector().pauseClientReads(client.connectorClient, delayNs);
+                }
             }
         }
     }

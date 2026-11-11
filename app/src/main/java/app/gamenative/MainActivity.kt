@@ -158,6 +158,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         PluviaApp.isActivityInForeground = true
+        Diagnostics.resumePerformanceInterval()
 
         // Re-apply immersive mode to ensure fullscreen persists
         if (!desiredSystemUiVisible) {
@@ -191,6 +192,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         PluviaApp.isActivityInForeground = false
+        Diagnostics.flushPerformanceOnBackground()
         if (hasReadyGameLifecycleState("pause")) {
             when {
                 PluviaApp.isNeverSuspendMode() -> {
@@ -208,6 +210,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         super.onPause()
+    }
+
+    override fun onStop() {
+        Diagnostics.flushPerformanceOnBackground()
+        super.onStop()
     }
 
     @SuppressLint("RestrictedApi")

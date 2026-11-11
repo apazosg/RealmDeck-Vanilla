@@ -9,7 +9,9 @@
     "api/addons/file.ts": { "maxDuration": 30 },
     "api/addons/download.ts": { "maxDuration": 60 },
     "api/diagnostics/reports.ts": { "maxDuration": 30 },
-    "api/diagnostics/purge.ts": { "maxDuration": 30 }
+    "api/diagnostics/purge.ts": { "maxDuration": 30 },
+    "api/performance/reports.ts": { "maxDuration": 30 },
+    "api/performance/purge.ts": { "maxDuration": 60 }
   },
-  "crons": [{ "path": "/api/diagnostics/purge", "schedule": "0 3 * * *" }]
+  "crons": [{ "path": "/api/diagnostics/purge", "schedule": "0 3 * * *" }, { "path": "/api/performance/purge", "schedule": "30 3 * * *" }]
 }

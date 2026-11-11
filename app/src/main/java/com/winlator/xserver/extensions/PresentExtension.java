@@ -301,7 +301,6 @@ public class PresentExtension implements Extension {
 
         final Window window = client.xServer.windowManager.getWindow(windowId);
         if (window == null) throw new BadWindow(windowId);
-
         final Pixmap pixmap = client.xServer.pixmapManager.getPixmap(pixmapId);
         if (pixmap == null) throw new BadPixmap(pixmapId);
 
@@ -311,6 +310,10 @@ public class PresentExtension implements Extension {
         boolean depthCompat = (contentDepth == pixmapDepth) ||
                 ((contentDepth == 24 || contentDepth == 32) && (pixmapDepth == 24 || pixmapDepth == 32));
         if (!depthCompat) throw new BadMatch();
+        if (app.gamenative.Diagnostics.isPerformanceSampling()) {
+            app.gamenative.Diagnostics.recordX11Update(
+                    app.gamenative.Diagnostics.X11_PRESENT, window.id, client.xServer.windowManager, true);
+        }
 
         final XServerRenderer xr = client.xServer.getRenderer();
         final VulkanRenderer vr = (xr instanceof VulkanRenderer) ? (VulkanRenderer) xr : null;
