@@ -23,4 +23,5 @@
     <string name="cf_launcher_panvk_version">Versión de PanVK: %1$s</string>
     <string name="cf_launcher_panvk_details">%1$s · %2$s\nMesa %3$s</string>
     <string name="cf_launcher_panvk_order">Publicación más reciente primero; más reciente no implica mayor compatibilidad.</string>
+    <string name="cf_launcher_app_check_updates">Buscar actualizaciones de la app</string><string name="cf_launcher_app_checking">Buscando actualizaciones de la app…</string><string name="cf_launcher_app_check_error">No se pudieron consultar las actualizaciones</string><string name="cf_launcher_app_update_found">Actualización de la app disponible</string><string name="cf_launcher_app_up_to_date">La app está actualizada</string><string name="cf_launcher_app_update_whats_new">Novedades</string>
 </resources>

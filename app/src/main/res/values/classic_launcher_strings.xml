@@ -87,4 +87,10 @@
     <string name="cf_launcher_panvk_version">PanVK version: %1$s</string>
     <string name="cf_launcher_panvk_details">%1$s · %2$s\nMesa %3$s</string>
     <string name="cf_launcher_panvk_order">Newest publication first; newer does not mean more compatible.</string>
+    <string name="cf_launcher_app_check_updates">Check for app updates</string>
+    <string name="cf_launcher_app_checking">Checking for app updates…</string>
+    <string name="cf_launcher_app_check_error">Couldn’t check for app updates</string>
+    <string name="cf_launcher_app_update_found">App update available</string>
+    <string name="cf_launcher_app_up_to_date">App is up to date</string>
+    <string name="cf_launcher_app_update_whats_new">What’s new</string>
 </resources>

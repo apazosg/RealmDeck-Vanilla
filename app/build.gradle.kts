@@ -45,8 +45,8 @@ android {
         manifestPlaceholders["screenOrientation"] = "sensorLandscape"
         buildConfigField("boolean", "XR_BUILD", "false")
 
-        versionCode = 236
-        versionName = "2.3.3-mali.4"
+        versionCode = 237
+        versionName = "0.0.1"
 
         buildConfigField("boolean", "GOLD", "false")
         val iconValue = "@mipmap/ic_launcher"

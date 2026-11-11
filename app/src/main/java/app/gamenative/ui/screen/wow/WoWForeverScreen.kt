@@ -140,6 +140,8 @@ fun WoWForeverScreen(
     var isUpdating by remember { mutableStateOf(false) }
     var updateStatusText by remember { mutableStateOf("") }
     var appUpdate by remember { mutableStateOf<AppUpdater.Release?>(null) }
+    var isCheckingAppUpdate by remember { mutableStateOf(false) }
+    var appUpdateCheckFailed by remember { mutableStateOf(false) }
     var isDownloadingAppUpdate by remember { mutableStateOf(false) }
     var appUpdateProgress by remember { mutableFloatStateOf(0f) }
     var showAppUpdateDialog by remember { mutableStateOf(false) }
@@ -152,15 +154,20 @@ fun WoWForeverScreen(
     var showAddons by remember { mutableStateOf(false) }
 
     suspend fun fetchAppUpdate(): AppUpdater.Release? {
-        val release = AppUpdater.check()
-        appUpdate = release
-        if (release != null) {
-            showAppUpdateDialog = true
+        isCheckingAppUpdate = true
+        try {
+            val result = AppUpdater.checkResult()
+            val release = result.release
+            appUpdate = release
+            appUpdateCheckFailed = result.failed
+            return release
+        } finally {
+            isCheckingAppUpdate = false
         }
-        return release
     }
 
     fun checkAppUpdate() {
+        if (isCheckingAppUpdate) return
         scope.launch { fetchAppUpdate() }
     }
 
@@ -192,6 +199,7 @@ fun WoWForeverScreen(
                 isDownloadingAppUpdate = false
                 installOrRequestPermission(apk)
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Timber.e(e, "Error downloading app update")
                 errorMessage = context.getString(R.string.cf_launcher_app_download_failed, e.message ?: "")
                 app.gamenative.Diagnostics.report(context, "update", "app_download_failed", e.message ?: "App update download failed")
@@ -462,20 +470,16 @@ fun WoWForeverScreen(
                 if (files.isLegacyBeta) showUpgradeDialog = true
                 if (ready) {
                     checkVersionStatus()
-                    checkAppUpdate()
                 }
             }
             !WoWLauncherState.shouldAutoLaunch -> {
                 checkVersionStatus()
-                checkAppUpdate()
             }
             else -> {
-                val updateJob = async { fetchAppUpdate() }
                 if (!classicForever) fetchVersionStatus() else checkVersionStatus()
-                val update = updateJob.await()
-                Timber.i("WoWForeverScreen LaunchedEffect: isOutdated=${versionStatus?.isOutdated}, appUpdate=$update")
+                Timber.i("WoWForeverScreen LaunchedEffect: isOutdated=${versionStatus?.isOutdated}")
                 WoWLauncherState.shouldAutoLaunch = false
-                if ((!classicForever && versionStatus?.isOutdated == true) || update != null) {
+                if (!classicForever && versionStatus?.isOutdated == true) {
                     PluviaApp.events.emit(AndroidEvent.ClearBootingSplash)
                 } else {
                     launchGame()
@@ -483,6 +487,8 @@ fun WoWForeverScreen(
             }
         }
     }
+
+    LaunchedEffect(Unit) { checkAppUpdate() }
 
     val panel = Color(0xD9161A1D)
     val goldLine = Color(0xFFC69A48)
@@ -561,6 +567,11 @@ fun WoWForeverScreen(
                                     Text(stringResource(if (classicForever) R.string.cf_launcher_play_current else R.string.cf_launcher_launch_without_update), color = WowGold, fontSize = 10.sp)
                                 }
                             }
+                            appUpdate?.let { update ->
+                                TextButton(onClick = { showAppUpdateDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(R.string.cf_launcher_app_update_available, update.version) + " · " + stringResource(R.string.cf_launcher_app_update_whats_new), color = WowGold, fontSize = 10.sp)
+                                }
+                            }
                             if (classicForever && versionStatus?.isOutdated == true) {
                                 ClassicForeverRemoteBuildNotice(versionStatus?.remoteVersion, classicStatus, statusClock)
                             }
@@ -632,6 +643,7 @@ fun WoWForeverScreen(
             }
             Row(Modifier.fillMaxWidth().height(32.dp).background(Color(0xE8101215)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${stringResource(R.string.cf_launcher_app_version, BuildConfig.VERSION_NAME)}   |   ${if (gpu.mali) "Mali / PanVK" else "Adreno / Turnip"}", Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp)
+                appUpdate?.let { TextButton(onClick = { showAppUpdateDialog = true }, modifier = Modifier.height(30.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(stringResource(R.string.cf_launcher_app_update_whats_new), color = WowGold, fontSize = 10.sp) } }
                 TextButton(onClick = { showDiagnostics = true }, modifier = Modifier.height(30.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("ⓘ  ${stringResource(R.string.cf_launcher_diagnostics)}", color = Color(0xFFF1E7D5), fontSize = 11.sp) }
             }
         }
@@ -664,6 +676,12 @@ fun WoWForeverScreen(
                 Text(stringResource(R.string.cf_launcher_panvk_order), color = WowMuted, fontSize = 10.sp)
             }
             Text(stringResource(R.string.cf_launcher_path, gamePath), color = Color.White, fontSize = 12.sp)
+            Text(stringResource(R.string.cf_launcher_app_version, BuildConfig.VERSION_NAME), color = Color.White, fontSize = 12.sp)
+            TextButton(onClick = ::checkAppUpdate, enabled = !isCheckingAppUpdate) {
+                Text(stringResource(if (isCheckingAppUpdate) R.string.cf_launcher_app_checking else R.string.cf_launcher_app_check_updates), color = WowGold)
+            }
+            Text(stringResource(when { isCheckingAppUpdate -> R.string.cf_launcher_app_checking; appUpdateCheckFailed -> R.string.cf_launcher_app_check_error; appUpdate != null -> R.string.cf_launcher_app_update_found; else -> R.string.cf_launcher_app_up_to_date }), color = if (appUpdateCheckFailed) WowError else WowMuted, fontSize = 11.sp)
+            appUpdate?.let { update -> TextButton(onClick = { showAppUpdateDialog = true }) { Text(stringResource(R.string.cf_launcher_app_update_whats_new) + " / " + stringResource(R.string.cf_launcher_update_app), color = WowGold) } }
             TextButton(onClick = { checkFiles(); checkVersionStatus(); checkAppUpdate(); if (classicForever) refreshClassicStatus() }) { Text(stringResource(R.string.cf_launcher_refresh_status), color = WowGold) }
             if (hasSavedLogin) TextButton(onClick = { BattleNetSignIn.forget(context, serverMode); BattleNetSignIn.removeLoginFile(File(gamePath)); hasSavedLogin = false }) { Text(stringResource(R.string.cf_launcher_forget_login), color = WowGold) }
         }

@@ -7,6 +7,8 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import app.gamenative.BuildConfig
 import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -14,7 +16,8 @@ import org.json.JSONObject
 import timber.log.Timber
 
 object AppUpdater {
-    private const val RELEASES_URL = "https://api.github.com/repos/apazosg/wow-forever-mali/releases/latest"
+    private const val RELEASES_URL = "https://api.github.com/repos/apazosg/ClassicForever-android/releases/latest"
+    private val checkHttp by lazy { Net.http.newBuilder().callTimeout(8, TimeUnit.SECONDS).build() }
 
     data class Release(
         val version: String,
@@ -23,6 +26,8 @@ object AppUpdater {
         val downloadUrl: String,
         val sizeBytes: Long,
     )
+
+    data class CheckResult(val release: Release?, val failed: Boolean)
 
     fun isNewer(latest: String, current: String = BuildConfig.VERSION_NAME): Boolean {
         val parse = { v: String ->
@@ -65,21 +70,25 @@ object AppUpdater {
         null
     }.getOrNull()
 
-    suspend fun check(currentVersion: String = BuildConfig.VERSION_NAME): Release? = withContext(Dispatchers.IO) {
-        runCatching {
+    suspend fun check(currentVersion: String = BuildConfig.VERSION_NAME): Release? = checkResult(currentVersion).release
+
+    suspend fun checkResult(currentVersion: String = BuildConfig.VERSION_NAME): CheckResult = withContext(Dispatchers.IO) {
+        try {
             val request = Request.Builder()
                 .url(RELEASES_URL)
                 .header("User-Agent", "WoW-Forever-Android")
                 .header("Accept", "application/vnd.github+json")
                 .build()
-            Net.http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                val body = response.body?.string() ?: return@withContext null
-                parseRelease(body, currentVersion)
+            checkHttp.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext CheckResult(null, true)
+                val body = response.body?.string() ?: return@withContext CheckResult(null, true)
+                CheckResult(parseRelease(body, currentVersion), false)
             }
-        }.getOrElse {
-            Timber.w(it, "AppUpdater check failed")
-            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "AppUpdater check failed")
+            CheckResult(null, true)
         }
     }
 
@@ -89,7 +98,7 @@ object AppUpdater {
         onProgress: (Float) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val dest = File(dir, "WoW-Forever-${release.version}.apk")
+        val dest = File(dir, "ClassicForever-Android-${release.version}.apk")
         if (dest.exists() && dest.length() == release.sizeBytes && release.sizeBytes > 0) {
             onProgress(1f)
             return@withContext dest
