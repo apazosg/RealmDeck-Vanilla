@@ -1,0 +1,9 @@
+# Dominio: World of Warcraft en Android
+
+**Implementado (inspección estática).** El dominio funcional observado es seleccionar/localizar/instalar el cliente WoW Forever, configurar un entorno de ejecución Winlator en Android y preparar el lanzamiento en uno de dos modos: servidor oficial o Classic Forever. En ambos modos se comparte el cliente/base launcher; el modo seleccionado afecta al login guardado y a preparación específica del servidor. El juego objetivo de la instalación actual es `wowf`, coexistiendo en lectura/migración con identificadores beta históricos.
+
+Entidades y conceptos: raíz/ruta de juego, producto/build (`.build.info`), perfil gráfico del dispositivo, configuración WoW, sesión Wine, addon y credenciales por modo. El cliente puede transmitir assets ausentes desde la CDN mientras juega. Addons locales pueden provenir de CurseForge (proxy backend) o WowUp/GitHub (flujo independiente). Reportes de diagnóstico y rendimiento son datos auxiliares, no componentes necesarios del modelo de cuenta de juego.
+
+Este documento resume comportamiento visible en código, no fija requisitos de producto. Las reglas detalladas y distinción observado/requerido están en [business-rules.md](business-rules.md); afirmaciones de dispositivos y procedencia en [compatibility-evidence.md](compatibility-evidence.md).
+
+Especificaciones disponibles separadamente: [actualización/instalación cliente](../../specs/001-client-installation-update/spec.md), [runtime y gráficos](../../specs/002-runtime-launch-graphics/spec.md), [login Classic Forever](../../specs/003-login-classic-forever/spec.md), [controles](../../specs/004-input-controls/spec.md), [addons](../../specs/005-addons/spec.md), [diagnóstico/rendimiento](../../specs/006-diagnostics-performance/spec.md), [actualización APK](../../specs/007-apk-update/spec.md). Cuando una regla de código contradiga una especificación, no asumir que el código establece el comportamiento deseado.

@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 fn real_contract_path() -> std::path::PathBuf {
     let dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
-    std::path::Path::new(&dir).join("../../forever/contract.json")
+    std::path::Path::new(&dir).join("../forever/contract.json")
 }
 
 /// Cierra el stdin del hijo (señal de salida limpia) y espera hasta 5 s; si

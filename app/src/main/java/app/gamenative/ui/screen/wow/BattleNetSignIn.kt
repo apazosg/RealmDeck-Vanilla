@@ -32,6 +32,7 @@ import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -39,6 +40,10 @@ import timber.log.Timber
 import java.io.File
 
 object BattleNetSignIn {
+    private data class LoginWatcher(var job: Job? = null)
+    private val watcherLock = Any()
+    private val loginWatchers = mutableMapOf<String, LoginWatcher>()
+
     data class Login(val email: String, val password: String)
     enum class ServerMode(val prefsName: String, val label: String) {
         OFFICIAL("battle_net_login", "Battle.net"), CLASSIC_FOREVER("classic_forever_login", "Classic Forever"),
@@ -67,6 +72,27 @@ object BattleNetSignIn {
     }
 
     fun writeLoginFile(gameRoot: File, login: Login) {
+        synchronized(watcherLock) {
+            invalidateWatcher(gameRoot)
+            writeLoginFileUnlocked(gameRoot, login)
+        }
+    }
+
+    internal fun stageLoginFile(
+        gameRoot: File,
+        login: Login,
+        timeoutMillis: Long = WATCHER_TIMEOUT_MS,
+        pollIntervalMillis: Long = WATCHER_POLL_INTERVAL_MS,
+        nowMillis: () -> Long = System::currentTimeMillis,
+    ): Job {
+        synchronized(watcherLock) {
+            invalidateWatcher(gameRoot)
+            writeLoginFileUnlocked(gameRoot, login)
+            return startLoginWatcherLocked(gameRoot, timeoutMillis, pollIntervalMillis, nowMillis)
+        }
+    }
+
+    private fun writeLoginFileUnlocked(gameRoot: File, login: Login) {
         try {
             val file = File(File(gameRoot, WowClientDownloader.FLAVOR_DIR), "login.txt")
             file.parentFile?.mkdirs()
@@ -78,6 +104,13 @@ object BattleNetSignIn {
 
     // Also clears a login.txt left in the beta folder, which the full release no longer reads.
     fun removeLoginFile(gameRoot: File) {
+        synchronized(watcherLock) {
+            invalidateWatcher(gameRoot)
+            removeLoginFileUnlocked(gameRoot)
+        }
+    }
+
+    private fun removeLoginFileUnlocked(gameRoot: File) {
         listOf(WowClientDownloader.FLAVOR_DIR, WowClientDownloader.LEGACY_FLAVOR_DIR).forEach { flavorDir ->
             try {
                 val file = File(File(gameRoot, flavorDir), "login.txt")
@@ -99,26 +132,56 @@ object BattleNetSignIn {
     }
 
     fun startLoginWatcher(gameRoot: File) {
-        CoroutineScope(Dispatchers.IO).launch {
-            val hotfixLog = File(File(gameRoot, WowClientDownloader.FLAVOR_DIR), "Logs/Hotfix.log")
-            hotfixLog.delete()
-            // A fresh install's first boot streams assets and plays the intro cinematic before reaching the login screen.
-            val deadline = System.currentTimeMillis() + 600_000L
-            while (isActive && System.currentTimeMillis() < deadline) {
-                delay(1000L)
-                if (hotfixLog.exists() && hotfixLog.length() > 50_000L) {
-                    removeLoginFile(gameRoot)
-                    return@launch
-                }
-            }
-            removeLoginFile(gameRoot)
+        synchronized(watcherLock) {
+            invalidateWatcher(gameRoot)
+            startLoginWatcherLocked(gameRoot, WATCHER_TIMEOUT_MS, WATCHER_POLL_INTERVAL_MS, System::currentTimeMillis)
         }
     }
+
+    private fun startLoginWatcherLocked(gameRoot: File, timeoutMillis: Long, pollIntervalMillis: Long, nowMillis: () -> Long): Job {
+        val key = watcherKey(gameRoot)
+        val watcher = LoginWatcher()
+        loginWatchers[key] = watcher
+        watcher.job = CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val hotfixLog = File(File(gameRoot, WowClientDownloader.FLAVOR_DIR), "Logs/Hotfix.log")
+                synchronized(watcherLock) {
+                    if (loginWatchers[key] !== watcher) return@launch
+                    hotfixLog.delete()
+                }
+                // A fresh install's first boot streams assets and plays the intro cinematic before reaching the login screen.
+                val deadline = nowMillis() + timeoutMillis
+                while (isActive && nowMillis() < deadline) {
+                    delay(pollIntervalMillis)
+                    if (hotfixLog.exists() && hotfixLog.length() > 50_000L) break
+                }
+                synchronized(watcherLock) {
+                    if (loginWatchers[key] === watcher) {
+                        removeLoginFileUnlocked(gameRoot)
+                        loginWatchers.remove(key)
+                    }
+                }
+            } finally {
+                synchronized(watcherLock) {
+                    if (loginWatchers[key] === watcher) loginWatchers.remove(key)
+                }
+            }
+        }
+        return watcher.job!!
+    }
+
+    private fun invalidateWatcher(gameRoot: File) {
+        loginWatchers.remove(watcherKey(gameRoot))?.job?.cancel()
+    }
+
+    private fun watcherKey(gameRoot: File): String = gameRoot.absoluteFile.normalize().path
 
     private fun prefs(context: Context, mode: ServerMode) = context.getSharedPreferences(mode.prefsName, Context.MODE_PRIVATE)
 
     private const val KEY_EMAIL = "email"
     private const val KEY_PASSWORD = "password"
+    private const val WATCHER_TIMEOUT_MS = 600_000L
+    private const val WATCHER_POLL_INTERVAL_MS = 1_000L
 }
 
 @Composable

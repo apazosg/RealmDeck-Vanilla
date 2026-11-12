@@ -1,0 +1,308 @@
+package app.gamenative.ui.screen.wow
+
+import android.content.Context
+import android.os.Build
+import app.gamenative.R
+import app.gamenative.ui.screen.wow.WowClientDownloader.BUILD_INFO
+import app.gamenative.ui.screen.wow.WowClientDownloader.EXE_NAME
+import app.gamenative.ui.screen.wow.WowClientDownloader.FLAVOR_DIR
+import app.gamenative.ui.screen.wow.WowClientDownloader.LEGACY_FLAVOR_DIR
+import app.gamenative.ui.screen.wow.WowClientDownloader.TARGET_PRODUCT
+import com.winlator.container.Container
+import com.winlator.container.ContainerManager
+import com.winlator.contents.ContentProfile
+import com.winlator.contents.ContentsManager
+import com.winlator.core.FileUtils
+import com.winlator.core.TarCompressorUtils
+import com.winlator.xenvironment.ImageFs
+import com.winlator.xenvironment.ImageFsInstaller
+import org.json.JSONObject
+import timber.log.Timber
+import java.io.File
+
+private const val CONTAINER_ID = "wow_forever"
+private const val PROTON_VERSION = "proton-11.0-90624-arm64ec"
+private const val DXVK_VERSION = "2.4.1-wow-aarch64-test"
+
+internal fun prefs(context: Context) = context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
+
+internal class StorageAccessDeniedException(cause: Throwable) : Exception(cause)
+
+internal fun Throwable.isPermissionDenied() =
+    message?.let { "EPERM" in it || "Operation not permitted" in it } == true
+
+internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsProfile, screenSize: String, classicForever: Boolean = false, onStatus: (String) -> Unit): String {
+    BattleNetSignIn.removeLoginFileOrThrow(gameRoot)
+    installBundledComponents(context, gpu, onStatus)
+
+    check(File(gameRoot, BUILD_INFO).exists()) { context.getString(R.string.cf_launcher_missing_build_info, BUILD_INFO, gameRoot.absolutePath) }
+    try {
+        ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context))
+        installCameraZoomAddon(gameRoot, prefs(context).getFloat("camera_zoom", 2.6f))
+        if (classicForever) {
+            val contract = File(context.filesDir, "forever/contract.json")
+            contract.parentFile?.mkdirs()
+            require(!java.nio.file.Files.isSymbolicLink(contract.toPath())) { context.getString(R.string.cf_launcher_unsafe_contract_path) }
+            val temporary = File.createTempFile("forever-contract-", ".tmp", contract.parentFile)
+            context.assets.open("forever/contract.json").use { input -> temporary.outputStream().use(input::copyTo) }
+            try {
+                java.nio.file.Files.move(temporary.toPath(), contract.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } catch (e: Exception) {
+                temporary.delete()
+                throw IllegalStateException(context.getString(R.string.cf_launcher_install_contract_failed), e)
+            }
+            // Fail before credentials are staged or the game is started if native patching is unavailable.
+            try {
+                com.wowforever.launcher.ForeverPatchBridge
+            } catch (e: LinkageError) {
+                throw IllegalStateException(context.getString(R.string.cf_launcher_patch_unavailable), e)
+            }
+            ensureClassicForeverConfig(gameRoot, screenSize)
+        }
+    } catch (e: Exception) {
+        if (e.isPermissionDenied()) throw StorageAccessDeniedException(e)
+        throw e
+    }
+
+    val arm64Exe = File(gameRoot, "$FLAVOR_DIR/$EXE_NAME")
+    BattleNetSignIn.removeLoginFile(gameRoot)
+    if (!arm64Exe.exists()) {
+        try {
+            WowClientDownloader.download(gameRoot, onStatus)
+        } catch (e: Exception) {
+            if (!arm64Exe.exists()) throw IllegalStateException(context.getString(R.string.cf_launcher_download_client_failed, EXE_NAME, e.message ?: ""), e)
+            Timber.w(e, "Client update check failed, launching the existing $EXE_NAME")
+        }
+    }
+
+    onStatus(context.getString(R.string.cf_launcher_configuring_container, gpu.label))
+    val containerManager = ContainerManager(context)
+    val config = containerConfig(context, gameRoot, gpu, screenSize).apply {
+        put("execArgs", if (classicForever) "-d3d11 ${classicForeverConfigArgs()}" else "-d3d11")
+    }
+    val container = containerManager.getContainerById(CONTAINER_ID)
+    if (container == null) {
+        onStatus(context.getString(R.string.cf_launcher_create_prefix))
+        containerManager.createContainer(CONTAINER_ID, config)
+    } else {
+        container.loadData(config)
+        container.saveData()
+    }
+    check(containerManager.hasContainer(CONTAINER_ID)) { context.getString(R.string.cf_launcher_container_failed) }
+    val loginMode = if (classicForever) BattleNetSignIn.ServerMode.CLASSIC_FOREVER else BattleNetSignIn.ServerMode.OFFICIAL
+    BattleNetSignIn.load(context, loginMode)?.let { login ->
+        BattleNetSignIn.stageLoginFile(gameRoot, login)
+    }
+    return CONTAINER_ID
+}
+
+private fun installCameraZoomAddon(gameRoot: File, zoom: Float) {
+    val addon = File(gameRoot, "$FLAVOR_DIR/Interface/AddOns/WoWForeverCameraZoom")
+    addon.mkdirs()
+    File(addon, "WoWForeverCameraZoom.toc").writeText("## Title: WoW Forever Camera Zoom\n## Interface: 16001\nWoWForeverCameraZoom.lua\n")
+    File(addon, "WoWForeverCameraZoom.lua").writeText(
+        "local frame = CreateFrame(\"Frame\")\n" +
+            "frame:RegisterEvent(\"PLAYER_ENTERING_WORLD\")\n" +
+            "frame:SetScript(\"OnEvent\", function()\n" +
+            "  C_Timer.After(1, function()\n" +
+            "    SetCVar(\"cameraDistanceMaxZoomFactor\", \"${zoom.coerceIn(1f, 2.6f)}\")\n" +
+            "    CameraZoomOut(50)\n" +
+            "  end)\n" +
+            "end)\n",
+    )
+}
+
+private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsProfile, screenSize: String): JSONObject {
+    val samsungEnv = if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) " FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1" else ""
+    val driverDir = File(context.filesDir, "contents/adrenotools/${gpu.driver}")
+    val maliEnv = if (gpu.mali) " ADRENOTOOLS_DRIVER_PATH=${driverDir.path}/ ADRENOTOOLS_DRIVER_NAME=libvulkan_panfrost.so WINEDLLOVERRIDES=${WowGraphicsProfile.MALI_COMPILER_OVERRIDE}" else ""
+    val envVars = "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB mesa_glthread=true WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=mailbox TU_DEBUG=${gpu.tuDebug} VKD3D_SHADER_MODEL=6_0 PULSE_LATENCY_MSEC=144$maliEnv$samsungEnv"
+    val graphicsConfig = if (gpu.mali) {
+        "version=${gpu.driver},adrenotoolsTurnip=1,${WowGraphicsProfile.MALI_GRAPHICS_OPTIONS},quality=high"
+    } else {
+        "version=${gpu.driver},adrenotoolsTurnip=1,resourceType=buffer,bcnEmulation=auto,quality=high"
+    }
+    return JSONObject().apply {
+        put("id", CONTAINER_ID)
+        put("name", "WoW Forever")
+        put("screenSize", screenSize)
+        put("envVars", envVars)
+        put("graphicsDriver", "Wrapper")
+        put("graphicsDriverVersion", gpu.driver)
+        put("graphicsDriverConfig", graphicsConfig)
+        put("displayRenderer", "vulkan")
+        put("dxwrapper", "dxvk-$DXVK_VERSION-1")
+        put("dxwrapperConfig", if (gpu.mali) "version=$DXVK_VERSION-1,${WowGraphicsProfile.MALI_DXVK_OPTIONS}" else "version=$DXVK_VERSION-1")
+        put("wineVersion", "$PROTON_VERSION-1")
+        put("containerVariant", "bionic")
+        put("fexcoreVersion", "2609-0")
+        put("drives", "D:/storage/emulated/0/DownloadE:${File(context.filesDir.parentFile, "storage").path}G:${gameRoot.path}")
+        put("executablePath", "G:\\$FLAVOR_DIR\\$EXE_NAME")
+        put("execArgs", "-d3d11")
+        put("showFPS", true)
+        // Keep running in the background: a suspended client drops its Battle.net connection, e.g. while the
+        // player fetches an authenticator code from another app.
+        put("suspendPolicy", Container.SUSPEND_POLICY_NEVER)
+        put("startupSelection", Container.STARTUP_SELECTION_AGGRESSIVE.toInt())
+        put("wow64Mode", true)
+        put("wincomponents", "direct3d=0,directsound=0,directinput8=0,directinput=0,directmusic=0,directshow=0,directplay=0,vcrun2010=0,wmdecoder=0,opengl=0")
+    }
+}
+
+private val CONFIG_DEFAULTS = linkedMapOf(
+    "agentUID" to "\"$TARGET_PRODUCT\"",
+    "gxApi" to "\"D3D11\"",
+    "textLocale" to "\"enUS\"",
+    "audioLocale" to "\"enUS\"",
+    "gxMaximize" to "\"1\"",
+    "graphicsQuality" to "\"0\"",
+    "ResampleQuality" to "\"0\"",
+    "RenderScale" to "\"1\"",
+    "farclip" to "\"1200\"",
+    "horizonClip" to "\"1200\"",
+    "RAIDfarclip" to "\"1200\"",
+    "RAIDhorizonClip" to "\"1200\"",
+    "shadowMode" to "\"0\"",
+    "graphicsShadowQuality" to "\"0\"",
+    "raidGraphicsShadowQuality" to "\"0\"",
+    "worldBaseMip" to "\"0\"",
+    "RAIDworldBaseMip" to "\"0\"",
+    "graphicsTextureResolution" to "\"2\"",
+    "raidGraphicsTextureResolution" to "\"2\"",
+    "componentTextureLevel" to "\"0\"",
+    "RAIDcomponentTextureLevel" to "\"0\"",
+    "entityShadowFadeScale" to "\"0\"",
+    "refraction" to "\"0\"",
+    "groundEffectDensity" to "\"16\"",
+    "GamePadEnable" to "\"1\"",
+    "InputDeviceInterfaceStyle" to "\"1\"",
+    // Answers the first-run Screen Narrator prompt, which otherwise blocks login.txt auto-login.
+    "showScreenNarrationDialog" to "\"0\"",
+    "accessibilityScreenNarrationEnabled" to "\"0\"",
+)
+
+internal fun ensureGameConfig(root: File, screenSize: String, region: GameRegion?) {
+    val flavorDir = File(root, FLAVOR_DIR)
+    flavorDir.mkdirs()
+    val flavorInfo = File(flavorDir, ".flavor.info")
+    if (!flavorInfo.exists()) {
+        flavorInfo.writeText("Product Flavor!STRING:0\n$TARGET_PRODUCT\n")
+    }
+    // Handheld defaults are only written on first boot so in-game changes stick, with three exceptions that are
+    // forced on every launch. gxApi: DXVK only works with D3D11, and a config copied from a Mac would otherwise
+    // select Metal. Resolutions match the container, which the launcher sizes: WoW's "auto" picks a 720p size
+    // because it sees a low-end Intel GPU via Wine, and saves that size on exit as if the player chose it.
+    // The portal is the region picked in the launcher, or kept as is (filled from the install's region when
+    // missing); without the Battle.net app to supply it, WoW otherwise stops at a region picker before login.
+    val configWtf = File(root, CONFIG_WTF)
+    val betaConfigWtf = File(root, "$LEGACY_FLAVOR_DIR/WTF/Config.wtf")
+    if (!configWtf.exists() && betaConfigWtf.isFile) {
+        // Carry the player's settings over from the beta, minus the lines that pointed it at the beta servers.
+        configWtf.parentFile?.mkdirs()
+        val betaOnly = listOf("SET portal ", "SET agentUID ", "SET CACHE-")
+        val carried = betaConfigWtf.readLines().filterNot { line -> betaOnly.any { line.startsWith(it, ignoreCase = true) } }
+        configWtf.writeText((carried + "SET agentUID ${CONFIG_DEFAULTS.getValue("agentUID")}").joinToString("\n") + "\n")
+    }
+    if (!configWtf.exists()) {
+        configWtf.parentFile?.mkdirs()
+        configWtf.writeText(CONFIG_DEFAULTS.entries.joinToString("\n") { "SET ${it.key} ${it.value}" } + "\n")
+    }
+
+    val forced = mapOf("gxApi" to CONFIG_DEFAULTS.getValue("gxApi"), "portal" to "\"${region?.name ?: portalOf(root)}\"") +
+        RESOLUTION_KEYS.associateWith { "\"$screenSize\"" }
+    val forcedLines = forced.map { (key, value) -> "SET $key $value" }
+    val original = configWtf.readLines()
+    if (!original.containsAll(forcedLines)) {
+        val kept = original.filterNot { line -> forced.keys.any { line.startsWith("SET $it ", ignoreCase = true) } }
+        configWtf.writeText((kept + forcedLines).joinToString("\n") + "\n")
+    }
+}
+
+internal fun classicForeverConfigArgs() = "-config ClassicForever.wtf"
+
+internal fun ensureClassicForeverConfig(root: File, screenSize: String) {
+    val classic = File(root, "$FLAVOR_DIR/WTF/ClassicForever.wtf")
+    classic.parentFile?.mkdirs()
+    require(!java.nio.file.Files.isSymbolicLink(classic.toPath())) {
+        app.gamenative.utils.LocaleHelper.localize("Unsafe Classic Forever config path.", "La ruta de configuración de Classic Forever no es segura.")
+    }
+    if (!classic.exists()) {
+        val defaults = CONFIG_DEFAULTS.filterKeys { it != "agentUID" }
+        classic.writeText(defaults.entries.joinToString("\n") { (key, value) -> "SET $key $value" } + "\n")
+    }
+    val forced = mapOf("gxApi" to "\"D3D11\"", "portal" to "\"auth.gpon.com.co\"") +
+        RESOLUTION_KEYS.associateWith { "\"$screenSize\"" }
+    val forcedLines = forced.map { (key, value) -> "SET $key $value" }
+    val original = classic.readLines()
+    if (!original.containsAll(forcedLines)) {
+        val kept = original.filterNot { line -> forced.keys.any { line.startsWith("SET $it ", ignoreCase = true) } }
+        classic.writeText((kept + forcedLines).joinToString("\n") + "\n")
+    }
+}
+
+private val RESOLUTION_KEYS = listOf("gxFullscreenResolution", "gxWindowedResolution")
+
+private const val CONFIG_WTF = "$FLAVOR_DIR/WTF/Config.wtf"
+
+// The portal Config.wtf already points at, else the install's region from .build.info.
+internal fun portalOf(root: File) =
+    File(root, CONFIG_WTF).takeIf { it.isFile }?.readLines()?.firstOrNull { it.startsWith("SET portal ", ignoreCase = true) }
+        ?.substringAfter(" ")?.substringAfter(" ")?.trim('"')?.takeIf { it.isNotBlank() }
+        ?: WowClientDownloader.readBuildInfo(File(root, BUILD_INFO))?.get("Branch")?.takeIf { it.isNotBlank() }?.uppercase() ?: "US"
+
+private fun installBundledComponents(context: Context, gpu: WowGraphicsProfile, onStatus: (String) -> Unit) {
+    installDriver(context, "Turnip-WoW-scheduler-test", "turnip-wow-scheduler-test.zip", onStatus)
+    installDriver(context, "Turnip-V32-RP6sched", "turnip-V32-RP6sched.zip", onStatus)
+    if (gpu.mali) installDriver(context, gpu.driver, WowGraphicsProfile.panvkVersion(gpu.driver).asset, onStatus)
+
+    val protonDir = File(ImageFs.getSharedProtonDir(context), PROTON_VERSION)
+    if (!File(protonDir, "profile.json").exists() || !File(protonDir, "bin/wine").exists()) {
+        onStatus(context.getString(R.string.cf_launcher_extract_proton))
+        check(extractBundledWcp(context, "$PROTON_VERSION.wcp", protonDir)) { context.getString(R.string.cf_launcher_extract_components_failed) }
+        File(protonDir, "bin").listFiles()?.forEach {
+            it.setExecutable(true, false)
+            it.setReadable(true, false)
+        }
+    }
+
+    val dxvkDir = File(ContentsManager.getContentTypeDir(context, ContentProfile.ContentType.CONTENT_TYPE_DXVK), DXVK_VERSION)
+    if (!File(dxvkDir, "profile.json").exists()) {
+        onStatus(context.getString(R.string.cf_launcher_extract_dxvk))
+        if (!extractBundledWcp(context, "dxvk-$DXVK_VERSION.wcp", dxvkDir)) Timber.e("Failed to extract DXVK")
+    }
+
+    ImageFsInstaller.ensureBionicLib(context, ImageFs.find(context).rootDir)
+    ContentsManager(context).syncContents()
+}
+
+private fun installDriver(context: Context, driverName: String, assetZip: String, onStatus: (String) -> Unit) {
+    val driverDir = File(context.filesDir, "contents/adrenotools/$driverName")
+    if (WowGraphicsProfile.PANVK_VERSIONS.any { it.driver == driverName }) {
+        if (!PanvkRuntimeFiles.isValidInstall(driverName, driverDir)) {
+            onStatus(context.getString(R.string.cf_launcher_repair_panvk))
+            FileUtils.delete(driverDir)
+            driverDir.mkdirs()
+            val extracted = try {
+                FileUtils.extractZipFromAssets(context, "bundled_components/$assetZip", driverDir)
+            } catch (e: Exception) {
+                throw IllegalStateException(context.getString(R.string.cf_launcher_extract_panvk_failed, assetZip), e)
+            }
+            check(extracted && PanvkRuntimeFiles.isValidInstall(driverName, driverDir)) {
+                context.getString(R.string.cf_launcher_panvk_invalid, assetZip)
+            }
+        }
+        return
+    }
+    if (!File(driverDir, "meta.json").exists()) {
+        onStatus(context.getString(R.string.cf_launcher_install_driver, driverName))
+        driverDir.mkdirs()
+        if (!FileUtils.extractZipFromAssets(context, "bundled_components/$assetZip", driverDir)) {
+            Timber.e("Error extracting driver $driverName from $assetZip")
+        }
+    }
+}
+
+private fun extractBundledWcp(context: Context, assetName: String, destination: File): Boolean {
+    destination.mkdirs()
+    return TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, "bundled_components/$assetName", destination)
+}
