@@ -695,4 +695,9 @@
     <string name="gyro_degrees_per_second_value">%1$.1f°/s</string>
     <string name="gyro_milliseconds_value">%1$d ms</string>
     <string name="reset_gyro_settings">Restablecer ajustes del giroscopio</string>
+    <string name="cf_launcher_background">Fondo: %1$s</string>
+    <string name="cf_launcher_background_original">Original</string>
+    <string name="cf_launcher_background_orgrimmar">Orgrimmar</string>
+    <string name="cf_launcher_background_stormwind">Ventormenta</string>
+    <string name="cf_launcher_background_booty_bay">Bahía del Botín</string>
 </resources>

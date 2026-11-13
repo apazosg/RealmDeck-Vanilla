@@ -100,6 +100,22 @@ object WoWLauncherState {
 
 private const val READY_STATUS = "Ready to launch"
 
+private enum class LauncherBackground(
+    val preferenceValue: String,
+    val labelRes: Int,
+    val drawableRes: Int,
+) {
+    ORIGINAL("original", R.string.cf_launcher_background_original, R.drawable.classic_forever_background),
+    ORGRIMMAR("orgrimmar", R.string.cf_launcher_background_orgrimmar, R.drawable.wow_background_orgrimmar),
+    STORMWIND("stormwind", R.string.cf_launcher_background_stormwind, R.drawable.wow_background_stormwind),
+    BOOTY_BAY("booty_bay", R.string.cf_launcher_background_booty_bay, R.drawable.wow_background_booty_bay);
+
+    companion object {
+        fun fromPreference(value: String?): LauncherBackground =
+            entries.firstOrNull { it.preferenceValue == value } ?: ORIGINAL
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WoWForeverScreen(
@@ -125,6 +141,14 @@ fun WoWForeverScreen(
     var isLaunching by remember { mutableStateOf(false) }
     var launchJob by remember { mutableStateOf<Job?>(null) }
     var classicForever by remember { mutableStateOf(context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).getBoolean("classic_forever", false)) }
+    var launcherBackground by remember {
+        mutableStateOf(
+            LauncherBackground.fromPreference(
+                context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
+                    .getString("launcher_background", LauncherBackground.ORIGINAL.preferenceValue)
+            )
+        )
+    }
     val serverMode = if (classicForever) BattleNetSignIn.ServerMode.CLASSIC_FOREVER else BattleNetSignIn.ServerMode.OFFICIAL
     var hasSavedLogin by remember(classicForever) { mutableStateOf(BattleNetSignIn.load(context, serverMode) != null) }
     var region by remember(gamePath, files) { mutableStateOf(GameRegion.current(context, gamePath)) }
@@ -514,12 +538,12 @@ fun WoWForeverScreen(
     val panel = Color(0xD9161A1D)
     val goldLine = Color(0xFFC69A48)
     BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF0C1115))) {
-        Box(Modifier.fillMaxSize().padding(top = 40.dp, bottom = 32.dp)) {
-            Image(painterResource(R.drawable.classic_forever_background), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        Box(Modifier.fillMaxSize()) {
+            Image(painterResource(launcherBackground.drawableRes), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xD9000000), Color.Transparent, Color(0x99000000)))))
         }
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().height(40.dp).background(Color(0xE8101215)), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(52.dp).background(Color(0xB3101215)).padding(start = 12.dp, top = 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).padding(start = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                     var showServers by remember { mutableStateOf(false) }
                     Box {
@@ -547,7 +571,7 @@ fun WoWForeverScreen(
                 TextButton(onClick = { showAddons = true }, modifier = Modifier.height(36.dp).focusHighlight(ButtonDefaults.textShape)) { Text("ADDONS", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
                 if (classicForever) TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/mjVnZdKYX"))) }, modifier = Modifier.height(36.dp).focusHighlight(ButtonDefaults.textShape)) { Text("DISCORD", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
             }
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 36.dp, vertical = 10.dp)) {
                 val compact = maxHeight < 560.dp || maxWidth < 760.dp
                 val mainPanelWidth = (maxWidth * if (compact) 0.52f else 0.58f).coerceAtMost(if (compact) 390.dp else 480.dp)
                 val quickPanelWidth = (maxWidth * 0.25f).coerceAtMost(if (compact) 190.dp else 210.dp)
@@ -690,7 +714,7 @@ fun WoWForeverScreen(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().height(32.dp).background(Color(0xE8101215)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(44.dp).background(Color(0xB3101215)).padding(start = 32.dp, end = 32.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${stringResource(R.string.cf_launcher_app_version, BuildConfig.VERSION_NAME)}   |   ${if (gpu.mali) "Mali / PanVK" else "Adreno / Turnip"}", Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Box(Modifier.weight(2f), contentAlignment = Alignment.Center) {
                     ControllerNavigationLegend(compact = true)
@@ -738,6 +762,18 @@ fun WoWForeverScreen(
                 Text(stringResource(R.string.cf_launcher_camera_distance_value, String.format(java.util.Locale.ROOT, "%.1f", cameraZoom)), color = Color.White, fontSize = 12.sp)
             }
             val appSettings: @Composable ColumnScope.() -> Unit = {
+                OptionMenu(
+                    stringResource(R.string.cf_launcher_background, stringResource(launcherBackground.labelRes)),
+                    Icons.Default.Settings,
+                    LauncherBackground.entries,
+                    launcherBackground,
+                    { context.getString(it.labelRes) },
+                    true,
+                ) {
+                    launcherBackground = it
+                    context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit()
+                        .putString("launcher_background", it.preferenceValue).apply()
+                }
                 Text(stringResource(R.string.cf_launcher_path, gamePath), color = Color.White, fontSize = 12.sp)
                 Text(stringResource(R.string.cf_launcher_app_version, BuildConfig.VERSION_NAME), color = Color.White, fontSize = 12.sp)
                 TextButton(onClick = ::checkAppUpdate, enabled = !isCheckingAppUpdate, modifier = Modifier.focusHighlight(ButtonDefaults.textShape)) { Text(stringResource(if (isCheckingAppUpdate) R.string.cf_launcher_app_checking else R.string.cf_launcher_app_check_updates), color = WowGold) }
