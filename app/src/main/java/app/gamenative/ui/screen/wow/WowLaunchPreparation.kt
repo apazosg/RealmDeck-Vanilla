@@ -38,7 +38,7 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
     check(File(gameRoot, BUILD_INFO).exists()) { context.getString(R.string.cf_launcher_missing_build_info, BUILD_INFO, gameRoot.absolutePath) }
     try {
         ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context))
-        installCameraZoomAddon(gameRoot, prefs(context).getFloat("camera_zoom", 2.6f))
+        installCameraZoomAddon(gameRoot, prefs(context).getFloat("camera_zoom", 1f))
         if (classicForever) {
             val contract = File(context.filesDir, "forever/contract.json")
             contract.parentFile?.mkdirs()
@@ -105,7 +105,7 @@ private fun installCameraZoomAddon(gameRoot: File, zoom: Float) {
             "frame:RegisterEvent(\"PLAYER_ENTERING_WORLD\")\n" +
             "frame:SetScript(\"OnEvent\", function()\n" +
             "  C_Timer.After(1, function()\n" +
-            "    SetCVar(\"cameraDistanceMaxZoomFactor\", \"${zoom.coerceIn(1f, 2.6f)}\")\n" +
+            "    SetCVar(\"cameraDistanceMaxZoomFactor\", \"${zoom.coerceIn(1f, 1.5f)}\")\n" +
             "    CameraZoomOut(50)\n" +
             "  end)\n" +
             "end)\n",
