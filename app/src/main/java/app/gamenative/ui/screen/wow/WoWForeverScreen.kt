@@ -100,7 +100,7 @@ object WoWLauncherState {
 
 private const val READY_STATUS = "Ready to launch"
 
-private enum class LauncherBackground(
+internal enum class LauncherBackground(
     val preferenceValue: String,
     val labelRes: Int,
     val drawableRes: Int,

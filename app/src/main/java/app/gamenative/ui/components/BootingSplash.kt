@@ -1,5 +1,6 @@
 package app.gamenative.ui.components
 
+import android.content.Context
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.compose.animation.AnimatedVisibility
@@ -37,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import app.gamenative.PluviaApp
 import app.gamenative.R
 import app.gamenative.events.AndroidEvent
+import app.gamenative.ui.screen.wow.LauncherBackground
 import app.gamenative.ui.theme.PluviaTheme
 import app.gamenative.ui.theme.WowGold
 
@@ -66,6 +70,14 @@ fun BootingSplash(
     progress: Float = -1f,
     onAbort: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val background = remember(context, visible) {
+        LauncherBackground.fromPreference(
+            context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
+                .getString("launcher_background", LauncherBackground.ORIGINAL.preferenceValue)
+        )
+    }
+
     if (visible && onAbort != null) {
         DisposableEffect(visible) {
             var start = false
@@ -133,10 +145,10 @@ fun BootingSplash(
             contentAlignment = Alignment.Center,
         ) {
             Image(
-                painter = painterResource(R.drawable.classic_forever_background),
+                painter = painterResource(background.drawableRes),
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit,
+                contentScale = ContentScale.Crop,
             )
             Box(
                 modifier = Modifier.fillMaxSize().background(
