@@ -1,5 +1,9 @@
 package app.gamenative.ui.component.dialog
 
+import app.gamenative.ui.component.ControllerModalInput
+import app.gamenative.ui.component.ControllerNavigationLegend
+import app.gamenative.ui.component.ControllerNavigation
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -80,7 +84,9 @@ fun TouchGestureSettingsDialog(
             dismissOnClickOutside = false,
         ),
     ) {
+        ControllerModalInput(onDismiss)
         Scaffold(
+            bottomBar = { ControllerNavigationLegend() },
             modifier = Modifier.fillMaxSize(),
             containerColor = PluviaBackground,
             topBar = {
@@ -93,8 +99,10 @@ fun TouchGestureSettingsDialog(
                         )
                     },
                     navigationIcon = {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
+                        if (!ControllerNavigation.isController) {
+                            IconButton(onClick = onDismiss) {
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
+                            }
                         }
                     },
                     actions = {

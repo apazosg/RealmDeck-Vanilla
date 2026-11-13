@@ -1,4 +1,7 @@
 ﻿<resources>
+    <string name="controller_legend_navigate">Navegar</string>
+    <string name="controller_legend_select">Seleccionar</string>
+    <string name="controller_legend_back">Volver</string>
     <string name="app_name">Classic Forever</string>
     <string name="home">Inicio</string>
     <string name="download">Descargar</string>

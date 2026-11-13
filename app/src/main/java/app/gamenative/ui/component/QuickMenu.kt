@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -326,6 +327,7 @@ fun QuickMenu(
     modifier: Modifier = Modifier,
 ) {
     val isPerformanceHudEnabled = performance.hudEnabled
+    if (isVisible) ControllerModalInput(onDismiss)
     val performanceHudConfig = performance.hudConfig
     val fpsLimiterEnabled = performance.fpsLimiterEnabled
     val fpsLimiterTarget = performance.fpsLimiterTarget
@@ -550,6 +552,7 @@ fun QuickMenu(
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(
+                                modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
                                 onClick = {
                                     selectedTab = QuickMenuTab.TOOLS
                                     PrefManager.quickMenuLastTab = selectedTab
@@ -558,7 +561,7 @@ fun QuickMenu(
                             ) {
                                 Text(stringResource(R.string.cf_game_login_cf))
                             }
-                            QuickMenuCloseButton(onClick = onDismiss)
+                            if (!ControllerNavigation.isController) QuickMenuCloseButton(onClick = onDismiss)
                         }
                     }
 
@@ -569,7 +572,8 @@ fun QuickMenu(
 
                     Row(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                     ) {
                         Column(
@@ -847,6 +851,7 @@ fun QuickMenu(
                             }
                         }
                     }
+                    ControllerNavigationLegend()
                 }
             }
         }
@@ -1872,6 +1877,7 @@ internal fun QuickMenuAdjustmentRow(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .focusHighlight(RoundedCornerShape(10.dp))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -1882,6 +1888,7 @@ internal fun QuickMenuAdjustmentRow(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .focusHighlight(RoundedCornerShape(10.dp))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -1931,6 +1938,7 @@ private fun QuickMenuAdjustmentButton(
                 },
                 shape = RoundedCornerShape(10.dp),
             )
+            .focusHighlight(RoundedCornerShape(10.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -2129,12 +2137,12 @@ private fun QuickMenuDetailRow(
             )
             .focusable(interactionSource = interactionSource)
             .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN && isFocused) {
+                if (isFocused) {
                     when (keyEvent.nativeKeyEvent.keyCode) {
                         KeyEvent.KEYCODE_BUTTON_A,
                         KeyEvent.KEYCODE_DPAD_CENTER,
                         KeyEvent.KEYCODE_ENTER -> {
-                            onActivate()
+                            if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_UP && !keyEvent.nativeKeyEvent.isCanceled) onActivate()
                             true
                         }
 
@@ -2235,12 +2243,12 @@ private fun QuickMenuItemRow(
                 )
                 .focusRequester(rowFocusRequester)
                 .onPreviewKeyEvent { keyEvent ->
-                    if (keyEvent.nativeKeyEvent.action != KeyEvent.ACTION_DOWN || !isFocused) {
+                    if (!isFocused) {
                         return@onPreviewKeyEvent false
                     }
                     when (keyEvent.nativeKeyEvent.keyCode) {
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            if (hasSecondaryAction) {
+                            if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN && hasSecondaryAction) {
                                 secondaryFocusRequester.requestFocus()
                                 true
                             } else false
@@ -2249,7 +2257,7 @@ private fun QuickMenuItemRow(
                         KeyEvent.KEYCODE_DPAD_CENTER,
                         KeyEvent.KEYCODE_ENTER,
                         -> {
-                            onClick()
+                            if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_UP && !keyEvent.nativeKeyEvent.isCanceled) onClick()
                             true
                         }
                         else -> false
@@ -2320,19 +2328,21 @@ private fun QuickMenuItemRow(
                     )
                     .focusRequester(secondaryFocusRequester)
                     .onPreviewKeyEvent { keyEvent ->
-                        if (keyEvent.nativeKeyEvent.action != KeyEvent.ACTION_DOWN || !isSecondaryFocused) {
+                        if (!isSecondaryFocused) {
                             return@onPreviewKeyEvent false
                         }
                         when (keyEvent.nativeKeyEvent.keyCode) {
                             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                                rowFocusRequester.requestFocus()
-                                true
+                                if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                                    rowFocusRequester.requestFocus()
+                                    true
+                                } else false
                             }
                             KeyEvent.KEYCODE_BUTTON_A,
                             KeyEvent.KEYCODE_DPAD_CENTER,
                             KeyEvent.KEYCODE_ENTER,
                             -> {
-                                onSecondaryClick()
+                                if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_UP && !keyEvent.nativeKeyEvent.isCanceled) onSecondaryClick()
                                 true
                             }
                             else -> false

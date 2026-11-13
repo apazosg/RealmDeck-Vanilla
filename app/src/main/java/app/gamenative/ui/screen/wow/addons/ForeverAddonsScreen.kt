@@ -3,6 +3,9 @@ package app.gamenative.ui.screen.wow.addons
 import app.gamenative.R
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
+import app.gamenative.ui.component.ControllerModalInput
+import app.gamenative.ui.component.ControllerNavigationLegend
+import app.gamenative.ui.component.ControllerNavigation
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import app.gamenative.ui.component.focusHighlight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -148,6 +152,7 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(
         dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false,
     )) {
+        ControllerModalInput(onDismiss)
         Surface(
             modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.94f).frameBorder(),
             shape = WowForeverDialogStyle.shape, color = WowForeverDialogStyle.background,
@@ -158,19 +163,21 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                     Text(stringResource(R.string.addons_title), modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium, color = AddonsGold, fontWeight = FontWeight.Bold)
                     TextButton(onClick = { importPicker.launch(arrayOf("*/*")) }, enabled = !busy,
-                        modifier = Modifier.heightIn(min = 40.dp),
+                        modifier = Modifier.heightIn(min = 40.dp).focusHighlight(ButtonDefaults.textShape),
                         colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
                         Text(stringResource(R.string.addons_import))
                     }
-                    TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 40.dp),
-                        colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
-                        Text(stringResource(R.string.addons_close))
+                    if (!ControllerNavigation.isController) {
+                        TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 40.dp).focusHighlight(ButtonDefaults.textShape),
+                            colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
+                            Text(stringResource(R.string.addons_close))
+                        }
                     }
                 }
                 androidx.compose.material3.HorizontalDivider(color = WowForeverDialogStyle.border)
                 Row(Modifier.fillMaxWidth().padding(bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(R.string.addons_installed, R.string.addons_search).forEachIndexed { index, label ->
-                        Button(onClick = { tab = index }, modifier = Modifier.weight(1f).height(36.dp),
+                        Button(onClick = { tab = index }, modifier = Modifier.weight(1f).height(36.dp).focusHighlight(RoundedCornerShape(5.dp)),
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             shape = RoundedCornerShape(5.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -186,7 +193,7 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                             val selected = hubSelected == (index == 1)
                             Button(onClick = {
                                 hubSelected = index == 1; page = null; hubResults = null; searchError = null
-                            }, enabled = !busy, modifier = Modifier.height(42.dp),
+                            }, enabled = !busy, modifier = Modifier.height(42.dp).focusHighlight(RoundedCornerShape(5.dp)),
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 0.dp),
                                  shape = RoundedCornerShape(5.dp), colors = ButtonDefaults.buttonColors(
                                     containerColor = if (selected) Color(0xFF554522) else AddonsCard,
@@ -207,7 +214,7 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                                 disabledTextColor = AddonsMuted,
                             ))
                         Button(enabled = !busy && query.isNotBlank(), onClick = { submitSearch() },
-                            modifier = Modifier.height(42.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier.height(42.dp).focusHighlight(RoundedCornerShape(9.dp)), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
                             shape = RoundedCornerShape(9.dp), colors = ButtonDefaults.buttonColors(
                                 containerColor = AddonsGold, contentColor = AddonsInk,
                                 disabledContainerColor = Color(0xFF514A3B), disabledContentColor = AddonsMuted,
@@ -229,7 +236,7 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                                     onUninstall = { operate { service.uninstall(addon) } })
                             }
                         }
-                        TextButton(enabled = !busy, onClick = { refresh() }, modifier = Modifier.heightIn(min = 38.dp),
+                        TextButton(enabled = !busy, onClick = { refresh() }, modifier = Modifier.heightIn(min = 38.dp).focusHighlight(ButtonDefaults.textShape),
                             colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
                             Text(stringResource(R.string.addons_refresh))
                         }
@@ -244,6 +251,7 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                             }
                             results.nextIndex?.let { next ->
                                 TextButton(enabled = !busy, onClick = { searchAt(next) },
+                                    modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
                                     colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
                                     Text(stringResource(R.string.addons_next_page))
                                 }
@@ -265,6 +273,7 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                     Text(progress.ifBlank { stringResource(R.string.addons_working) }, style = MaterialTheme.typography.labelSmall,
                         color = AddonsMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                ControllerNavigationLegend()
             }
         }
     }
@@ -280,10 +289,11 @@ private fun AddonRow(addon: ForeverAddons.Addon, enabled: Boolean, onToggle: (Bo
             Text(stringResource(if (addon.enabled) R.string.addons_enabled else R.string.addons_disabled),
                 modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
             Switch(checked = addon.enabled, onCheckedChange = onToggle, enabled = enabled,
+                modifier = Modifier.focusHighlight(RoundedCornerShape(50)),
                 colors = SwitchDefaults.colors(checkedThumbColor = AddonsInk, checkedTrackColor = AddonsGold,
                     uncheckedThumbColor = AddonsMuted, uncheckedTrackColor = Color(0xFF49453D),
                     uncheckedBorderColor = Color(0xFF77705F), disabledCheckedTrackColor = Color(0xFF75633A)))
-            TextButton(enabled = enabled, onClick = onUninstall, colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
+            TextButton(enabled = enabled, onClick = onUninstall, modifier = Modifier.focusHighlight(ButtonDefaults.textShape), colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
                 Text(stringResource(R.string.addons_uninstall))
             }
         } else Text(stringResource(R.string.addons_manual_folder), color = AddonsGold, style = MaterialTheme.typography.bodySmall)
@@ -302,11 +312,12 @@ private fun ProjectRow(project: ForeverAddonsApi.Project, enabled: Boolean, onIn
         ProjectStats(project.downloadCount, project.updatedAt, project.rating)
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(enabled = project.websiteUrl.isNotBlank(), onClick = onLink,
+                modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
                 colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
                 Text(stringResource(R.string.addons_project_page), style = MaterialTheme.typography.labelMedium)
             }
             Spacer(Modifier.weight(1f))
-            Button(enabled = enabled, onClick = onInstall, modifier = Modifier.heightIn(min = 36.dp),
+            Button(enabled = enabled, onClick = onInstall, modifier = Modifier.heightIn(min = 36.dp).focusHighlight(ButtonDefaults.shape),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AddonsGold, contentColor = AddonsInk,
                     disabledContainerColor = Color(0xFF514A3B), disabledContentColor = AddonsMuted)) {
@@ -324,11 +335,11 @@ private fun HubProjectRow(project: ForeverWowUpApi.Project, enabled: Boolean, on
         Text(stringResource(R.string.addons_author, project.author), style = MaterialTheme.typography.labelSmall, color = AddonsMuted)
         ProjectStats(project.downloadCount, project.updatedAt, project.rating)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onLink, colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
+            TextButton(onClick = onLink, modifier = Modifier.focusHighlight(ButtonDefaults.textShape), colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
                 Text(stringResource(R.string.addons_project_page), style = MaterialTheme.typography.labelMedium)
             }
             Spacer(Modifier.weight(1f))
-            Button(enabled = enabled, onClick = onInstall, modifier = Modifier.heightIn(min = 36.dp),
+            Button(enabled = enabled, onClick = onInstall, modifier = Modifier.heightIn(min = 36.dp).focusHighlight(ButtonDefaults.shape),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AddonsGold, contentColor = AddonsInk,
                     disabledContainerColor = Color(0xFF514A3B), disabledContentColor = AddonsMuted)) {

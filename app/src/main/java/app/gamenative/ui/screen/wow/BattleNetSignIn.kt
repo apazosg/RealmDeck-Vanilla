@@ -27,6 +27,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.gamenative.Crypto
 import app.gamenative.R
+import app.gamenative.ui.component.ControllerModalInput
+import app.gamenative.ui.component.ControllerDialogActions
+import app.gamenative.ui.component.focusHighlight
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
 import androidx.compose.ui.platform.LocalContext
@@ -205,6 +208,7 @@ fun BattleNetCredentialDialog(
         onDismissRequest = onDismiss,
         title = { Text(context.getString(R.string.cf_wow_login_title, serverMode.label)) },
         text = {
+            ControllerModalInput(onDismiss)
             Column {
                 Text(
                     context.getString(R.string.cf_wow_saved_notice, serverMode.label,
@@ -248,13 +252,20 @@ fun BattleNetCredentialDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = email.isNotBlank() && password.isNotEmpty(),
-                onClick = { onConfirm(BattleNetSignIn.Login(email.trim(), password)) },
-                colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold),
-            ) { Text(context.getString(R.string.cf_wow_save)) }
+            ControllerDialogActions(
+                confirmButton = {
+                    TextButton(
+                        modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
+                        enabled = email.isNotBlank() && password.isNotEmpty(),
+                        onClick = { onConfirm(BattleNetSignIn.Login(email.trim(), password)) },
+                        colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold),
+                    ) { Text(context.getString(R.string.cf_wow_save)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismiss, modifier = Modifier.focusHighlight(ButtonDefaults.textShape), colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold)) { Text(context.getString(R.string.cf_wow_cancel)) }
+                },
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold)) { Text(context.getString(R.string.cf_wow_cancel)) } },
         containerColor = WowForeverDialogStyle.background,
         titleContentColor = WowForeverDialogStyle.gold,
         textContentColor = WowForeverDialogStyle.muted,

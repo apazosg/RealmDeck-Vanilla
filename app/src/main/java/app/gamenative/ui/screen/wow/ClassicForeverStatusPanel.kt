@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import app.gamenative.R
+import app.gamenative.ui.component.focusHighlight
 import kotlinx.coroutines.delay
 import app.gamenative.ui.theme.WowGold
 import app.gamenative.ui.theme.WowMuted
@@ -80,11 +82,11 @@ internal fun ClassicForeverStatusPanel(
             Text(context.getString(R.string.cf_wow_published, feed?.updated?.let(::displayDate) ?: context.getString(R.string.cf_wow_unknown)), fontSize = 10.sp, color = WowSubtle)
             Text(context.getString(R.string.cf_wow_last_checked, snapshot?.checkedAt?.let(::displayDate) ?: context.getString(R.string.cf_wow_never)), fontSize = 10.sp, color = WowSubtle)
             if (feed?.clientBuilds != null) {
-                TextButton(onClick = { showBuilds = !showBuilds }) { Text(context.getString(if (showBuilds) R.string.cf_wow_hide_builds else R.string.cf_wow_show_builds)) }
+                TextButton(onClick = { showBuilds = !showBuilds }, modifier = Modifier.focusHighlight(ButtonDefaults.textShape)) { Text(context.getString(if (showBuilds) R.string.cf_wow_hide_builds else R.string.cf_wow_show_builds)) }
                 if (showBuilds) Text(context.getString(R.string.cf_wow_announced_builds, feed.clientBuilds.joinToString()), fontSize = 11.sp, color = WowMuted)
             }
             Row {
-                TextButton(onClick = onRefresh, enabled = !refreshing) { Text(context.getString(if (refreshing) R.string.cf_wow_refreshing else R.string.cf_wow_update_status)) }
+                TextButton(onClick = onRefresh, enabled = !refreshing, modifier = Modifier.focusHighlight(ButtonDefaults.textShape)) { Text(context.getString(if (refreshing) R.string.cf_wow_refreshing else R.string.cf_wow_update_status)) }
                 Spacer(Modifier.width(8.dp))
                 Text(context.getString(if (isCurrent) R.string.cf_wow_current else if (snapshot != null) R.string.cf_wow_not_current else R.string.cf_wow_unavailable), fontSize = 10.sp, color = WowSubtle)
             }

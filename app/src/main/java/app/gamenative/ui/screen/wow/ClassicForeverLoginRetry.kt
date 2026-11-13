@@ -9,6 +9,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import androidx.compose.foundation.border
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import app.gamenative.PluviaApp
+import app.gamenative.ui.component.focusHighlight
 import app.gamenative.ui.theme.WowGold
 import app.gamenative.utils.LocaleHelper
 import com.winlator.xserver.Window
@@ -147,7 +149,7 @@ internal fun ClassicForeverLoginFlowPanel(snapshot: ClassicForeverPatchDebug.Sna
             hideAt = SystemClock.elapsedRealtime() + 120_000L
             startSavedLogin(context, snapshot)
         },
-        modifier = Modifier.size(40.dp).border(1.dp, Color(0xFFC69A48), RoundedCornerShape(5.dp)),
+        modifier = Modifier.size(40.dp).border(1.dp, Color(0xFFC69A48), RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)),
         shape = RoundedCornerShape(5.dp),
         colors = IconButtonDefaults.filledIconButtonColors(
             containerColor = Color(0xE8161A1D),
@@ -225,14 +227,14 @@ internal fun ClassicForeverLoginRetryPanel(snapshot: ClassicForeverPatchDebug.Sn
     var status by remember { mutableStateOf<String?>(null) }
     val enabled = snapshot.phase == ClassicForeverPatchDebug.Phase.PATCHED && snapshot.sessionId != null && activeTarget(context) != null
     if (snapshot.phase != ClassicForeverPatchDebug.Phase.PATCHED) ClassicForeverLoginRetry.reset()
-    Button(enabled = enabled, onClick = { expanded = !expanded }) { Text(LocaleHelper.localize("Retry saved login", "Reintentar login guardado")) }
+    Button(enabled = enabled, onClick = { expanded = !expanded }, modifier = Modifier.focusHighlight(ButtonDefaults.shape)) { Text(LocaleHelper.localize("Retry saved login", "Reintentar login guardado")) }
     if (!enabled) Text(LocaleHelper.localize("Available with the verified patch and active WoW window.", "Disponible con el parche verificado y la ventana de WoW activa."))
     if (enabled && expanded) Column {
         Text(LocaleHelper.localize("Game fields and possible dialogs are not detected. Close this overlay, select the EMPTY account field, and return here to confirm. Repeat for the password. No Tab or automatic Enter is used. Do not capture or share the screen while entering the account.", "No se detectan los campos ni posibles diálogos del juego. Cierra esta superposición, selecciona el campo de cuenta VACÍO y vuelve aquí para confirmar. Repite con la contraseña. No se usa Tab ni Enter automático. No captures ni compartas la pantalla mientras introduces la cuenta."))
-        TextButton(onClick = { status = sendCredential(context, snapshot, account = true) }) { Text(LocaleHelper.localize("Fill account (field already selected)", "Rellenar cuenta (ya seleccioné el campo)")) }
-        TextButton(onClick = { status = sendCredential(context, snapshot, account = false) }) { Text(LocaleHelper.localize("Fill password (field already selected)", "Rellenar contraseña (ya seleccioné el campo)")) }
-        TextButton(onClick = { status = submit(context, snapshot) }) { Text(LocaleHelper.localize("Submit login", "Enviar login")) }
-        TextButton(onClick = { ClassicForeverLoginRetry.reset(); status = LocaleHelper.localize("Confirmations cancelled. Clear both fields before starting again.", "Confirmaciones canceladas. Borra ambos campos antes de volver a iniciar.") }) { Text(LocaleHelper.localize("Cancel / reset", "Cancelar / reiniciar")) }
+        TextButton(onClick = { status = sendCredential(context, snapshot, account = true) }, modifier = Modifier.focusHighlight(ButtonDefaults.textShape)) { Text(LocaleHelper.localize("Fill account (field already selected)", "Rellenar cuenta (ya seleccioné el campo)")) }
+        TextButton(onClick = { status = sendCredential(context, snapshot, account = false) }, modifier = Modifier.focusHighlight(ButtonDefaults.textShape)) { Text(LocaleHelper.localize("Fill password (field already selected)", "Rellenar contraseña (ya seleccioné el campo)")) }
+        TextButton(onClick = { status = submit(context, snapshot) }, modifier = Modifier.focusHighlight(ButtonDefaults.textShape)) { Text(LocaleHelper.localize("Submit login", "Enviar login")) }
+        TextButton(onClick = { ClassicForeverLoginRetry.reset(); status = LocaleHelper.localize("Confirmations cancelled. Clear both fields before starting again.", "Confirmaciones canceladas. Borra ambos campos antes de volver a iniciar.") }, modifier = Modifier.focusHighlight(ButtonDefaults.textShape)) { Text(LocaleHelper.localize("Cancel / reset", "Cancelar / reiniciar")) }
     }
     status?.let { Text(it) }
 }

@@ -1,5 +1,9 @@
 package app.gamenative.ui.component.dialog
 
+import app.gamenative.ui.component.ControllerModalInput
+import app.gamenative.ui.component.ControllerNavigationLegend
+import app.gamenative.ui.component.ControllerNavigation
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,7 +60,9 @@ fun ShooterModeSettingsDialog(
             dismissOnClickOutside = false,
         ),
     ) {
+        ControllerModalInput(onDismiss)
         Scaffold(
+            bottomBar = { ControllerNavigationLegend() },
             modifier = Modifier.fillMaxSize(),
             containerColor = PluviaBackground,
             topBar = {
@@ -69,8 +75,10 @@ fun ShooterModeSettingsDialog(
                         )
                     },
                     navigationIcon = {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
+                        if (!ControllerNavigation.isController) {
+                            IconButton(onClick = onDismiss) {
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
+                            }
                         }
                     },
                     actions = {

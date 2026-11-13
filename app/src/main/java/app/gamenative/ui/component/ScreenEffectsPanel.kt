@@ -695,6 +695,7 @@ fun ScreenEffectsPanel(
     container: Container? = null,
 ) {
     val initialConfig = remember(renderer, container) { loadScreenEffectsConfig(container) }
+    if (isVisible) ControllerModalInput(onDismiss)
     val firstItemFocusRequester = remember { FocusRequester() }
 
     var brightness by remember(renderer, container) {
@@ -836,12 +837,14 @@ fun ScreenEffectsPanel(
                         fontWeight = FontWeight.SemiBold,
                     )
 
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = stringResource(R.string.screen_effects_close),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    if (!ControllerNavigation.isController) {
+                        IconButton(onClick = onDismiss, modifier = Modifier.focusHighlight(CircleShape)) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.screen_effects_close),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
 
@@ -852,13 +855,13 @@ fun ScreenEffectsPanel(
 
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .weight(1f)
+                        .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                         .focusGroup()
                         .onPreviewKeyEvent { keyEvent ->
                             if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
                                 when (keyEvent.nativeKeyEvent.keyCode) {
-                                    KeyEvent.KEYCODE_BUTTON_B,
                                     KeyEvent.KEYCODE_BACK -> {
                                         onDismiss()
                                         true
@@ -954,6 +957,7 @@ fun ScreenEffectsPanel(
 
                     Spacer(modifier = Modifier.height(24.dp))
                 }
+                ControllerNavigationLegend()
             }
         }
     }
@@ -1126,6 +1130,7 @@ private fun ScreenEffectAdjustmentRow(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .focusHighlight(RoundedCornerShape(10.dp))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -1136,6 +1141,7 @@ private fun ScreenEffectAdjustmentRow(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .focusHighlight(RoundedCornerShape(10.dp))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -1185,6 +1191,7 @@ private fun ScreenEffectAdjustmentButton(
                 },
                 shape = RoundedCornerShape(10.dp),
             )
+            .focusHighlight(RoundedCornerShape(10.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

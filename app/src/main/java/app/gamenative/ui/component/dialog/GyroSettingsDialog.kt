@@ -33,6 +33,9 @@ import androidx.compose.ui.window.DialogProperties
 import app.gamenative.R
 import app.gamenative.data.GyroSettings
 import app.gamenative.ui.theme.PluviaBackground
+import app.gamenative.ui.component.ControllerModalInput
+import app.gamenative.ui.component.ControllerNavigationLegend
+import app.gamenative.ui.component.ControllerNavigation
 import app.gamenative.ui.theme.settingsTileColorsAlt
 import com.alorma.compose.settings.ui.SettingsSwitch
 import kotlin.math.roundToInt
@@ -66,7 +69,9 @@ fun GyroSettingsDialog(
             dismissOnClickOutside = false,
         ),
     ) {
+        ControllerModalInput(onDismiss)
         Scaffold(
+            bottomBar = { ControllerNavigationLegend() },
             modifier = Modifier.fillMaxSize(),
             containerColor = PluviaBackground,
             topBar = {
@@ -79,8 +84,10 @@ fun GyroSettingsDialog(
                         )
                     },
                     navigationIcon = {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
+                        if (!ControllerNavigation.isController) {
+                            IconButton(onClick = onDismiss) {
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
+                            }
                         }
                     },
                     actions = {
