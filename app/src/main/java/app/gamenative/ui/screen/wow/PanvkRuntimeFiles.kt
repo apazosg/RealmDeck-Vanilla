@@ -10,7 +10,7 @@ internal object PanvkRuntimeFiles {
     private val driverDigests = mapOf(
         WowGraphicsProfile.PANVK_DRIVER to DriverDigest(34_850_936L, "62c2b3f98ca987d5ab50b6f01e2d2c1c5b3ee995fe93666aa5da9415f65c3348"),
         WowGraphicsProfile.PANVK_BETA_DRIVER to DriverDigest(31_142_504L, "5d9fdb881a66ddcd62dc06d3f6d9fe9c89b6740aaa94e3d7181d1dabab8284f9"),
-        WowGraphicsProfile.PANVK_JIMVULKAN_DRIVER to DriverDigest(18_762_536L, "6baf04f6075fe57d0dc1738039cf91d8db6ce98c9203dd9dc3d638f42c49e62a"),
+        WowGraphicsProfile.PANVK_JIMVULKAN_DRIVER to DriverDigest(18_764_056L, "80acd461bdf07f5fb99af5c7f516e272103340b6775c22dcd347a6d418c7ac0d"),
     )
     const val NO_GL_SIZE = 1_944L
     const val NO_GL_SHA256 = "36e36a7d3f1c6fffcaebe4c8ad3602fd72c974489bee469215fb9ed88c18124b"

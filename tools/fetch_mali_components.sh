@@ -21,7 +21,7 @@ fetch() {
 }
 fetch panvk-26.zip 'https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1/Mesa-PanVK-Android-v26.3.1-795ca7ff.adpkg.zip' '0c61ef0cdd5c9314715c4a0cc34a5929dbd727ce7a30545b947577e83600b900'
 fetch panvk-beta17.zip 'https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/g615-v11-csf-v0.1.0-beta.17/PanVK-Kbase-Android-g615-v11-csf-v0.1.0-beta.17-5a07217f.adpkg.zip' '5ade77270e5c51daa26979c98e31abcc30be9c70cdc79589576b5fcedc28d632'
-fetch panvk-jimvulkan.zip 'https://github.com/JimVulkan/mali-panvk/releases/download/v1.5.0/mali-panvk-27.0.0-devel-r9.zip' '04d82e2f35e4e80138f9a407ec4222e40908b32196eb7484355993e6c5fdc376'
+fetch panvk-jimvulkan.zip 'https://github.com/JimVulkan/mali-panvk/releases/download/v1.6.0/mali-panvk-27.0.0-devel-r10.zip' '7e97db4d79d81ec9461d1e0676b62a865561cb56e21c151693aa25ffbe749f1c'
 "$CLANG" -shared -fPIC -nostdlib \
     -Wl,--no-undefined -Wl,--build-id=none -Wl,-soname,libGL.so.1 \
     -o "$WORK/libGL.so.1" "$ROOT/tools/no_opengl_shim.c"
