@@ -1,6 +1,10 @@
 <resources>
     <string name="cf_launcher_settings">Settings</string>
     <string name="cf_launcher_diagnostics">Diagnostics</string>
+    <string name="cf_launcher_diagnostic_installation">Installation and login</string>
+    <string name="cf_launcher_diagnostic_environment">Environment and storage</string>
+    <string name="cf_launcher_diagnostic_versions">Versions and updates</string>
+    <string name="cf_launcher_diagnostic_error">Current error</string>
     <string name="cf_launcher_adventure">Your adventure continues</string>
     <string name="cf_launcher_ready">Client ready</string>
     <string name="cf_launcher_attention">Client needs attention</string>
@@ -43,7 +47,7 @@
     <string name="cf_launcher_storage_permission">All Files Access Permission</string>
     <string name="cf_launcher_login">%1$s Login</string>
     <string name="cf_launcher_build_gpu">Path: %1$s\nApp build: %2$s\nGPU: %3$s</string>
-    <string name="cf_launcher_client_versions">Client %1$s / %2$s%3$s</string>
+    <string name="cf_launcher_client_versions">Installed client: %1$s\nAvailable client: %2$s%3$s</string>
     <string name="cf_launcher_update_available_suffix"> (update available)</string>
     <string name="cf_launcher_cf_build_announced">Blizzard version %1$s is announced by Classic Forever; actual compatibility is not verified.</string>
     <string name="cf_launcher_cf_build_not_announced">Blizzard version %1$s is not announced by Classic Forever; possible compatibility problems.</string>

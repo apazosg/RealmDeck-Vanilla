@@ -538,7 +538,6 @@ fun WoWForeverScreen(
                 }
                 TextButton(onClick = { showAddons = true }, modifier = Modifier.height(36.dp)) { Text("ADDONS", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
                 if (classicForever) TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/mjVnZdKYX"))) }, modifier = Modifier.height(36.dp)) { Text("DISCORD", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
-                TextButton(onClick = { showSettings = true }, modifier = Modifier.height(36.dp).padding(end = 14.dp)) { Text("⚙ ${stringResource(R.string.cf_launcher_settings).uppercase()}", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) {
                 val compact = maxHeight < 560.dp || maxWidth < 760.dp
@@ -614,7 +613,11 @@ fun WoWForeverScreen(
                             if (isUpdating) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = WowGold)
                         }
                         Column(Modifier.width(quickPanelWidth).align(Alignment.Bottom)) {
-                            QuickConfiguration(panel, goldLine, resolution, context, !isLaunching) { resolution = it }
+                             OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp)) {
+                                 Icon(Icons.Default.Settings, contentDescription = null, tint = WowGold)
+                                 Spacer(Modifier.width(8.dp))
+                                 Text(stringResource(R.string.cf_launcher_settings), color = WowGold)
+                             }
                         }
                     } else {
                     Column(Modifier.width(mainPanelWidth).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
@@ -670,7 +673,11 @@ fun WoWForeverScreen(
                         errorMessage?.let { Text(it, color = WowError, fontSize = 11.sp) }
                     }
                         Column(Modifier.width(quickPanelWidth)) {
-                            QuickConfiguration(panel, goldLine, resolution, context, !isLaunching) { resolution = it }
+                             OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp)) {
+                                 Icon(Icons.Default.Settings, contentDescription = null, tint = WowGold)
+                                 Spacer(Modifier.width(8.dp))
+                                 Text(stringResource(R.string.cf_launcher_settings), color = WowGold)
+                             }
                         }
                     }
                 }
@@ -697,31 +704,17 @@ fun WoWForeverScreen(
             val gameSettings: @Composable ColumnScope.() -> Unit = {
                 Text(stringResource(R.string.cf_launcher_graphics_driver), color = WowGold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 if (gpu.mali) {
-                    var showDrivers by remember { mutableStateOf(false) }
-                    Box(Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = { showDrivers = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = RoundedCornerShape(5.dp)) {
-                            Icon(Icons.Default.Settings, contentDescription = null, tint = WowGold)
-                            Spacer(Modifier.width(10.dp))
-                            Text(stringResource(R.string.cf_launcher_panvk_version, panvkVersion.label), Modifier.weight(1f), color = WowGold, fontSize = 14.sp)
-                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = WowGold)
-                        }
-                        DropdownMenu(expanded = showDrivers, onDismissRequest = { showDrivers = false }) {
-                            WowGraphicsProfile.PANVK_VERSIONS.sortedByDescending { it.releaseDate }.forEach { version ->
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.cf_launcher_panvk_details, version.label, version.releaseDate, version.mesaVersion)) },
-                                    trailingIcon = { if (version == panvkVersion) Icon(Icons.Default.Check, contentDescription = null, tint = WowGold) },
-                                    onClick = {
-                                        showDrivers = false
-                                        panvkVersion = version
-                                        context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putString("panvk_driver", version.driver).apply()
-                                    },
-                                )
-                            }
-                        }
+                    OptionMenu(stringResource(R.string.cf_launcher_panvk_version, panvkVersion.label), Icons.Default.Settings, WowGraphicsProfile.PANVK_VERSIONS.sortedByDescending { it.releaseDate }, panvkVersion, { context.getString(R.string.cf_launcher_panvk_details, it.label, it.releaseDate, it.mesaVersion) }, true) {
+                        panvkVersion = it
+                        context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putString("panvk_driver", it.driver).apply()
                     }
                     Text(stringResource(R.string.cf_launcher_panvk_order), color = WowMuted, fontSize = 10.sp)
                 } else {
                     Text("Adreno / Turnip", color = Color.White, fontSize = 14.sp)
+                }
+                OptionMenu(stringResource(R.string.cf_launcher_resolution, resolution.label), Icons.Default.AspectRatio, RenderResolution.entries, resolution, { it.label }, !isLaunching) {
+                    RenderResolution.save(context, it)
+                    resolution = it
                 }
                 OptionMenu(stringResource(R.string.cf_launcher_region, region.localizedLabel(context)), Icons.Default.Public, GameRegion.entries, region, { it.localizedLabel(context) }, !isLaunching) { GameRegion.save(context, it); region = it }
                 Text(stringResource(R.string.cf_launcher_camera_distance), color = WowGold)
@@ -770,21 +763,37 @@ fun WoWForeverScreen(
     }
 
     if (showDiagnostics) AlertDialog(modifier = Modifier.frameBorder(), onDismissRequest = { showDiagnostics = false }, title = { Text(stringResource(R.string.cf_launcher_diagnostic_title), color = WowGold) }, text = {
-        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            errorMessage?.let { error ->
+                DiagnosticSection(stringResource(R.string.cf_launcher_diagnostic_error)) {
+                    Text(error, color = WowError, fontSize = 12.sp, lineHeight = 17.sp)
+                }
+            }
+            DiagnosticSection(stringResource(R.string.cf_launcher_diagnostic_installation)) {
+                CheckItem(if (files.exeExists) context.getString(R.string.cf_launcher_arm64_binary, EXE_NAME) else context.getString(R.string.cf_launcher_arm64_play), files.exeExists)
+                CheckItem(stringResource(R.string.cf_launcher_game_assets), files.dataExists)
+                CheckItem(stringResource(R.string.cf_launcher_install_info, BUILD_INFO), files.hasForever)
+                CheckItem(stringResource(R.string.cf_launcher_storage_permission), files.hasStorageAccess)
+                CheckItem(stringResource(R.string.cf_launcher_login, serverMode.label), hasSavedLogin)
+                if (files.needsInstall && files.hasStorageAccess) InstallCard(files.isLegacyBeta, gamePath, GamePath.freeSpaceBytes(gamePath), !isUpdating && !isLaunching) { folderPicker.launch(null) }
+            }
+            DiagnosticSection(stringResource(R.string.cf_launcher_diagnostic_environment)) {
+                Text(stringResource(R.string.cf_launcher_build_gpu, gamePath, BuildConfig.VERSION_NAME, gpu.edition), color = Color.White, fontSize = 12.sp, lineHeight = 18.sp)
+                gameFilesSize?.let { Text(stringResource(R.string.cf_launcher_space_used, Formatter.formatFileSize(context, it)), color = Color.White, fontSize = 12.sp) }
+            }
+            if (versionStatus != null || appUpdate != null) {
+                DiagnosticSection(stringResource(R.string.cf_launcher_diagnostic_versions)) {
+                    versionStatus?.let {
+                        Text(stringResource(R.string.cf_launcher_client_versions, it.localVersion, it.remoteVersion, if (it.isOutdated) context.getString(R.string.cf_launcher_update_available_suffix) else ""), color = Color.White, fontSize = 12.sp, lineHeight = 17.sp)
+                    }
+                    if (versionStatus?.isOutdated == true && !files.needsInstall) TextButton(onClick = ::performUpdate, enabled = canPlay) { Text(stringResource(R.string.cf_launcher_update_client), color = WowGold) }
+                    appUpdate?.let {
+                        Text(stringResource(R.string.cf_launcher_app_update_available, it.version), color = WowGold, fontSize = 12.sp)
+                        TextButton(onClick = { showAppUpdateDialog = true }) { Text(stringResource(R.string.cf_launcher_update_app), color = WowGold) }
+                    }
+                }
+            }
             if (classicForever) ClassicForeverStatusPanel(classicStatus, classicLocalBuild, isRefreshingClassicStatus, ::refreshClassicStatus)
-            CheckItem(if (files.exeExists) context.getString(R.string.cf_launcher_arm64_binary, EXE_NAME) else context.getString(R.string.cf_launcher_arm64_play), files.exeExists)
-            CheckItem(stringResource(R.string.cf_launcher_game_assets), files.dataExists)
-            CheckItem(stringResource(R.string.cf_launcher_install_info, BUILD_INFO), files.hasForever)
-            CheckItem(stringResource(R.string.cf_launcher_storage_permission), files.hasStorageAccess)
-            CheckItem(stringResource(R.string.cf_launcher_login, serverMode.label), hasSavedLogin)
-             Text(stringResource(R.string.cf_launcher_build_gpu, gamePath, BuildConfig.VERSION_NAME, gpu.edition), color = Color.White, fontSize = 12.sp)
-             gameFilesSize?.let { Text(stringResource(R.string.cf_launcher_space_used, Formatter.formatFileSize(context, it)), color = Color.White, fontSize = 12.sp) }
-            versionStatus?.let { Text(stringResource(R.string.cf_launcher_client_versions, it.localVersion, it.remoteVersion, if (it.isOutdated) context.getString(R.string.cf_launcher_update_available_suffix) else ""), color = Color.White) }
-            appUpdate?.let { Text(stringResource(R.string.cf_launcher_app_update_available, it.version), color = WowGold) }
-            if (files.needsInstall && files.hasStorageAccess) InstallCard(files.isLegacyBeta, gamePath, GamePath.freeSpaceBytes(gamePath), !isUpdating && !isLaunching) { folderPicker.launch(null) }
-            if (versionStatus?.isOutdated == true && !files.needsInstall) TextButton(onClick = ::performUpdate, enabled = canPlay) { Text(stringResource(R.string.cf_launcher_update_client), color = WowGold) }
-            appUpdate?.let { TextButton(onClick = { showAppUpdateDialog = true }) { Text(stringResource(R.string.cf_launcher_update_app), color = WowGold) } }
-            errorMessage?.let { Text(it, color = WowError) }
         }
     }, confirmButton = { TextButton(onClick = { showDiagnostics = false }, colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold)) { Text(stringResource(R.string.cf_launcher_close)) } }, containerColor = WowForeverDialogStyle.background, titleContentColor = WowForeverDialogStyle.gold, textContentColor = WowForeverDialogStyle.muted, shape = WowForeverDialogStyle.shape)
 
@@ -1118,28 +1127,6 @@ object GamePath {
 }
 
 @Composable
-private fun QuickConfiguration(
-    panel: Color,
-    goldLine: Color,
-    resolution: RenderResolution,
-    context: Context,
-    enabled: Boolean,
-    onResolutionChanged: (RenderResolution) -> Unit,
-) {
-    Column(
-        Modifier.fillMaxWidth().border(1.dp, goldLine, RoundedCornerShape(5.dp)).background(panel).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(stringResource(R.string.cf_launcher_quick_config), color = WowGold, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
-        HorizontalDivider(color = goldLine)
-        OptionMenu(stringResource(R.string.cf_launcher_resolution, resolution.label), Icons.Default.AspectRatio, RenderResolution.entries, resolution, { it.label }, enabled) {
-            RenderResolution.save(context, it)
-            onResolutionChanged(it)
-        }
-    }
-}
-
-@Composable
 private fun InstallCard(isUpgrade: Boolean, gamePath: String, freeSpaceBytes: Long, enabled: Boolean, onChangeLocation: () -> Unit) {
     Card(
         modifier = Modifier
@@ -1223,8 +1210,13 @@ private fun <T> OptionMenu(
     onSelect: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Box {
-        LinkButton(text, icon, enabled) { expanded = true }
+    Box(Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { expanded = true }, enabled = enabled, modifier = Modifier.fillMaxWidth().height(40.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), shape = RoundedCornerShape(5.dp)) {
+            Icon(icon, contentDescription = null, tint = WowGold, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(text, Modifier.weight(1f), color = WowGold, fontSize = 12.sp)
+            Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = WowGold, modifier = Modifier.size(18.dp))
+        }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
                 DropdownMenuItem(
@@ -1237,6 +1229,20 @@ private fun <T> OptionMenu(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DiagnosticSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .border(1.dp, WowForeverDialogStyle.border, WowForeverDialogStyle.shape)
+            .background(WowForeverDialogStyle.panel, WowForeverDialogStyle.shape)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SectionTitle(title, WowGold)
+        content()
     }
 }
 
