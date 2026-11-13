@@ -1,5 +1,6 @@
 ﻿<resources>
     <string name="controller_legend_navigate">Navegar</string>
+    <string name="controller_keyboard_space">Espacio</string>
     <string name="controller_legend_select">Seleccionar</string>
     <string name="controller_legend_back">Volver</string>
     <string name="app_name">Classic Forever</string>

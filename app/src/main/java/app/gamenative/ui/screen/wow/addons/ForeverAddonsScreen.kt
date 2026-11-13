@@ -6,6 +6,8 @@ import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
 import app.gamenative.ui.component.ControllerModalInput
 import app.gamenative.ui.component.ControllerNavigationLegend
 import app.gamenative.ui.component.ControllerNavigation
+import app.gamenative.ui.component.controllerTextInput
+import app.gamenative.ui.component.NoExtractOutlinedTextField as OutlinedTextField
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,7 +33,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -203,8 +204,10 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                         }
                         OutlinedTextField(value = query, onValueChange = { query = it.take(100) },
                             placeholder = { Text(stringResource(R.string.addons_query), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            singleLine = true, enabled = !busy, modifier = Modifier.weight(1f).height(54.dp),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                             singleLine = true, enabled = !busy, modifier = Modifier.weight(1f).height(54.dp)
+                                 .controllerTextInput(query, { query = it.take(100) }, onDone = { submitSearch() }),
+                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search,
+                                 showKeyboardOnFocus = !ControllerNavigation.isController),
                             keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = AddonsGold, unfocusedBorderColor = Color(0xFF625A49),

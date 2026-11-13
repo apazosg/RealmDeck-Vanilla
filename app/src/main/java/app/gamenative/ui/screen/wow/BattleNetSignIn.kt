@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +28,9 @@ import app.gamenative.Crypto
 import app.gamenative.R
 import app.gamenative.ui.component.ControllerModalInput
 import app.gamenative.ui.component.ControllerDialogActions
+import app.gamenative.ui.component.ControllerNavigation
+import app.gamenative.ui.component.controllerTextInput
+import app.gamenative.ui.component.NoExtractOutlinedTextField as OutlinedTextField
 import app.gamenative.ui.component.focusHighlight
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
@@ -201,7 +203,7 @@ fun BattleNetCredentialDialog(
     LaunchedEffect(Unit) {
         delay(DIALOG_SETTLE_MS)
         emailFocus.requestFocus()
-        keyboard?.show()
+        if (!ControllerNavigation.isController) keyboard?.show()
     }
     AlertDialog(
         modifier = Modifier.frameBorder(),
@@ -220,7 +222,7 @@ fun BattleNetCredentialDialog(
                     onValueChange = { email = it },
                     label = { Text(context.getString(if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) R.string.cf_wow_username_email else R.string.cf_wow_email)) },
                     singleLine = true,
-                    modifier = Modifier.focusRequester(emailFocus),
+                    modifier = Modifier.focusRequester(emailFocus).controllerTextInput(email, { email = it }),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = WowForeverDialogStyle.gold,
                         unfocusedBorderColor = WowForeverDialogStyle.border,
@@ -231,6 +233,7 @@ fun BattleNetCredentialDialog(
                     ),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) KeyboardType.Text else KeyboardType.Email,
+                        showKeyboardOnFocus = !ControllerNavigation.isController,
                     ),
                 )
                 OutlinedTextField(
@@ -238,8 +241,10 @@ fun BattleNetCredentialDialog(
                     onValueChange = { password = it },
                     label = { Text(context.getString(R.string.cf_wow_password)) },
                     singleLine = true,
+                    modifier = Modifier.controllerTextInput(password, { password = it }, password = true),
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password,
+                        showKeyboardOnFocus = !ControllerNavigation.isController),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = WowForeverDialogStyle.gold,
                         unfocusedBorderColor = WowForeverDialogStyle.border,
