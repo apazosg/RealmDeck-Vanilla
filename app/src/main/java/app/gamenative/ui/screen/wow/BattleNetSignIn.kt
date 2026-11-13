@@ -220,6 +220,7 @@ fun BattleNetCredentialDialog(
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
+                    readOnly = ControllerNavigation.isController,
                     label = { Text(context.getString(if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) R.string.cf_wow_username_email else R.string.cf_wow_email)) },
                     singleLine = true,
                     modifier = Modifier.focusRequester(emailFocus).controllerTextInput(email, { email = it }),
@@ -239,6 +240,7 @@ fun BattleNetCredentialDialog(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
+                    readOnly = ControllerNavigation.isController,
                     label = { Text(context.getString(R.string.cf_wow_password)) },
                     singleLine = true,
                     modifier = Modifier.controllerTextInput(password, { password = it }, password = true),

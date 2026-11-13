@@ -203,6 +203,7 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                                 )) { Text(stringResource(label), style = MaterialTheme.typography.labelSmall, maxLines = 1) }
                         }
                         OutlinedTextField(value = query, onValueChange = { query = it.take(100) },
+                             readOnly = ControllerNavigation.isController,
                             placeholder = { Text(stringResource(R.string.addons_query), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                              singleLine = true, enabled = !busy, modifier = Modifier.weight(1f).height(54.dp)
                                  .controllerTextInput(query, { query = it.take(100) }, onDone = { submitSearch() }),
