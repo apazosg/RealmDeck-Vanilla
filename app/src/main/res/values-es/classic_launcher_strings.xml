@@ -20,6 +20,8 @@
     <string name="cf_launcher_americas">Américas</string><string name="cf_launcher_europe">Europa</string><string name="cf_launcher_korea">Corea</string><string name="cf_launcher_taiwan">Taiwán</string><string name="cf_launcher_arm64_binary">Binario ARM64 (%1$s)</string>
     <string name="cf_launcher_unsafe_contract_path">La ruta del contrato de Classic Forever no es segura.</string>
     <string name="cf_launcher_phase_result">resultado %1$s: %2$s; error=%3$s; bytes leídos=%4$s; errores de lectura=%5$s; completo=%6$s</string><string name="cf_launcher_process_discovery">búsqueda de proceso: %1$s</string><string name="cf_launcher_scan_start">INICIO de búsqueda del proceso #%1$d tras la solicitud de escaneo +%2$d ms</string><string name="cf_launcher_inspect_start">INICIO de inspección #%1$d tras la solicitud de escaneo +%2$d ms</string><string name="cf_launcher_apply_start">INICIO de aplicación #%1$d tras la solicitud de escaneo +%2$d ms</string>
+    <string name="cf_launcher_graphics_driver">Controlador gráfico</string>
+    <string name="cf_launcher_cf_installed_build_not_announced">Aviso: la versión instalada %1$s no figura como soportada por Classic Forever. El juego podría no funcionar.</string>
     <string name="cf_launcher_panvk_version">Versión de PanVK: %1$s</string>
     <string name="cf_launcher_panvk_details">%1$s · %2$s\nMesa %3$s</string>
     <string name="cf_launcher_panvk_order">Publicación más reciente primero; más reciente no implica mayor compatibilidad.</string>

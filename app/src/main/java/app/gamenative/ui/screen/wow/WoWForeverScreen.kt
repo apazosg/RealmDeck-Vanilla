@@ -23,12 +23,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
@@ -464,7 +464,9 @@ fun WoWForeverScreen(
             checkFiles()
             versionStatus = target.copy(isOutdated = false, localVersion = target.remoteVersion)
             if (classicForever) refreshClassicStatus()
-            launchGame()
+            val unsupportedClassicBuild = classicForever && classicStatus?.isCurrent() == true &&
+                classicStatus?.feed?.buildAdmission(target.remoteVersion) == BuildAdmission.NOT_ANNOUNCED
+            if (!unsupportedClassicBuild) launchGame()
         }
     }
 
@@ -512,12 +514,30 @@ fun WoWForeverScreen(
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().height(40.dp).background(Color(0xE8101215)), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).padding(start = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Shield, contentDescription = null, tint = WowGold, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("CLASSIC FOREVER", color = WowGold, fontSize = 16.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                    var showServers by remember { mutableStateOf(false) }
+                    Box {
+                        OutlinedButton(onClick = { showServers = true }, enabled = !isLaunching && !isUpdating, modifier = Modifier.height(36.dp), contentPadding = PaddingValues(horizontal = 10.dp), shape = RoundedCornerShape(5.dp)) {
+                            Text(stringResource(R.string.cf_launcher_server, if (classicForever) stringResource(R.string.cf_launcher_classic_forever) else stringResource(R.string.cf_launcher_official)), color = WowGold, fontSize = 12.sp, maxLines = 1)
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = WowGold)
+                        }
+                        DropdownMenu(expanded = showServers, onDismissRequest = { showServers = false }) {
+                            BattleNetSignIn.ServerMode.entries.forEach { mode ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(if (mode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) R.string.cf_launcher_classic_forever else R.string.cf_launcher_official)) },
+                                    trailingIcon = { if (serverMode == mode) Icon(Icons.Default.Check, contentDescription = null, tint = WowGold) },
+                                    onClick = {
+                                        showServers = false
+                                        classicForever = mode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER
+                                        context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putBoolean("classic_forever", classicForever).apply()
+                                        hasSavedLogin = BattleNetSignIn.load(context, mode) != null
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
                 TextButton(onClick = { showAddons = true }, modifier = Modifier.height(36.dp)) { Text("ADDONS", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
-                TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/mjVnZdKYX"))) }, modifier = Modifier.height(36.dp)) { Text("DISCORD", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
+                if (classicForever) TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/mjVnZdKYX"))) }, modifier = Modifier.height(36.dp)) { Text("DISCORD", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
                 TextButton(onClick = { showSettings = true }, modifier = Modifier.height(36.dp).padding(end = 14.dp)) { Text("⚙ ${stringResource(R.string.cf_launcher_settings).uppercase()}", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) {
@@ -557,10 +577,10 @@ fun WoWForeverScreen(
                             }
                             Spacer(Modifier.height(6.dp))
                             Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Button(onClick = { when { !files.hasStorageAccess -> StorageUtils.requestManageExternalStoragePermission(context); files.needsInstall -> performInstall(); versionStatus?.isOutdated == true -> performUpdate(); else -> launchGame() } }, enabled = !isLaunching && !isUpdating && (!files.hasStorageAccess || files.needsInstall || !files.isWrongGame), modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = WowBronze), shape = RoundedCornerShape(5.dp)) {
+                                Button(onClick = { when { !files.hasStorageAccess -> StorageUtils.requestManageExternalStoragePermission(context); files.needsInstall -> performInstall(); else -> launchGame() } }, enabled = !isLaunching && !isUpdating && (!files.hasStorageAccess || files.needsInstall || !files.isWrongGame), modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = WowBronze), shape = RoundedCornerShape(5.dp)) {
                                     Icon(if (files.needsInstall) Icons.Default.Download else Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(5.dp))
-                                    Text(stringResource(when { !files.hasStorageAccess -> R.string.cf_launcher_allow_files; files.needsInstall -> if (files.isLegacyBeta) R.string.cf_launcher_update_client else R.string.cf_launcher_install_game; versionStatus?.isOutdated == true -> R.string.cf_launcher_update_game; else -> R.string.cf_launcher_play }), fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 11.sp)
+                                    Text(stringResource(when { !files.hasStorageAccess -> R.string.cf_launcher_allow_files; files.needsInstall -> if (files.isLegacyBeta) R.string.cf_launcher_update_client else R.string.cf_launcher_install_game; else -> R.string.cf_launcher_play }), fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 11.sp)
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.width(122.dp).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), shape = RoundedCornerShape(5.dp)) { Text(stringResource(R.string.cf_launcher_game_files), color = WowGold, fontSize = 10.sp, maxLines = 1) }
@@ -575,8 +595,8 @@ fun WoWForeverScreen(
                                 }
                             }
                             if (versionStatus?.isOutdated == true && !files.needsInstall) {
-                                TextButton(onClick = ::launchGame, enabled = canPlay, modifier = Modifier.fillMaxWidth().height(30.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                                    Text(stringResource(if (classicForever) R.string.cf_launcher_play_current else R.string.cf_launcher_launch_without_update), color = WowGold, fontSize = 10.sp)
+                                TextButton(onClick = ::performUpdate, enabled = canPlay, modifier = Modifier.fillMaxWidth().height(30.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                    Text(stringResource(R.string.cf_launcher_update_game), color = WowGold, fontSize = 10.sp)
                                 }
                             }
                             appUpdate?.let { update ->
@@ -587,6 +607,7 @@ fun WoWForeverScreen(
                             if (classicForever && versionStatus?.isOutdated == true) {
                                 ClassicForeverRemoteBuildNotice(versionStatus?.remoteVersion, classicStatus, statusClock)
                             }
+                            if (classicForever) ClassicForeverInstalledBuildNotice(classicLocalBuild, classicStatus, statusClock)
                              Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
                                  Text(stringResource(R.string.cf_launcher_server, serverMode.label), Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp, maxLines = 1)
                              }
@@ -624,22 +645,23 @@ fun WoWForeverScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Button(onClick = { when { !files.hasStorageAccess -> StorageUtils.requestManageExternalStoragePermission(context); files.needsInstall -> performInstall(); versionStatus?.isOutdated == true -> performUpdate(); else -> launchGame() } }, enabled = !isLaunching && !isUpdating && (!files.hasStorageAccess || files.needsInstall || !files.isWrongGame), modifier = Modifier.weight(1f).height(40.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = WowBronze), shape = RoundedCornerShape(5.dp)) {
+                            Button(onClick = { when { !files.hasStorageAccess -> StorageUtils.requestManageExternalStoragePermission(context); files.needsInstall -> performInstall(); else -> launchGame() } }, enabled = !isLaunching && !isUpdating && (!files.hasStorageAccess || files.needsInstall || !files.isWrongGame), modifier = Modifier.weight(1f).height(40.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = WowBronze), shape = RoundedCornerShape(5.dp)) {
                                 Icon(if (files.needsInstall) Icons.Default.Download else Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (isLaunching) statusText else stringResource(when { isUpdating -> R.string.cf_launcher_updating; !files.hasStorageAccess -> R.string.cf_launcher_allow_files; files.needsInstall -> if (files.isLegacyBeta) R.string.cf_launcher_update_client else R.string.cf_launcher_install_game; versionStatus?.isOutdated == true -> R.string.cf_launcher_update_game; else -> R.string.cf_launcher_play }), fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 11.sp)
+                                Text(if (isLaunching) statusText else stringResource(when { isUpdating -> R.string.cf_launcher_updating; !files.hasStorageAccess -> R.string.cf_launcher_allow_files; files.needsInstall -> if (files.isLegacyBeta) R.string.cf_launcher_update_client else R.string.cf_launcher_install_game; else -> R.string.cf_launcher_play }), fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 11.sp)
                             }
                             Spacer(Modifier.width(8.dp))
                              OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.width(122.dp).height(40.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), shape = RoundedCornerShape(5.dp)) { Text(stringResource(R.string.cf_launcher_game_files), color = WowGold, fontSize = 10.sp) }
                         }
                         if (versionStatus?.isOutdated == true && !files.needsInstall) {
-                            TextButton(onClick = ::launchGame, enabled = canPlay, modifier = Modifier.height(30.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                                Text(stringResource(if (classicForever) R.string.cf_launcher_play_current else R.string.cf_launcher_launch_without_update), color = WowGold, fontSize = 10.sp)
+                            TextButton(onClick = ::performUpdate, enabled = canPlay, modifier = Modifier.height(30.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                Text(stringResource(R.string.cf_launcher_update_game), color = WowGold, fontSize = 10.sp)
                             }
                         }
                         if (classicForever && versionStatus?.isOutdated == true) {
                             ClassicForeverRemoteBuildNotice(versionStatus?.remoteVersion, classicStatus, statusClock)
                         }
+                        if (classicForever) ClassicForeverInstalledBuildNotice(classicLocalBuild, classicStatus, statusClock)
                          Row(verticalAlignment = Alignment.CenterVertically) {
                              Text(stringResource(R.string.cf_launcher_selected, serverMode.label), color = Color(0xFFE9DCC6), fontSize = 10.sp)
                          }
@@ -673,12 +695,33 @@ fun WoWForeverScreen(
         ) {
             val twoColumns = maxWidth >= 600.dp
             val gameSettings: @Composable ColumnScope.() -> Unit = {
-                Text(stringResource(R.string.cf_launcher_server_title), color = WowGold)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(classicForever, enabled = !isLaunching && !isUpdating, onClick = { classicForever = true; context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putBoolean("classic_forever", true).apply(); hasSavedLogin = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.CLASSIC_FOREVER) != null }, colors = RadioButtonDefaults.colors(selectedColor = WowGold, unselectedColor = WowMuted))
-                    Text(stringResource(R.string.cf_launcher_classic_forever), color = Color.White)
-                    RadioButton(!classicForever, enabled = !isLaunching && !isUpdating, onClick = { classicForever = false; context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putBoolean("classic_forever", false).apply(); hasSavedLogin = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.OFFICIAL) != null }, colors = RadioButtonDefaults.colors(selectedColor = WowGold, unselectedColor = WowMuted))
-                    Text(stringResource(R.string.cf_launcher_official), color = Color.White)
+                Text(stringResource(R.string.cf_launcher_graphics_driver), color = WowGold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                if (gpu.mali) {
+                    var showDrivers by remember { mutableStateOf(false) }
+                    Box(Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { showDrivers = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = RoundedCornerShape(5.dp)) {
+                            Icon(Icons.Default.Settings, contentDescription = null, tint = WowGold)
+                            Spacer(Modifier.width(10.dp))
+                            Text(stringResource(R.string.cf_launcher_panvk_version, panvkVersion.label), Modifier.weight(1f), color = WowGold, fontSize = 14.sp)
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = WowGold)
+                        }
+                        DropdownMenu(expanded = showDrivers, onDismissRequest = { showDrivers = false }) {
+                            WowGraphicsProfile.PANVK_VERSIONS.sortedByDescending { it.releaseDate }.forEach { version ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.cf_launcher_panvk_details, version.label, version.releaseDate, version.mesaVersion)) },
+                                    trailingIcon = { if (version == panvkVersion) Icon(Icons.Default.Check, contentDescription = null, tint = WowGold) },
+                                    onClick = {
+                                        showDrivers = false
+                                        panvkVersion = version
+                                        context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putString("panvk_driver", version.driver).apply()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Text(stringResource(R.string.cf_launcher_panvk_order), color = WowMuted, fontSize = 10.sp)
+                } else {
+                    Text("Adreno / Turnip", color = Color.White, fontSize = 14.sp)
                 }
                 OptionMenu(stringResource(R.string.cf_launcher_region, region.localizedLabel(context)), Icons.Default.Public, GameRegion.entries, region, { it.localizedLabel(context) }, !isLaunching) { GameRegion.save(context, it); region = it }
                 Text(stringResource(R.string.cf_launcher_camera_distance), color = WowGold)
@@ -688,13 +731,6 @@ fun WoWForeverScreen(
                 }
                 Slider(value = cameraZoom, onValueChange = { cameraZoom = it; prefs(context).edit().putFloat("camera_zoom", it).apply() }, valueRange = 1f..1.5f, steps = 4, enabled = !isLaunching, colors = SliderDefaults.colors(thumbColor = WowGold, activeTrackColor = WowGold, inactiveTrackColor = WowBronze))
                 Text(stringResource(R.string.cf_launcher_camera_distance_value, String.format(java.util.Locale.ROOT, "%.1f", cameraZoom)), color = Color.White, fontSize = 12.sp)
-                if (gpu.mali) {
-                    OptionMenu(stringResource(R.string.cf_launcher_panvk_version, panvkVersion.label), Icons.Default.Settings, WowGraphicsProfile.PANVK_VERSIONS.sortedByDescending { it.releaseDate }, panvkVersion, { context.getString(R.string.cf_launcher_panvk_details, it.label, it.releaseDate, it.mesaVersion) }, true) {
-                        panvkVersion = it
-                        context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putString("panvk_driver", it.driver).apply()
-                    }
-                    Text(stringResource(R.string.cf_launcher_panvk_order), color = WowMuted, fontSize = 10.sp)
-                }
             }
             val appSettings: @Composable ColumnScope.() -> Unit = {
                 Text(stringResource(R.string.cf_launcher_path, gamePath), color = Color.White, fontSize = 12.sp)
@@ -1529,6 +1565,20 @@ internal class ClassicForeverScanActivation {
     }
 
     fun awaitWake(timeoutMillis: Long): Boolean = wake.await(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
+}
+
+@Composable
+private fun ClassicForeverInstalledBuildNotice(
+    localBuild: String?,
+    snapshot: ClassicForeverStatusSnapshot?,
+    now: Long,
+) {
+    if (snapshot?.isCurrent(now) != true || snapshot.feed.buildAdmission(localBuild) != BuildAdmission.NOT_ANNOUNCED) return
+    Row(Modifier.fillMaxWidth().border(1.dp, WowGold, RoundedCornerShape(5.dp)).background(Color(0xE8101215)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.Warning, contentDescription = null, tint = WowGold, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.cf_launcher_cf_installed_build_not_announced, localBuild.orEmpty()), color = WowGold, fontSize = 12.sp, lineHeight = 15.sp)
+    }
 }
 
 @Composable
