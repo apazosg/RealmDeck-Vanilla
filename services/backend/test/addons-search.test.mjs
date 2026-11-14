@@ -25,7 +25,7 @@ function unexpectedFetch() {
   throw new Error("Unexpected upstream request");
 }
 
-test("search trims and encodes query, filters distribution and preserves pagination", async () => {
+test("search trims and encodes query, reports install availability and preserves pagination", async () => {
   const result = await invoke({ method: "GET", query: { query: "  bags & bank  ", index: "20" } }, () => Response.json({
     data: [
       { id: 1, name: "Allowed", allowModDistribution: true },
@@ -35,7 +35,10 @@ test("search trims and encodes query, filters distribution and preserves paginat
   }));
   assert.equal(result.code, 200);
   assert.deepEqual(result.body, {
-    projects: [{ id: 1, name: "Allowed", summary: "", authors: [], websiteUrl: "", downloadCount: null, updatedAt: null, rating: null }],
+    projects: [
+      { id: 1, name: "Allowed", summary: "", authors: [], websiteUrl: "", canAutoInstall: true, downloadCount: null, updatedAt: null, rating: null },
+      { id: 2, name: "Not distributed", summary: "", authors: [], websiteUrl: "", canAutoInstall: false, downloadCount: null, updatedAt: null, rating: null },
+    ],
     index: 20,
     nextIndex: 22,
   });

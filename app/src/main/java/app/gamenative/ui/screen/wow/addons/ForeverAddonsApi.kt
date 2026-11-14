@@ -21,6 +21,7 @@ internal object ForeverAddonsApi {
     data class Project(
         val id: Long, val name: String, val summary: String, val authors: List<String>, val websiteUrl: String,
         val downloadCount: Long? = null, val updatedAt: String? = null, val rating: Double? = null,
+        val canAutoInstall: Boolean = true,
     )
     data class Search(val projects: List<Project>, val index: Int, val nextIndex: Int?)
     data class Dependency(val projectId: Long, val name: String)
@@ -83,7 +84,8 @@ internal object ForeverAddonsApi {
                 (0 until minOf(authors.length(), 10)).map { authors.getString(it).take(100) }, link,
                 item.optLongOrNull("downloadCount")?.takeIf { it >= 0 },
                 item.optStringOrNull("updatedAt")?.takeIf(::isParseableDate),
-                item.optDoubleOrNull("rating")?.takeIf { it >= 0.0 && it.isFinite() })
+                item.optDoubleOrNull("rating")?.takeIf { it >= 0.0 && it.isFinite() },
+                item.optBoolean("canAutoInstall", true))
         }, result.getInt("index"), if (result.isNull("nextIndex")) null else result.getInt("nextIndex").also {
             if (it <= index || it > 10_000) throw ApiException("invalid-response")
         })

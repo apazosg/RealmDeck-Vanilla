@@ -314,6 +314,8 @@ private fun ProjectRow(project: ForeverAddonsApi.Project, enabled: Boolean, onIn
         if (project.summary.isNotBlank()) Text(project.summary, style = MaterialTheme.typography.bodySmall, maxLines = 2,
             overflow = TextOverflow.Ellipsis, color = Color(0xFFE8DFC9))
         ProjectStats(project.downloadCount, project.updatedAt, project.rating)
+        if (!project.canAutoInstall) Text(stringResource(R.string.addons_manual_download_help),
+            style = MaterialTheme.typography.bodySmall, color = AddonsMuted)
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(enabled = project.websiteUrl.isNotBlank(), onClick = onLink,
                 modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
@@ -321,11 +323,19 @@ private fun ProjectRow(project: ForeverAddonsApi.Project, enabled: Boolean, onIn
                 Text(stringResource(R.string.addons_project_page), style = MaterialTheme.typography.labelMedium)
             }
             Spacer(Modifier.weight(1f))
-            Button(enabled = enabled, onClick = onInstall, modifier = Modifier.heightIn(min = 36.dp).focusHighlight(ButtonDefaults.shape),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AddonsGold, contentColor = AddonsInk,
-                    disabledContainerColor = Color(0xFF514A3B), disabledContentColor = AddonsMuted)) {
-                Text(stringResource(R.string.addons_install))
+            if (project.canAutoInstall) {
+                Button(enabled = enabled, onClick = onInstall, modifier = Modifier.heightIn(min = 36.dp).focusHighlight(ButtonDefaults.shape),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AddonsGold, contentColor = AddonsInk,
+                        disabledContainerColor = Color(0xFF514A3B), disabledContentColor = AddonsMuted)) {
+                    Text(stringResource(R.string.addons_install))
+                }
+            } else {
+                TextButton(enabled = project.websiteUrl.isNotBlank(), onClick = onLink,
+                    modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
+                    colors = ButtonDefaults.textButtonColors(contentColor = AddonsGold)) {
+                    Text(stringResource(R.string.addons_download_curseforge), style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }

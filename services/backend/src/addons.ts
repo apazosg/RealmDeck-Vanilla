@@ -30,6 +30,7 @@ interface ServiceOptions { apiKey?: string; fetcher?: Fetcher; }
 interface Mod {
   id: number; name: string; summary?: string; authors?: { name?: string }[]; links?: { websiteUrl?: string };
   downloadCount?: unknown; dateModified?: unknown; rating?: unknown;
+  isAvailable?: boolean; allowModDistribution?: boolean;
 }
 interface CfFile {
   id: number; modId: number; displayName?: string; fileName?: string; fileLength?: number;
@@ -333,11 +334,11 @@ export async function routeAddonSearch(req: AddonRequest, res: AddonResponse, op
         !Number.isSafeInteger(pagination.totalCount) || pagination.totalCount! < 0 || pagination.totalCount! < pagination.resultCount!) {
       throw new AddonError(502, "upstream-invalid-response");
     }
-    const projects = data.filter((value): value is Mod => validMod(value) &&
-      (value as Mod & { allowModDistribution?: boolean }).allowModDistribution === true).map((mod) => ({
+    const projects = data.filter((value): value is Mod => validMod(value)).map((mod) => ({
       id: mod.id, name: mod.name.slice(0, 200), summary: typeof mod.summary === "string" ? mod.summary.slice(0, 1000) : "",
       authors: Array.isArray(mod.authors) ? mod.authors.flatMap((a) => typeof a?.name === "string" ? [a.name.slice(0, 100)] : []).slice(0, 10) : [],
       websiteUrl: safeWebsite(mod.links?.websiteUrl),
+      canAutoInstall: mod.isAvailable !== false && mod.allowModDistribution === true,
       downloadCount: downloadCount(mod), updatedAt: updatedAt(mod), rating: rating(mod),
     }));
     const count = pagination.resultCount!;
