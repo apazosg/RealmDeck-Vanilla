@@ -105,7 +105,7 @@ private fun installCameraZoomAddon(gameRoot: File, zoom: Float) {
             "frame:RegisterEvent(\"PLAYER_ENTERING_WORLD\")\n" +
             "frame:SetScript(\"OnEvent\", function()\n" +
             "  C_Timer.After(1, function()\n" +
-            "    SetCVar(\"cameraDistanceMaxZoomFactor\", \"${zoom.coerceIn(1f, 1.5f)}\")\n" +
+            "    SetCVar(\"cameraDistanceMaxZoomFactor\", \"${zoom.coerceIn(1f, 3.34f)}\")\n" +
             "    CameraZoomOut(50)\n" +
             "  end)\n" +
             "end)\n",

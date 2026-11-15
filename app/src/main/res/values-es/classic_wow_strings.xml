@@ -1,8 +1,8 @@
 <resources>
-    <string name="cf_launcher_camera_distance">Distancia de cámara</string>
+    <string name="cf_launcher_camera_distance">Distancia máxima de cámara</string>
     <string name="cf_launcher_camera_nearer">Más cerca</string>
     <string name="cf_launcher_camera_farther">Más lejos</string>
-    <string name="cf_launcher_camera_distance_value">Distancia de cámara al entrar al mundo: %1$s×</string>
+    <string name="cf_launcher_camera_distance_value">Distancia máxima de cámara al entrar al mundo: %1$s×</string>
     <string name="cf_wow_login_title">Inicio de sesión de %1$s</string>
     <string name="cf_wow_saved_notice">Contraseña cifrada en este dispositivo; guardada solo para %1$s.%2$s</string>
     <string name="cf_wow_autologin_notice"> WoW intentará iniciar sesión automáticamente al arrancar.</string>

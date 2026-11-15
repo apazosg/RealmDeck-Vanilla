@@ -1,8 +1,8 @@
 <resources>
-    <string name="cf_launcher_camera_distance">Camera distance</string>
+    <string name="cf_launcher_camera_distance">Maximum camera distance</string>
     <string name="cf_launcher_camera_nearer">Closer</string>
     <string name="cf_launcher_camera_farther">Farther</string>
-    <string name="cf_launcher_camera_distance_value">Camera distance on entering world: %1$s×</string>
+    <string name="cf_launcher_camera_distance_value">Maximum camera distance on entering world: %1$s×</string>
     <string name="cf_wow_login_title">%1$s login</string>
     <string name="cf_wow_saved_notice">Password encrypted on this device; saved for %1$s only.%2$s</string>
     <string name="cf_wow_autologin_notice"> WoW will attempt autologin on launch.</string>
