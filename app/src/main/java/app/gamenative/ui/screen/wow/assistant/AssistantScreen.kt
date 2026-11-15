@@ -239,8 +239,13 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Text("Tu compañero para Azeroth", color = WowGold, style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Consulta información con fuentes, dicta mensajes al chat y recibe respuestas por voz o texto. Busca lugares y crea rutas TomTom.",
+                        "Consulta información con fuentes, dicta mensajes al chat y recibe respuestas por voz o texto. Busca lugares y crea puntos de navegación.",
                         color = WowForeverDialogStyle.muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "TomTom es requerido para la navegación. Instálalo desde Addons y actívalo dentro de WoW.",
+                        color = WowGold,
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text("Cuenta independiente de Battle.net y Classic Forever · cada consulta consume créditos; las recargas son manuales. Las respuestas de voz las genera IA.", color = WowMuted, style = MaterialTheme.typography.labelSmall)

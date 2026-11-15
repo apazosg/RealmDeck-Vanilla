@@ -46,6 +46,8 @@ internal data class AssistantAudio(val base64: String, val mimeType: String)
 internal sealed interface AssistantAction {
     data class SendChat(val channel: String, val recipient: String?, val text: String) : AssistantAction
 
+    data class GameCommand(val command: String, val argument: String?) : AssistantAction
+
     data class AddWaypoint(
         val name: String,
         val map: String,
@@ -63,7 +65,7 @@ internal sealed interface AssistantAction {
     ) : AssistantAction
 }
 
-internal data class AssistantReply(val requestId: String, val balance: Long, val result: AssistantAction)
+internal data class AssistantReply(val requestId: String, val balance: Long, val result: AssistantAction, val audioStreamed: Boolean = false)
 
 /** Assistant preferences and delivery receipts are independent of both game accounts. */
 internal class AssistantSettings(context: Context) {

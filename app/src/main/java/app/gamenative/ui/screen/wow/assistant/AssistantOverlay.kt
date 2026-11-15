@@ -79,6 +79,7 @@ import com.winlator.winhandler.WinHandler
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -111,6 +112,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
     var activeFile by remember { mutableStateOf<File?>(null) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var streamingAudio by remember { mutableStateOf<AssistantStreamingAudio?>(null) }
     var playbackFile by remember { mutableStateOf<File?>(null) }
     var speaking by remember { mutableStateOf(false) }
     var voiceMonitorJob by remember { mutableStateOf<Job?>(null) }
@@ -134,6 +136,8 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
     fun stopPlayback() {
         val current = player
         player = null
+        streamingAudio?.close()
+        streamingAudio = null
         speaking = false
         runCatching { current?.stop() }
         runCatching { current?.release() }
@@ -239,6 +243,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         retryAudio = file
         retryRequestId = requestId
         retryDuration = duration
+        val responseMode = settings.responseMode
         canRetry = false
         processing = true
         hideVoiceResultPanel = false
@@ -256,10 +261,52 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
             var waitingForDelivery = false
             try {
                 if (!isCurrentGame()) return@launch
-                val reply = client.request(file, "audio/mp4", duration, requestId, settings.responseMode)
-                if (!isCurrentGame()) return@launch
+                if (settings.isHandled(requestId)) {
+                    status = "Esta solicitud ya se había gestionado."
+                    return@launch
+                }
+                var streamBalance: Long? = null
+                val streamAudioFailed = AtomicBoolean(false)
+                val requestAudioSink = if (responseMode == AssistantResponseMode.VOICE) {
+                    lateinit var created: AssistantStreamingAudio
+                    created = AssistantStreamingAudio(
+                        onStarted = { handler.post {
+                            if (streamingAudio === created && callGeneration == generation.get() && lifecycleResumed) speaking = true
+                        } },
+                        onCompleted = { handler.post {
+                            if (streamingAudio === created && callGeneration == generation.get() && lifecycleResumed) {
+                                speaking = false
+                                status = "Respuesta reproducida${streamBalance?.let { ". Saldo: $it" }.orEmpty()}"
+                                streamingAudio = null
+                            }
+                        } },
+                        onError = {
+                            streamAudioFailed.set(true)
+                            handler.post {
+                                if (streamingAudio === created && callGeneration == generation.get() && lifecycleResumed) {
+                                    speaking = false
+                                    status = "No se pudo reproducir la respuesta."
+                                }
+                            }
+                        },
+                    )
+                    streamingAudio = created
+                    created
+                } else null
+                val reply = client.request(file, "audio/mp4", duration, requestId, responseMode) { pcm ->
+                    if (callGeneration == generation.get()) requestAudioSink?.offer(pcm)
+                }
+                if (!reply.audioStreamed) {
+                    requestAudioSink?.close()
+                    if (streamingAudio === requestAudioSink) streamingAudio = null
+                }
+                if (!isCurrentGame()) {
+                    stopPlayback()
+                    return@launch
+                }
                 if (reply.requestId != requestId) error("Respuesta del asistente no coincide con la solicitud.")
                 if (settings.isHandled(reply.requestId)) {
+                    stopPlayback()
                     status = "Esta solicitud ya se había gestionado."
                     retryAudio?.takeIf { it != file }?.delete()
                     file.delete()
@@ -268,12 +315,36 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     return@launch
                 }
                 balance = reply.balance
+                streamBalance = reply.balance
                 val result = reply.result
+                val localGuidance = when {
+                    result is AssistantAction.SendChat && result.channel.equals("whisper", ignoreCase = true) ->
+                        "Solo puedo responder a susurros, no iniciar nuevos."
+                    result is AssistantAction.SendChat && result.channel.equals("reply", ignoreCase = true) &&
+                        !result.recipient.isNullOrBlank() ->
+                        "Solo puedo responder al último susurro recibido, no iniciar nuevos."
+                    result is AssistantAction.GameCommand && result.command in setOf("duel", "invite") && result.argument != null ->
+                        if (result.command == "duel") "Marca primero al jugador al que quieres retar."
+                        else "Marca primero al jugador al que quieres invitar."
+                    else -> null
+                }
+                if (localGuidance != null) {
+                    status = if (settings.markHandled(reply.requestId)) localGuidance
+                    else "Esta solicitud ya se había gestionado."
+                    retryAudio?.takeIf { it != file }?.delete()
+                    file.delete()
+                    retryAudio = null
+                    retryRequestId = null
+                    return@launch
+                }
                 if (result is AssistantAction.SendChat && AssistantGameInput.chatCommand(result) == null) {
                     error("No se pudo preparar el mensaje para el chat.")
                 }
-                if ((result is AssistantAction.SendChat || result is AssistantAction.AddWaypoint) &&
-                    (xServer == null || winHandler == null)) error("La partida ya no está disponible.")
+                if (result is AssistantAction.GameCommand && AssistantGameInput.gameCommand(result) == null) {
+                    error("No se pudo preparar el comando del juego.")
+                }
+                if ((result is AssistantAction.SendChat || result is AssistantAction.AddWaypoint || result is AssistantAction.GameCommand) &&
+                    xServer == null) error("La partida ya no está disponible.")
                 if (result is AssistantAction.AddWaypoint &&
                     (result.mapId <= 0 || !result.x.isFinite() || result.x !in 0.0..100.0 ||
                         !result.y.isFinite() || result.y !in 0.0..100.0 || result.name.isBlank() ||
@@ -281,15 +352,15 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     error("Coordenadas de TomTom no válidas.")
                 }
                 when (result) {
-                    is AssistantAction.SendChat, is AssistantAction.AddWaypoint -> {
+                    is AssistantAction.SendChat, is AssistantAction.AddWaypoint, is AssistantAction.GameCommand -> {
                         val server = xServer!!
-                        val handler = winHandler!!
                         val successStatus = when (result) {
                             is AssistantAction.SendChat -> "Mensaje enviado. Saldo: ${reply.balance}"
                             is AssistantAction.AddWaypoint -> {
                                 panelSources = result.sources
                                 "Punto enviado a TomTom; requiere TomTom activo. Saldo: ${reply.balance}"
                             }
+                            is AssistantAction.GameCommand -> "Comando enviado al juego. Saldo: ${reply.balance}"
                             is AssistantAction.Answer -> error("Acción inesperada.")
                         }
                         val onDelivered: (Boolean) -> Unit = { delivered ->
@@ -323,10 +394,13 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                         waitingForDelivery = true
                         when (result) {
                             is AssistantAction.SendChat -> AssistantGameInput.send(
-                                server, handler, result, isCurrentGame, onDelivered,
+                                server, result, isCurrentGame, onDelivered,
                             )
                             is AssistantAction.AddWaypoint -> AssistantGameInput.addWaypoint(
-                                server, handler, result, isCurrentGame, onDelivered,
+                                server, result, isCurrentGame, onDelivered,
+                            )
+                            is AssistantAction.GameCommand -> AssistantGameInput.executeCommand(
+                                server, result, isCurrentGame, onDelivered,
                             )
                             else -> Unit
                         }
@@ -344,51 +418,64 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     }
                     is AssistantAction.Answer -> {
                         if (!isCurrentGame()) return@launch
-                        answer = result.takeIf { settings.responseMode == AssistantResponseMode.TEXT }
+                        answer = result.takeIf { responseMode == AssistantResponseMode.TEXT }
                         panelSources = result.sources
                         showSources = false
-                        if (settings.responseMode == AssistantResponseMode.VOICE) {
-                            val audio = result.audio ?: error("La respuesta no incluye audio.")
-                            val audioFile = File(context.cacheDir, "assistant-response-$requestId")
-                            audioFile.writeBytes(android.util.Base64.decode(audio.base64, android.util.Base64.DEFAULT))
-                            stopPlayback()
-                            val audioPlayer = MediaPlayer()
-                            player = audioPlayer
-                            playbackFile = audioFile
-                            audioPlayer.setDataSource(audioFile.absolutePath)
-                            audioPlayer.setOnCompletionListener {
-                                if (player === audioPlayer) {
-                                    player = null
-                                    speaking = false
-                                    playbackFile = null
-                                    runCatching { audioPlayer.release() }
-                                    audioFile.delete()
-                                    if (callGeneration == generation.get() && lifecycleResumed) {
-                                        status = "Respuesta reproducida. Saldo: ${reply.balance}"
+                        if (responseMode == AssistantResponseMode.VOICE) {
+                            if (reply.audioStreamed) {
+                                if (streamAudioFailed.get()) error("No se pudo reproducir la respuesta.")
+                                val audioSink = streamingAudio ?: error("No se pudo preparar la reproducción.")
+                                audioSink.finish()
+                                if (!isCurrentGame()) {
+                                    stopPlayback()
+                                    return@launch
+                                }
+                                hideVoiceResultPanel = false
+                                panelOpen = false
+                                status = "Reproduciendo respuesta…"
+                            } else {
+                                val audio = result.audio ?: error("La respuesta no incluye audio.")
+                                val audioFile = File(context.cacheDir, "assistant-response-$requestId")
+                                audioFile.writeBytes(android.util.Base64.decode(audio.base64, android.util.Base64.DEFAULT))
+                                stopPlayback()
+                                val audioPlayer = MediaPlayer()
+                                player = audioPlayer
+                                playbackFile = audioFile
+                                audioPlayer.setDataSource(audioFile.absolutePath)
+                                audioPlayer.setOnCompletionListener {
+                                    if (player === audioPlayer) {
+                                        player = null
+                                        speaking = false
+                                        playbackFile = null
+                                        runCatching { audioPlayer.release() }
+                                        audioFile.delete()
+                                        if (callGeneration == generation.get() && lifecycleResumed) {
+                                            status = "Respuesta reproducida. Saldo: ${reply.balance}"
+                                        }
                                     }
                                 }
-                            }
-                            audioPlayer.setOnErrorListener { _, _, _ ->
-                                if (player === audioPlayer) {
-                                    player = null
-                                    speaking = false
-                                    playbackFile = null
-                                    runCatching { audioPlayer.release() }
-                                    audioFile.delete()
-                                    if (callGeneration == generation.get() && lifecycleResumed) status = "No se pudo reproducir la respuesta."
+                                audioPlayer.setOnErrorListener { _, _, _ ->
+                                    if (player === audioPlayer) {
+                                        player = null
+                                        speaking = false
+                                        playbackFile = null
+                                        runCatching { audioPlayer.release() }
+                                        audioFile.delete()
+                                        if (callGeneration == generation.get() && lifecycleResumed) status = "No se pudo reproducir la respuesta."
+                                    }
+                                    true
                                 }
-                                true
+                                audioPlayer.prepare()
+                                if (!isCurrentGame()) {
+                                    stopPlayback()
+                                    return@launch
+                                }
+                                audioPlayer.start()
+                                speaking = true
+                                hideVoiceResultPanel = false
+                                panelOpen = false
+                                status = "Reproduciendo respuesta…"
                             }
-                            audioPlayer.prepare()
-                            if (!isCurrentGame()) {
-                                stopPlayback()
-                                return@launch
-                            }
-                            audioPlayer.start()
-                            speaking = true
-                            hideVoiceResultPanel = false
-                            panelOpen = false
-                            status = "Reproduciendo respuesta…"
                         } else {
                             panelOpen = true
                             status = "Respuesta lista. Saldo: ${reply.balance}"
@@ -404,6 +491,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     }
                 }
             } catch (error: CancellationException) {
+                if (callGeneration == generation.get()) stopPlayback()
                 throw error
             } catch (error: Exception) {
                 if (callGeneration == generation.get() && lifecycleResumed) {
@@ -636,7 +724,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                         stopCapture(keepFile = false)
                         status = ""
                     }
-                    if (speaking) stopPlayback()
+                    stopPlayback()
                     panelOpen = false
                     answer = null
                     showSources = false

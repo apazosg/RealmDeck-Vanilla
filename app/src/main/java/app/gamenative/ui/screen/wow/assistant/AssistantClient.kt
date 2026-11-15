@@ -9,11 +9,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okio.BufferedSource
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import kotlin.coroutines.resume
 
 internal class AssistantClient(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("wow_ai_assistant_session", Context.MODE_PRIVATE)
@@ -58,17 +65,30 @@ internal class AssistantClient(context: Context) {
         post("checkout", JSONObject().put("packId", packId).put("requestId", requestId), current.accessToken).getString("url")
     }
 
-    suspend fun request(audio: File, mimeType: String, durationSeconds: Double, requestId: String, responseMode: AssistantResponseMode): AssistantReply = withContext(Dispatchers.IO) {
+    suspend fun request(
+        audio: File,
+        mimeType: String,
+        durationSeconds: Double,
+        requestId: String,
+        responseMode: AssistantResponseMode,
+        onAudioChunk: ((ByteArray) -> Unit)? = null,
+    ): AssistantReply = withContext(Dispatchers.IO) {
         val current = currentSession()
         val revision = synchronized(sessionLock) { generation }
         val body = JSONObject().put("requestId", requestId).put("responseMode", responseMode.value)
             .put("audio", JSONObject().put("base64", Base64.encodeToString(audio.readBytes(), Base64.NO_WRAP))
                 .put("mimeType", mimeType).put("durationSeconds", durationSeconds))
-        val json = post("requests", body, current.accessToken)
+        val json = if (responseMode == AssistantResponseMode.VOICE && onAudioChunk != null) {
+            streamRequest(body, current.accessToken, requestId, revision, onAudioChunk)
+        } else post("requests", body, current.accessToken)
         synchronized(sessionLock) { if (generation != revision || session?.accessToken != current.accessToken) throw ApiException("session-invalidated") }
         val result = json.getJSONObject("result")
         val action = when (result.getString("type")) {
             "send_chat" -> AssistantAction.SendChat(result.getString("channel"), result.optString("recipient").takeIf { it.isNotEmpty() }, result.getString("text"))
+            "game_command" -> AssistantAction.GameCommand(
+                result.getString("command"),
+                if (result.has("argument") && !result.isNull("argument")) result.getString("argument") else null,
+            )
             "add_waypoint" -> {
                 val mapIdValue = result.opt("mapId") as? Number ?: throw ApiException("invalid-response")
                 val mapIdNumber = mapIdValue.toDouble()
@@ -89,7 +109,68 @@ internal class AssistantClient(context: Context) {
             }
             else -> throw ApiException("invalid-response")
         }
-        AssistantReply(json.getString("requestId"), json.getLong("balance"), action)
+        AssistantReply(json.getString("requestId"), json.getLong("balance"), action, json.optBoolean("audioStreamed"))
+    }
+
+    private suspend fun streamRequest(
+        body: JSONObject,
+        token: String,
+        requestId: String,
+        revision: Long,
+        onAudioChunk: (ByteArray) -> Unit,
+    ): JSONObject {
+        val request = Request.Builder().url(BASE + "requests")
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/x-ndjson")
+            .post(body.toString().toRequestBody(JSON)).build()
+        return awaitAssistantStream(Net.http.newCall(request), requestId,
+            stillCurrent = { synchronized(sessionLock) { generation == revision && session?.accessToken == token } },
+            onAudioChunk = onAudioChunk)
+    }
+
+    internal suspend fun awaitAssistantStream(
+        call: Call,
+        requestId: String,
+        stillCurrent: () -> Boolean = { true },
+        onAudioChunk: (ByteArray) -> Unit,
+    ): JSONObject = suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isActive) continuation.resumeWith(Result.failure(ApiException("service-unavailable")))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val value = response.use {
+                        if (!it.isSuccessful) {
+                            val json = runCatching { JSONObject(it.body?.string().orEmpty()) }
+                                .getOrElse { throw ApiException("service-unavailable") }
+                            throw ApiException(json.optString("error").ifBlank { "service-unavailable" })
+                        }
+                        val contentType = it.header("Content-Type").orEmpty()
+                        if (!contentType.substringBefore(';').trim().equals("application/x-ndjson", ignoreCase = true)) {
+                            JSONObject(it.body?.string().orEmpty()).put("audioStreamed", false)
+                        } else {
+                            val source = it.body?.source() ?: throw ApiException("invalid-response")
+                            parseAssistantStream(
+                                source,
+                                requestId,
+                                stillCurrent = { continuation.isActive && stillCurrent() },
+                                onAudioChunk = onAudioChunk,
+                            )
+                        }
+                    }
+                    if (continuation.isActive) continuation.resume(value)
+                } catch (e: CancellationException) {
+                    if (continuation.isActive) continuation.resumeWith(Result.failure(e))
+                } catch (e: ApiException) {
+                    if (continuation.isActive) continuation.resumeWith(Result.failure(e))
+                } catch (_: Exception) {
+                    if (continuation.isActive) continuation.resumeWith(Result.failure(ApiException("service-unavailable")))
+                }
+            }
+        })
     }
 
     private suspend fun currentSession(): AssistantSession {
@@ -148,4 +229,41 @@ internal class AssistantClient(context: Context) {
         const val BASE = "https://wow-forever-mali-backend.vercel.app/api/assistant/"
         val JSON = "application/json; charset=utf-8".toMediaType()
     }
+}
+
+internal fun parseAssistantStream(
+    source: BufferedSource,
+    requestId: String,
+    stillCurrent: () -> Boolean = { true },
+    onAudioChunk: (ByteArray) -> Unit,
+): JSONObject {
+    var streamed = false
+    var terminal: JSONObject? = null
+    while (true) {
+        val line = source.readUtf8Line() ?: break
+        if (line.isBlank()) continue
+        val event = runCatching { JSONObject(line) }.getOrElse { throw AssistantClient.ApiException("invalid-response") }
+        if (terminal != null) throw AssistantClient.ApiException("invalid-response")
+        when (event.optString("type")) {
+            "audio" -> {
+                val pcm = runCatching { Base64.decode(event.getString("data"), Base64.DEFAULT) }
+                    .getOrElse { throw AssistantClient.ApiException("invalid-response") }
+                if (pcm.isEmpty()) throw AssistantClient.ApiException("invalid-response")
+                if (!stillCurrent()) throw AssistantClient.ApiException("session-invalidated")
+                onAudioChunk(pcm)
+                streamed = true
+            }
+            "result" -> {
+                val finalResponse = event.getJSONObject("response")
+                if (finalResponse.optString("requestId") != requestId) throw AssistantClient.ApiException("invalid-response")
+                if (streamed && finalResponse.optJSONObject("result")?.optString("type") != "answer") {
+                    throw AssistantClient.ApiException("invalid-response")
+                }
+                terminal = finalResponse.put("audioStreamed", streamed)
+            }
+            "error" -> throw AssistantClient.ApiException(event.optString("error").ifBlank { "service-unavailable" })
+            else -> throw AssistantClient.ApiException("invalid-response")
+        }
+    }
+    return terminal ?: throw AssistantClient.ApiException("invalid-response")
 }

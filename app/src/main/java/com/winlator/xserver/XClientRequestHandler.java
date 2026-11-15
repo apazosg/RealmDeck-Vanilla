@@ -250,7 +250,20 @@ public class XClientRequestHandler implements RequestHandler {
                     break;
                 case ClientOpcodes.GET_PROPERTY:
                     try (XLock lock = client.xServer.lock(XServer.Lockable.WINDOW_MANAGER)) {
+                        int position = inputStream.getActivePosition();
+                        int windowId = inputStream.readInt();
+                        int propertyAtom = inputStream.readInt();
+                        int type = inputStream.readInt();
+                        int longOffset = inputStream.readInt();
+                        long longLength = Integer.toUnsignedLong(inputStream.readInt());
+                        inputStream.setActivePosition(position);
+                        Window window = client.xServer.windowManager.getWindow(windowId);
+                        long clipboardReadToken = client.xServer.selectionManager.getClipboardPropertyReadToken(
+                                windowId, propertyAtom, type, longOffset, longLength,
+                                window != null ? window.getProperty(propertyAtom) : null);
                         WindowRequests.getProperty(client, inputStream, outputStream);
+                        client.xServer.selectionManager.completeClipboardPropertyRead(
+                                clipboardReadToken, windowId, propertyAtom);
                     }
                     break;
                 case ClientOpcodes.SET_SELECTION_OWNER:
@@ -261,6 +274,11 @@ public class XClientRequestHandler implements RequestHandler {
                 case ClientOpcodes.GET_SELECTION_OWNER:
                     try (XLock lock = client.xServer.lock(XServer.Lockable.WINDOW_MANAGER)) {
                         SelectionRequests.getSelectionOwner(client, inputStream, outputStream);
+                    }
+                    break;
+                case SelectionRequests.CONVERT_SELECTION:
+                    try (XLock lock = client.xServer.lock(XServer.Lockable.WINDOW_MANAGER)) {
+                        SelectionRequests.convertSelection(client, inputStream);
                     }
                     break;
                 case ClientOpcodes.SEND_EVENT:

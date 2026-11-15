@@ -3,39 +3,56 @@ package app.gamenative.ui.screen.wow.assistant
 import android.view.KeyEvent
 import android.os.Handler
 import android.os.Looper
-import com.winlator.winhandler.WinHandler
 import com.winlator.xserver.XServer
 import java.util.Locale
-import java.util.function.BooleanSupplier
 
 /** Delivers only the structured chat actions supported by the assistant contract. */
 internal object AssistantGameInput {
     private val mainHandler = Handler(Looper.getMainLooper())
+    val gameCommands = setOf(
+        "sit", "kneel", "sleep", "dance", "wave", "salute", "bow", "cheer", "laugh", "thank",
+        "pvp", "duel", "yield", "target", "follow", "assist", "invite", "uninvite", "readycheck",
+        "roll", "dismount", "mountspecial", "afk", "dnd", "reload", "played", "who",
+    )
+
     fun send(
         xServer: XServer,
-        winHandler: WinHandler,
         action: AssistantAction.SendChat,
         isCurrent: () -> Boolean,
         onComplete: (Boolean) -> Unit,
     ) {
         val command = chatCommand(action)
-        if (command == null) onComplete(false) else deliver(xServer, winHandler, command, isCurrent, onComplete)
+        if (command == null) onComplete(false) else deliver(xServer, command, isCurrent, onComplete)
     }
 
     fun chatCommand(action: AssistantAction.SendChat): String? = when (action.channel.lowercase()) {
             "party" -> "/p ${action.text}"
             "raid" -> "/raid ${action.text}"
             "guild" -> "/guild ${action.text}"
-            "whisper" -> action.recipient?.takeIf { it.isNotBlank() && it.none(Char::isWhitespace) && !it.startsWith("/") }
-                ?.let { "/w $it ${action.text}" }
-            "reply" -> "/r ${action.text}"
+            "whisper" -> null
+            "reply" -> if (action.recipient.isNullOrBlank()) "/r ${action.text}" else null
             "general" -> "/1 ${action.text}"
             else -> null
         }
 
+    fun gameCommand(action: AssistantAction.GameCommand): String? {
+        if (action.command !in gameCommands || action.argument?.any { it == '\n' || it == '\r' } == true) return null
+        if (action.command in setOf("duel", "invite") && action.argument != null) return null
+        return "/${action.command}${action.argument?.let { " $it" }.orEmpty()}"
+    }
+
+    fun executeCommand(
+        xServer: XServer,
+        action: AssistantAction.GameCommand,
+        isCurrent: () -> Boolean,
+        onComplete: (Boolean) -> Unit,
+    ) {
+        val command = gameCommand(action)
+        if (command == null) onComplete(false) else deliver(xServer, command, isCurrent, onComplete)
+    }
+
     fun addWaypoint(
         xServer: XServer,
-        winHandler: WinHandler,
         action: AssistantAction.AddWaypoint,
         isCurrent: () -> Boolean,
         onComplete: (Boolean) -> Unit,
@@ -47,48 +64,91 @@ internal object AssistantGameInput {
             return
         }
         val command = String.format(Locale.US, "/tomtomway #%d %.6f %.6f %s", action.mapId, action.x, action.y, action.name)
-        deliver(xServer, winHandler, command, isCurrent, onComplete)
+        deliver(xServer, command, isCurrent, onComplete)
     }
 
     private fun deliver(
         xServer: XServer,
-        winHandler: WinHandler,
         command: String,
         isCurrent: () -> Boolean,
         onComplete: (Boolean) -> Unit,
     ) {
-        if (!isCurrent()) {
-            onComplete(false)
-            return
+        var clipboardGeneration = -1L
+        var pasteQueued = false
+        var finished = false
+
+        fun completeOnce(delivered: Boolean) {
+            if (finished) return
+            finished = true
+            pasteQueued = false
+            if (clipboardGeneration >= 0) {
+                xServer.selectionManager.cancelClipboardReadCallbacks(clipboardGeneration)
+            }
+            onComplete(delivered)
         }
-        winHandler.setClipboardData(command, BooleanSupplier { isCurrent() }, { transferred ->
-            mainHandler.post {
-                if (!transferred || !isCurrent()) {
-                    onComplete(false)
-                } else {
-                    try {
-                        // Slash opens chat if closed; Ctrl+A also replaces any existing input.
-                        if (!sendIfCurrent(xServer, isCurrent) { tap(xServer, KeyEvent.KEYCODE_SLASH) } ||
-                            !sendIfCurrent(xServer, isCurrent) {
-                                keyEvent(xServer, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT)
-                                tap(xServer, KeyEvent.KEYCODE_A)
-                                keyEvent(xServer, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT)
-                                keyEvent(xServer, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT)
-                                tap(xServer, KeyEvent.KEYCODE_V)
-                                keyEvent(xServer, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT)
-                            } ||
-                            !sendIfCurrent(xServer, isCurrent) { tap(xServer, KeyEvent.KEYCODE_ENTER) }
-                        ) {
-                            onComplete(false)
-                        } else {
-                            onComplete(true)
+
+        fun failDelivery() {
+            try {
+                try {
+                    releaseCtrl(xServer)
+                } catch (_: RuntimeException) {
+                    // Preserve the failed-delivery callback if the X server is closing.
+                }
+            } finally {
+                completeOnce(false)
+            }
+        }
+
+        fun isActive(): Boolean {
+            if (finished) return false
+            if (!isCurrent()) {
+                completeOnce(false)
+                return false
+            }
+            return true
+        }
+
+        mainHandler.post {
+            try {
+                if (!isActive()) return@post
+                clipboardGeneration = xServer.selectionManager.setClipboardData(command, {
+                    mainHandler.post retryPasteAfterTargets@{
+                        try {
+                            if (!pasteQueued || !isActive()) return@retryPasteAfterTargets
+                            if (!sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_A) } ||
+                                !sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_V) }
+                            ) completeOnce(false)
+                        } catch (_: RuntimeException) {
+                            failDelivery()
                         }
-                    } catch (_: RuntimeException) {
-                        onComplete(false)
+                    }
+                }) {
+                    mainHandler.post enterWhenPasted@{
+                        try {
+                            if (!pasteQueued || !isActive()) return@enterWhenPasted
+                            if (!sendIfCurrent(xServer, isCurrent) { tap(xServer, KeyEvent.KEYCODE_ENTER) }) {
+                                completeOnce(false)
+                            } else {
+                                completeOnce(true)
+                            }
+                        } catch (_: RuntimeException) {
+                            failDelivery()
+                        }
                     }
                 }
+                // Slash opens chat if closed; Ctrl+A replaces existing input before pasting.
+                if (!sendIfCurrent(xServer, isCurrent) { tap(xServer, KeyEvent.KEYCODE_SLASH) } ||
+                    !sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_A) } ||
+                    !sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_V) }
+                ) {
+                    completeOnce(false)
+                } else {
+                    pasteQueued = true
+                }
+            } catch (_: RuntimeException) {
+                failDelivery()
             }
-        })
+        }
     }
 
     private fun sendIfCurrent(xServer: XServer, isCurrent: () -> Boolean, send: () -> Unit): Boolean {
@@ -99,7 +159,25 @@ internal object AssistantGameInput {
 
     private fun tap(xServer: XServer, keyCode: Int) {
         keyEvent(xServer, KeyEvent.ACTION_DOWN, keyCode)
-        keyEvent(xServer, KeyEvent.ACTION_UP, keyCode)
+        try {
+            keyEvent(xServer, KeyEvent.ACTION_UP, keyCode)
+        } catch (error: RuntimeException) {
+            keyEvent(xServer, KeyEvent.ACTION_UP, keyCode)
+            throw error
+        }
+    }
+
+    private fun ctrlTap(xServer: XServer, keyCode: Int) {
+        keyEvent(xServer, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT)
+        try {
+            tap(xServer, keyCode)
+        } finally {
+            keyEvent(xServer, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT)
+        }
+    }
+
+    private fun releaseCtrl(xServer: XServer) {
+        keyEvent(xServer, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT)
     }
 
     private fun keyEvent(xServer: XServer, action: Int, keyCode: Int) {
