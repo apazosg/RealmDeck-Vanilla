@@ -29,6 +29,7 @@
     <string name="addons_rating">Puntuación %1$s</string>
     <string name="addons_project_page">Página del proyecto</string>
     <string name="addons_install">Instalar</string>
+    <string name="addons_already_installed">Instalado</string>
     <string name="addons_download_curseforge">Descargar en CurseForge</string>
     <string name="addons_manual_download_help">Descarga el ZIP e impórtalo con «Importar addon».</string>
     <string name="addons_download_progress">Descargando: %1$s de %2$s</string>

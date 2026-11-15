@@ -29,6 +29,7 @@
     <string name="addons_rating">Rating %1$s</string>
     <string name="addons_project_page">Project page</string>
     <string name="addons_install">Install</string>
+    <string name="addons_already_installed">Installed</string>
     <string name="addons_download_curseforge">Download on CurseForge</string>
     <string name="addons_manual_download_help">Download the ZIP, then import it with “Import addon”.</string>
     <string name="addons_download_progress">Downloading: %1$s of %2$s</string>

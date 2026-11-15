@@ -250,6 +250,7 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                             if (results.projects.isEmpty()) Notice(stringResource(R.string.addons_no_results))
                             results.projects.forEach { project ->
                                 ProjectRow(project, !busy,
+                                    installed = inventory?.addons?.any { it.source == "curseforge" && it.projectId == project.id } == true,
                                     onInstall = { operate { service.install(project) { progress = it } } },
                                     onLink = { runCatching { uriHandler.openUri(project.websiteUrl) } })
                             }
@@ -265,6 +266,7 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                             if (results.isEmpty()) Notice(stringResource(R.string.addons_no_results))
                             results.forEach { project ->
                                 HubProjectRow(project, !busy,
+                                    installed = inventory?.addons?.any { it.source == "wowup" && it.projectId == project.id } == true,
                                     onInstall = { operate { service.installHub(project) { progress = it } } },
                                     onLink = { runCatching { uriHandler.openUri(project.repository) } })
                             }
@@ -305,7 +307,7 @@ private fun AddonRow(addon: ForeverAddons.Addon, enabled: Boolean, onToggle: (Bo
 }
 
 @Composable
-private fun ProjectRow(project: ForeverAddonsApi.Project, enabled: Boolean, onInstall: () -> Unit, onLink: () -> Unit) {
+private fun ProjectRow(project: ForeverAddonsApi.Project, enabled: Boolean, installed: Boolean, onInstall: () -> Unit, onLink: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(AddonsCard, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(project.name, color = AddonsGold, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
@@ -314,7 +316,7 @@ private fun ProjectRow(project: ForeverAddonsApi.Project, enabled: Boolean, onIn
         if (project.summary.isNotBlank()) Text(project.summary, style = MaterialTheme.typography.bodySmall, maxLines = 2,
             overflow = TextOverflow.Ellipsis, color = Color(0xFFE8DFC9))
         ProjectStats(project.downloadCount, project.updatedAt, project.rating)
-        if (!project.canAutoInstall) Text(stringResource(R.string.addons_manual_download_help),
+        if (!project.canAutoInstall && !installed) Text(stringResource(R.string.addons_manual_download_help),
             style = MaterialTheme.typography.bodySmall, color = AddonsMuted)
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(enabled = project.websiteUrl.isNotBlank(), onClick = onLink,
@@ -323,12 +325,12 @@ private fun ProjectRow(project: ForeverAddonsApi.Project, enabled: Boolean, onIn
                 Text(stringResource(R.string.addons_project_page), style = MaterialTheme.typography.labelMedium)
             }
             Spacer(Modifier.weight(1f))
-            if (project.canAutoInstall) {
-                Button(enabled = enabled, onClick = onInstall, modifier = Modifier.heightIn(min = 36.dp).focusHighlight(ButtonDefaults.shape),
+            if (project.canAutoInstall || installed) {
+                Button(enabled = enabled && !installed, onClick = onInstall, modifier = Modifier.heightIn(min = 36.dp).focusHighlight(ButtonDefaults.shape),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AddonsGold, contentColor = AddonsInk,
                         disabledContainerColor = Color(0xFF514A3B), disabledContentColor = AddonsMuted)) {
-                    Text(stringResource(R.string.addons_install))
+                    Text(stringResource(if (installed) R.string.addons_already_installed else R.string.addons_install))
                 }
             } else {
                 TextButton(enabled = project.websiteUrl.isNotBlank(), onClick = onLink,
@@ -342,7 +344,7 @@ private fun ProjectRow(project: ForeverAddonsApi.Project, enabled: Boolean, onIn
 }
 
 @Composable
-private fun HubProjectRow(project: ForeverWowUpApi.Project, enabled: Boolean, onInstall: () -> Unit, onLink: () -> Unit) {
+private fun HubProjectRow(project: ForeverWowUpApi.Project, enabled: Boolean, installed: Boolean, onInstall: () -> Unit, onLink: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(AddonsCard, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(project.name, color = AddonsGold, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
@@ -353,11 +355,11 @@ private fun HubProjectRow(project: ForeverWowUpApi.Project, enabled: Boolean, on
                 Text(stringResource(R.string.addons_project_page), style = MaterialTheme.typography.labelMedium)
             }
             Spacer(Modifier.weight(1f))
-            Button(enabled = enabled, onClick = onInstall, modifier = Modifier.heightIn(min = 36.dp).focusHighlight(ButtonDefaults.shape),
+            Button(enabled = enabled && !installed, onClick = onInstall, modifier = Modifier.heightIn(min = 36.dp).focusHighlight(ButtonDefaults.shape),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AddonsGold, contentColor = AddonsInk,
                     disabledContainerColor = Color(0xFF514A3B), disabledContentColor = AddonsMuted)) {
-                Text(stringResource(R.string.addons_install))
+                Text(stringResource(if (installed) R.string.addons_already_installed else R.string.addons_install))
             }
         }
     }
