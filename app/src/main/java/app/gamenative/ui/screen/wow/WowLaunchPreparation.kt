@@ -31,13 +31,13 @@ internal class StorageAccessDeniedException(cause: Throwable) : Exception(cause)
 internal fun Throwable.isPermissionDenied() =
     message?.let { "EPERM" in it || "Operation not permitted" in it } == true
 
-internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsProfile, screenSize: String, classicForever: Boolean = false, onStatus: (String) -> Unit): String {
+internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsProfile, screenSize: String, classicForever: Boolean = false, graphicsQuality: WowGraphicsQuality = WowGraphicsQuality.saved(context), onStatus: (String) -> Unit): String {
     BattleNetSignIn.removeLoginFileOrThrow(gameRoot)
     installBundledComponents(context, gpu, onStatus)
 
     check(File(gameRoot, BUILD_INFO).exists()) { context.getString(R.string.cf_launcher_missing_build_info, BUILD_INFO, gameRoot.absolutePath) }
     try {
-        ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context))
+        ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context), graphicsQuality)
         installCameraZoomAddon(gameRoot, prefs(context).getFloat("camera_zoom", 1f))
         if (classicForever) {
             val contract = File(context.filesDir, "forever/contract.json")
@@ -57,7 +57,7 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
             } catch (e: LinkageError) {
                 throw IllegalStateException(context.getString(R.string.cf_launcher_patch_unavailable), e)
             }
-            ensureClassicForeverConfig(gameRoot, screenSize)
+            ensureClassicForeverConfig(gameRoot, screenSize, graphicsQuality)
         }
     } catch (e: Exception) {
         if (e.isPermissionDenied()) throw StorageAccessDeniedException(e)
@@ -181,7 +181,7 @@ private val CONFIG_DEFAULTS = linkedMapOf(
     "accessibilityScreenNarrationEnabled" to "\"0\"",
 )
 
-internal fun ensureGameConfig(root: File, screenSize: String, region: GameRegion?) {
+internal fun ensureGameConfig(root: File, screenSize: String, region: GameRegion?, graphicsQuality: WowGraphicsQuality? = null) {
     val flavorDir = File(root, FLAVOR_DIR)
     flavorDir.mkdirs()
     val flavorInfo = File(flavorDir, ".flavor.info")
@@ -209,6 +209,7 @@ internal fun ensureGameConfig(root: File, screenSize: String, region: GameRegion
     }
 
     val forced = mapOf("gxApi" to CONFIG_DEFAULTS.getValue("gxApi"), "portal" to "\"${region?.name ?: portalOf(root)}\"") +
+        (graphicsQuality?.settings?.mapValues { (_, value) -> "\"$value\"" } ?: emptyMap()) +
         RESOLUTION_KEYS.associateWith { "\"$screenSize\"" }
     val forcedLines = forced.map { (key, value) -> "SET $key $value" }
     val original = configWtf.readLines()
@@ -220,7 +221,7 @@ internal fun ensureGameConfig(root: File, screenSize: String, region: GameRegion
 
 internal fun classicForeverConfigArgs() = "-config ClassicForever.wtf"
 
-internal fun ensureClassicForeverConfig(root: File, screenSize: String) {
+internal fun ensureClassicForeverConfig(root: File, screenSize: String, graphicsQuality: WowGraphicsQuality? = null) {
     val classic = File(root, "$FLAVOR_DIR/WTF/ClassicForever.wtf")
     classic.parentFile?.mkdirs()
     require(!java.nio.file.Files.isSymbolicLink(classic.toPath())) {
@@ -231,6 +232,7 @@ internal fun ensureClassicForeverConfig(root: File, screenSize: String) {
         classic.writeText(defaults.entries.joinToString("\n") { (key, value) -> "SET $key $value" } + "\n")
     }
     val forced = mapOf("gxApi" to "\"D3D11\"", "portal" to "\"auth.gpon.com.co\"") +
+        (graphicsQuality?.settings?.mapValues { (_, value) -> "\"$value\"" } ?: emptyMap()) +
         RESOLUTION_KEYS.associateWith { "\"$screenSize\"" }
     val forcedLines = forced.map { (key, value) -> "SET $key $value" }
     val original = classic.readLines()

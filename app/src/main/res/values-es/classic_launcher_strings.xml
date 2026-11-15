@@ -25,6 +25,11 @@
     <string name="cf_launcher_diagnostic_versions">Versiones y actualizaciones</string>
     <string name="cf_launcher_diagnostic_error">Error actual</string>
     <string name="cf_launcher_graphics_driver">Controlador gráfico</string>
+    <string name="cf_launcher_graphics_quality">Calidad gráfica: %1$s</string>
+    <string name="cf_launcher_graphics_quality_next_launch">Se aplicará al próximo inicio de WoW.</string>
+    <string name="cf_launcher_graphics_minimum">Mínimo</string>
+    <string name="cf_launcher_graphics_medium">Medio</string>
+    <string name="cf_launcher_graphics_high">Alto</string>
     <string name="cf_launcher_cf_installed_build_not_announced">Aviso: la versión instalada %1$s no figura como soportada por Classic Forever. El juego podría no funcionar.</string>
     <string name="cf_launcher_panvk_version">Versión de PanVK: %1$s</string>
     <string name="cf_launcher_panvk_details">%1$s · %2$s\nMesa %3$s</string>

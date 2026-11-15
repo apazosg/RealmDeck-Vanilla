@@ -160,6 +160,7 @@ fun WoWForeverScreen(
     var hasSavedLogin by remember(classicForever) { mutableStateOf(BattleNetSignIn.load(context, serverMode) != null) }
     var region by remember(gamePath, files) { mutableStateOf(GameRegion.current(context, gamePath)) }
     var resolution by remember { mutableStateOf(RenderResolution.current(context, gpu.screenSize)) }
+    var graphicsQuality by remember { mutableStateOf(WowGraphicsQuality.saved(context)) }
     var cameraZoom by remember { mutableFloatStateOf(prefs(context).getFloat("camera_zoom", 1f).coerceIn(1f, 1.5f)) }
     var showLoginDialog by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf(READY_STATUS) }
@@ -360,7 +361,7 @@ fun WoWForeverScreen(
             try {
                 val screenSize = fitScreenSizeToWindow(context, resolution.size)
                 val containerId = withContext(Dispatchers.IO) {
-                    prepareLaunch(context, File(gamePath), gpu, screenSize, classicForever) { msg ->
+                    prepareLaunch(context, File(gamePath), gpu, screenSize, classicForever, graphicsQuality) { msg ->
                         scope.launch(Dispatchers.Main) { statusText = msg }
                     }
                 }
@@ -773,6 +774,18 @@ fun WoWForeverScreen(
                 } else {
                     Text("Adreno / Turnip", color = Color.White, fontSize = 14.sp)
                 }
+                OptionMenu(
+                    stringResource(R.string.cf_launcher_graphics_quality, stringResource(graphicsQuality.labelRes)),
+                    Icons.Default.Settings,
+                    WowGraphicsQuality.entries,
+                    graphicsQuality,
+                    { context.getString(it.labelRes) },
+                    true,
+                ) {
+                    graphicsQuality = it
+                    prefs(context).edit().putString("graphics_quality", it.preferenceValue).apply()
+                }
+                Text(stringResource(R.string.cf_launcher_graphics_quality_next_launch), color = WowMuted, fontSize = 10.sp)
                 OptionMenu(stringResource(R.string.cf_launcher_resolution, resolution.label), Icons.Default.AspectRatio, RenderResolution.entries, resolution, { it.label }, !isLaunching) {
                     RenderResolution.save(context, it)
                     resolution = it

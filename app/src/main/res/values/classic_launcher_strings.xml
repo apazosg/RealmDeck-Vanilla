@@ -90,6 +90,11 @@
     <string name="cf_launcher_unsafe_contract_path">Unsafe Classic Forever contract path.</string>
     <string name="cf_launcher_phase_result">%1$s result: %2$s; error=%3$s; readBytes=%4$s; readErrors=%5$s; complete=%6$s</string><string name="cf_launcher_process_discovery">process discovery: %1$s</string><string name="cf_launcher_scan_start">Process discovery START #%1$d after scan request +%2$d ms</string><string name="cf_launcher_inspect_start">Inspect START #%1$d after scan request +%2$d ms</string><string name="cf_launcher_apply_start">Applying START #%1$d after scan request +%2$d ms</string>
     <string name="cf_launcher_graphics_driver">Graphics driver</string>
+    <string name="cf_launcher_graphics_quality">Graphics quality: %1$s</string>
+    <string name="cf_launcher_graphics_quality_next_launch">Applied the next time you start WoW.</string>
+    <string name="cf_launcher_graphics_minimum">Minimum</string>
+    <string name="cf_launcher_graphics_medium">Medium</string>
+    <string name="cf_launcher_graphics_high">High</string>
     <string name="cf_launcher_cf_installed_build_not_announced">Warning: installed version %1$s is not listed as supported by Classic Forever. Playing may fail.</string>
     <string name="cf_launcher_panvk_version">PanVK version: %1$s</string>
     <string name="cf_launcher_panvk_details">%1$s · %2$s\nMesa %3$s</string>
