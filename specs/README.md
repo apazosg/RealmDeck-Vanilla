@@ -19,6 +19,7 @@ El código y configuración son la fuente principal de lo implementado; una peti
 | [005](005-addons/spec.md) | Inventario e instalación local, CurseForge y WowUp | `ForeverAddons`, `ForeverAddonsService`, `services/backend/src/addons.ts`; `addons-search.test.mjs` cubre solo búsqueda backend |
 | [006](006-diagnostics-performance/spec.md) | Captura, colas, envío, consulta y retención de informes | `Diagnostics`, handlers de reportes/purge, `lib/performance.ts`; sin suite específica de diagnósticos/performance |
 | [007](007-apk-update/spec.md) | Comprobación y descarga de APK mediante releases | `AppUpdater`, callbacks del launcher; `AppUpdaterTest` |
+| [008](008-ai-assistant/spec.md) | Asistente IA de voz/texto, cuenta, créditos, acciones de juego y navegación | `wow/assistant`, `services/backend/src/assistant.ts`; streaming, cliente y build verificados localmente |
 
 Las specs enlazan fuentes y pruebas concretas. El mapa transversal está en [arquitectura](../docs/architecture/overview.md), [datos](../docs/architecture/data-model.md), [integraciones](../docs/architecture/integrations.md) y [reglas observadas](../docs/domain/business-rules.md).
 
