@@ -1,0 +1,151 @@
+package app.gamenative.ui.screen.wow.assistant
+
+import android.content.Context
+import android.util.Base64
+import app.gamenative.utils.Net
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal class AssistantClient(context: Context) {
+    private val preferences = context.applicationContext.getSharedPreferences("wow_ai_assistant_session", Context.MODE_PRIVATE)
+    private val sessionLock = Any()
+    private val refreshLock = Mutex()
+    private var generation = 0L
+    private var session: AssistantSession? = loadSession()
+
+    fun savedSession(): AssistantSession? = synchronized(sessionLock) { session }
+
+    suspend fun requestCode(email: String) = withContext(Dispatchers.IO) {
+        post("auth", JSONObject().put("action", "request_code").put("email", email))
+        Unit
+    }
+
+    suspend fun verifyCode(email: String, code: String): AssistantSession = withContext(Dispatchers.IO) {
+        val revision = synchronized(sessionLock) { generation }
+        install(parseSession(post("auth", JSONObject().put("action", "verify_code").put("email", email).put("code", code))), revision)
+    }
+
+    suspend fun signOut() = withContext(Dispatchers.IO) {
+        val current = synchronized(sessionLock) { session.also { session = null; generation++; preferences.edit().clear().commit() } }
+        if (current != null) runCatching { post("auth", JSONObject().put("action", "sign_out"), current.accessToken) }
+        Unit
+    }
+
+    suspend fun account(): AssistantAccount = withContext(Dispatchers.IO) {
+        val current = currentSession()
+        val json = execute(Request.Builder().url(BASE + "account").header("Authorization", "Bearer ${current.accessToken}").get().build())
+        val userJson = json.getJSONObject("user")
+        val packs = json.getJSONArray("packs")
+        val ledger = json.getJSONArray("ledger")
+        AssistantAccount(
+            AssistantUser(userJson.getString("id"), userJson.getString("email")), json.getLong("balance"),
+            (0 until packs.length()).map { packs.getJSONObject(it).let { p -> AssistantPack(p.getString("id"), p.getString("label"), p.getLong("credits")) } },
+            (0 until ledger.length()).map { ledger.getJSONObject(it).let { m -> AssistantMovement(m.getString("id"), m.getString("kind"), m.getLong("credits"), m.getString("createdAt")) } },
+        )
+    }
+
+    suspend fun checkout(packId: String, requestId: String): String = withContext(Dispatchers.IO) {
+        val current = currentSession()
+        post("checkout", JSONObject().put("packId", packId).put("requestId", requestId), current.accessToken).getString("url")
+    }
+
+    suspend fun request(audio: File, mimeType: String, durationSeconds: Double, requestId: String, responseMode: AssistantResponseMode): AssistantReply = withContext(Dispatchers.IO) {
+        val current = currentSession()
+        val revision = synchronized(sessionLock) { generation }
+        val body = JSONObject().put("requestId", requestId).put("responseMode", responseMode.value)
+            .put("audio", JSONObject().put("base64", Base64.encodeToString(audio.readBytes(), Base64.NO_WRAP))
+                .put("mimeType", mimeType).put("durationSeconds", durationSeconds))
+        val json = post("requests", body, current.accessToken)
+        synchronized(sessionLock) { if (generation != revision || session?.accessToken != current.accessToken) throw ApiException("session-invalidated") }
+        val result = json.getJSONObject("result")
+        val action = when (result.getString("type")) {
+            "send_chat" -> AssistantAction.SendChat(result.getString("channel"), result.optString("recipient").takeIf { it.isNotEmpty() }, result.getString("text"))
+            "add_waypoint" -> {
+                val mapIdValue = result.opt("mapId") as? Number ?: throw ApiException("invalid-response")
+                val mapIdNumber = mapIdValue.toDouble()
+                val x = result.getDouble("x")
+                val y = result.getDouble("y")
+                if (!mapIdNumber.isFinite() || mapIdNumber % 1.0 != 0.0 || mapIdNumber !in 1.0..Int.MAX_VALUE.toDouble() ||
+                    !x.isFinite() || x !in 0.0..100.0 || !y.isFinite() || y !in 0.0..100.0) throw ApiException("invalid-response")
+                val sources = result.getJSONArray("sources")
+                AssistantAction.AddWaypoint(result.getString("name"), result.getString("map"), mapIdNumber.toInt(), x, y,
+                    (0 until sources.length()).map { sources.getJSONObject(it).let { s -> AssistantSource(s.getString("title"), s.getString("url")) } })
+            }
+            "answer" -> {
+                val sources = result.optJSONArray("sources") ?: JSONArray()
+                val audioJson = result.optJSONObject("audio")
+                AssistantAction.Answer(result.getString("text"), result.getString("language"),
+                    (0 until sources.length()).map { sources.getJSONObject(it).let { s -> AssistantSource(s.getString("title"), s.getString("url")) } },
+                    audioJson?.let { AssistantAudio(it.getString("base64"), it.getString("mimeType")) })
+            }
+            else -> throw ApiException("invalid-response")
+        }
+        AssistantReply(json.getString("requestId"), json.getLong("balance"), action)
+    }
+
+    private suspend fun currentSession(): AssistantSession {
+        val current = savedSession() ?: throw ApiException("unauthenticated")
+        if (current.expiresAt > System.currentTimeMillis() / 1000 + 30) return current
+        return refreshLock.withLock {
+            val (latest, revision) = synchronized(sessionLock) { (session ?: throw ApiException("unauthenticated")) to generation }
+            if (latest.accessToken != current.accessToken) return@withLock latest
+            val refreshed = parseSession(post("auth", JSONObject().put("action", "refresh").put("refreshToken", latest.refreshToken)))
+            install(refreshed, revision)
+        }
+    }
+
+    private fun install(value: AssistantSession, expectedGeneration: Long? = null): AssistantSession = synchronized(sessionLock) {
+        if (expectedGeneration != null && generation != expectedGeneration) throw ApiException("session-invalidated")
+        generation++
+        session = value
+        preferences.edit().putString("accessToken", value.accessToken).putString("refreshToken", value.refreshToken)
+            .putLong("expiresAt", value.expiresAt).putString("userId", value.user.id).putString("email", value.user.email).commit()
+        value
+    }
+
+    private fun loadSession(): AssistantSession? = runCatching {
+        AssistantSession(preferences.getString("accessToken", null)!!, preferences.getString("refreshToken", null)!!,
+            preferences.getLong("expiresAt", 0), AssistantUser(preferences.getString("userId", null)!!, preferences.getString("email", null)!!))
+    }.getOrNull()
+
+    private fun parseSession(value: JSONObject): AssistantSession {
+        val user = value.getJSONObject("user")
+        return AssistantSession(value.getString("accessToken"), value.getString("refreshToken"), value.getLong("expiresAt"),
+            AssistantUser(user.getString("id"), user.getString("email")))
+    }
+
+    private suspend fun post(route: String, body: JSONObject, token: String? = null): JSONObject {
+        val builder = Request.Builder().url(BASE + route).post(body.toString().toRequestBody(JSON))
+        if (token != null) builder.header("Authorization", "Bearer $token")
+        return execute(builder.build())
+    }
+
+    private suspend fun execute(request: Request): JSONObject = withContext(Dispatchers.IO) {
+        try {
+            Net.http.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val json = runCatching { JSONObject(body) }.getOrElse { throw ApiException("invalid-response") }
+                if (!response.isSuccessful) throw ApiException(json.optString("error").ifBlank { "service-unavailable" })
+                json
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: ApiException) { throw e }
+        catch (_: Exception) { throw ApiException("service-unavailable") }
+    }
+
+    internal class ApiException(val code: String) : IllegalStateException(code)
+
+    private companion object {
+        const val BASE = "https://wow-forever-mali-backend.vercel.app/api/assistant/"
+        val JSON = "application/json; charset=utf-8".toMediaType()
+    }
+}

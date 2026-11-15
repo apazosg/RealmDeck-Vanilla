@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.gamenative.R
+import app.gamenative.ui.screen.wow.assistant.AssistantOverlay
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.ui.util.applyScreenEffectsConfig
 import app.gamenative.ui.util.loadScreenEffectsConfig
@@ -2529,6 +2530,11 @@ fun XServerScreen(
         },
     )
         }
+
+        AssistantOverlay(
+            xServer = xServerView?.getxServer(),
+            winHandler = xServerView?.getxServer()?.winHandler,
+        )
 
         // Click highlight overlay (gesture overhaul)
         if (currentGestureConfig.showClickHighlight && clickHighlightPoints.isNotEmpty()) {

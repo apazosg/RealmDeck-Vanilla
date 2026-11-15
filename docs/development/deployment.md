@@ -31,6 +31,39 @@ Provisiona estos valores en el entorno de despliegue correspondiente (y localmen
 
 Comandos habituales de Vercel no están versionados como scripts en este repositorio; por tanto, el método de publicación y sus opciones deben seguir el proyecto Vercel autorizado. Antes de un release, ejecuta las comprobaciones documentadas en [pruebas](testing.md), revisa variables y build logs, y comprueba endpoints/crons después del despliegue. No hay evidencia de un despliegue realizado.
 
+## Dominio y correo del asistente
+
+El dominio `realmdeck.fyi` está en Porkbun. El proyecto global de Supabase es `pelele` y los datos de esta aplicación están en el esquema `wowforeverassistant`; Auth y su configuración SMTP son comunes al proyecto, no independientes por esquema.
+
+### Acceso a Porkbun
+
+Las credenciales de gestión están en `~/.local/share/opencode/secrets/porkbun.env`, fuera del repositorio y con permisos `600`:
+
+| Variable local | Campo de autenticación de la API |
+| --- | --- |
+| `PORKBUN_API_KEY` | `apikey` |
+| `PORKBUN_SECRET_API_KEY` | `secretapikey` |
+
+No copies sus valores a esta documentación, al APK ni al entorno de ejecución del backend: se utilizan para gestionar el dominio, no para atender peticiones de la aplicación.
+
+La base de la API es `https://api.porkbun.com/api/json/v3`. Las consultas realizadas usan `POST` con autenticación en el cuerpo JSON; la [referencia oficial](https://porkbun.com/api/json/v3/documentation) describe los campos de cada operación.
+
+**Verificado el 14 de noviembre de 2026:** `ping`, `domain/listAll` y `dns/retrieve/realmdeck.fyi` respondieron HTTP 200 con `status: SUCCESS`. Se añadieron a la zona de `realmdeck.fyi` únicamente los registros de envío requeridos por Resend: `TXT resend._domainkey` (DKIM), `MX send` con prioridad 10, `TXT send` (SPF) y `CNAME rsend` (SPF/return-path). Los cuatro resuelven desde los nameservers autoritativos Porkbun y Resend los marca `verified`. Se conservaron sin cambios el ALIAS del dominio raíz, el CNAME wildcard y los cuatro NS; no se modificó el correo entrante del dominio.
+
+### Acceso a Resend
+
+La clave disponible es la variable `RESEND_API_KEY` del archivo `/home/adrian/dev/proyectos/gastronet/.env.local`. Su valor permanece fuera de este repositorio; esta referencia permite localizarla sin publicar la credencial.
+
+La base de la API es `https://api.resend.com`, con autenticación mediante la cabecera `Authorization: Bearer <RESEND_API_KEY>`. Esta clave permite acceder a la API de Resend; no debe confundirse con los tokens de gestión de Supabase o Porkbun.
+
+**Verificado el 14 de noviembre de 2026:** `GET /domains` respondió HTTP 200. Se creó `realmdeck.fyi`, ID `4abc0052-5c18-4464-85ba-e90579c824ca`, en `eu-west-1`; estado `verified`, envío habilitado y recepción deshabilitada. La cuenta también devolvió `gastronet.es` como `verified` en `eu-west-1`; no se cambiaron sus dominios, DNS, recursos ni configuración.
+
+### Estado del correo
+
+El proyecto Supabase global `pelele` está conectado a Resend por SMTP: `smtp.resend.com:465`, usuario SMTP `resend`, remitente `no-reply@realmdeck.fyi` y nombre `RealmDeck`. La contraseña es la clave Resend ya existente, almacenada fuera de este repositorio; no se creó otra clave. Una prueba TLS 1.3 y SMTP AUTH fue aceptada sin enviar ningún mensaje.
+
+Las plantillas de confirmación y magic link usan el asunto «Código de acceso» y el marcador `{{ .Token }}`. Auth y estas plantillas son comunes a todo el proyecto Supabase. No se modificaron la longitud (8) ni la expiración (3600 s) del código, los límites de envío ni otros flags de Auth. No se enviaron correos reales.
+
 ## Sincronización de datos con dispositivo
 
 `tools/sync_wow_to_device.sh` no es un paso de publicación de APK. Inspección estática de sus líneas 25–50 muestra que sincroniza el contenido de `Data/` vía ADB y **elimina del dispositivo los archivos de `Data/` que no existen en el origen**; luego copia `.build.info`, `.flavor.info` y, según versión/`FORCE_EXE`, el ejecutable ARM64. `WOW_SRC` y `WOW_DST` cambian las rutas. No se ejecutó. Verifica origen, dispositivo seleccionado y destino antes de usarlo: una ruta equivocada puede eliminar datos del juego del dispositivo.

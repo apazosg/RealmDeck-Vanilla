@@ -48,6 +48,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import timber.log.Timber;
 
@@ -469,14 +471,27 @@ public class WinHandler {
     }
 
     public void setClipboardData(final String data) {
+        setClipboardData(data, null);
+    }
+
+    public void setClipboardData(final String data, final Runnable afterSet) {
+        setClipboardData(data, () -> true, sent -> {
+            if (sent && afterSet != null) afterSet.run();
+        });
+    }
+
+    public void setClipboardData(final String data, final BooleanSupplier isCurrent, final Consumer<Boolean> onComplete) {
         addAction(() -> {
+            if (!isCurrent.getAsBoolean()) {
+                onComplete.accept(false);
+                return;
+            }
             this.sendData.rewind();
-            byte[] bytes = data.getBytes();
+            byte[] bytes = data.getBytes(java.nio.charset.StandardCharsets.UTF_8);
             this.sendData.put((byte) 14);
             this.sendData.putInt(bytes.length);
-            if (sendPacket(7946)) {
-                sendPacket(7946, bytes);
-            }
+            boolean sent = sendPacket(7946) && sendPacket(7946, bytes);
+            onComplete.accept(sent && isCurrent.getAsBoolean());
         });
     }
 

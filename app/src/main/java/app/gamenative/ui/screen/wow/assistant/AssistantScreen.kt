@@ -1,0 +1,300 @@
+package app.gamenative.ui.screen.wow.assistant
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import app.gamenative.ui.screen.wow.WowForeverDialogStyle
+import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
+import app.gamenative.ui.theme.WowError
+import app.gamenative.ui.theme.WowGold
+import app.gamenative.ui.theme.WowMuted
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun AssistantScreen(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settings = remember(context) { AssistantSettings(context) }
+    val client = remember(context) { AssistantClient(context) }
+    var enabled by remember { mutableStateOf(settings.enabled && client.savedSession() != null) }
+    var responseMode by remember { mutableStateOf(settings.responseMode) }
+    var email by remember { mutableStateOf(client.savedSession()?.user?.email.orEmpty()) }
+    var code by remember { mutableStateOf("") }
+    var codeSent by remember { mutableStateOf(false) }
+    var session by remember { mutableStateOf(client.savedSession()) }
+    var account by remember { mutableStateOf<AssistantAccount?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val currentSession by rememberUpdatedState(session)
+
+    fun run(action: suspend () -> Unit) {
+        if (busy) return
+        scope.launch {
+            busy = true; error = null; status = ""
+            try { action() } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                val code = (e as? AssistantClient.ApiException)?.code
+                if (code == "unauthenticated") {
+                    session = null
+                    account = null
+                    client.signOut()
+                }
+                error = when (code) {
+                "unauthenticated" -> "La sesión ha caducado. Inicia sesión de nuevo."
+                "insufficient-credits" -> "No hay créditos suficientes."
+                "request-in-progress" -> "La solicitud sigue en curso."
+                "service-not-configured" -> "El servicio del asistente todavía no está configurado."
+                "session-invalidated" -> "La sesión cambió durante la solicitud. Inténtalo de nuevo."
+                else -> "No se pudo completar la operación: ${e.message ?: "error de red"}"
+             } } finally { busy = false }
+        }
+    }
+
+    LaunchedEffect(session) {
+        if (session == null) {
+            enabled = false
+            settings.enabled = false
+        }
+    }
+
+    LifecycleResumeEffect(Unit) {
+        if (currentSession != null) run { account = client.account() }
+        onPauseOrDispose { }
+    }
+
+    @Composable
+    fun AccountPanel(modifier: Modifier) {
+        Column(
+            modifier.border(1.dp, WowForeverDialogStyle.border, WowForeverDialogStyle.shape)
+                .background(WowForeverDialogStyle.panel, WowForeverDialogStyle.shape).padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text("Cuenta y créditos", color = WowGold, style = MaterialTheme.typography.titleSmall)
+            if (session == null) {
+                OutlinedTextField(
+                    email, { email = it }, label = { Text("Correo electrónico") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), textStyle = MaterialTheme.typography.bodySmall,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = WowForeverDialogStyle.gold,
+                        unfocusedBorderColor = WowForeverDialogStyle.border,
+                        focusedLabelColor = WowForeverDialogStyle.gold,
+                        cursorColor = WowForeverDialogStyle.gold,
+                    ),
+                )
+                if (codeSent) OutlinedTextField(
+                    code, { code = it }, label = { Text("Código de un solo uso") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), textStyle = MaterialTheme.typography.bodySmall,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = WowForeverDialogStyle.gold,
+                        unfocusedBorderColor = WowForeverDialogStyle.border,
+                        focusedLabelColor = WowForeverDialogStyle.gold,
+                        cursorColor = WowForeverDialogStyle.gold,
+                    ),
+                )
+                Button(
+                    onClick = {
+                        if (!codeSent) run { client.requestCode(email.trim()); codeSent = true; status = "Código enviado. Revisa tu correo." }
+                        else run {
+                            session = client.verifyCode(email.trim(), code.trim())
+                            account = client.account()
+                            status = "Sesión iniciada."
+                        }
+                    },
+                    enabled = !busy && email.contains('@') && (!codeSent || code.isNotBlank()),
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = WowForeverDialogStyle.gold, contentColor = WowForeverDialogStyle.ink),
+                    shape = WowForeverDialogStyle.shape,
+                ) { Text(if (codeSent) "Verificar código e iniciar sesión" else "Enviar código") }
+            } else {
+                Text(session?.user?.email.orEmpty(), color = WowForeverDialogStyle.muted, style = MaterialTheme.typography.bodySmall)
+                TextButton(
+                    onClick = { run { session = null; account = null; client.signOut(); codeSent = false; code = ""; status = "Sesión cerrada." } },
+                    enabled = !busy,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold),
+                ) { Text("Cerrar sesión", style = MaterialTheme.typography.labelLarge) }
+                if (account == null) {
+                    Text(if (error == null) "Consultando saldo de créditos…" else "Saldo no disponible.", color = WowMuted, style = MaterialTheme.typography.bodySmall)
+                } else {
+                    val usageProgress = (account!!.consumedPercent / 100).toFloat()
+                    Text("Créditos disponibles: ${account!!.balance}", color = WowGold, style = MaterialTheme.typography.titleSmall)
+                    LinearProgressIndicator(
+                        progress = { usageProgress },
+                        modifier = Modifier.fillMaxWidth().height(8.dp),
+                        color = WowGold,
+                        trackColor = WowGold.copy(alpha = 0.16f),
+                    )
+                    Text(
+                        "Consumido: ${String.format(Locale.getDefault(), "%.2f", account!!.consumedPercent)}% · Disponible: ${String.format(Locale.getDefault(), "%.2f", account!!.remainingPercent)}%",
+                        color = WowForeverDialogStyle.muted,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun ConfigurationPanel(modifier: Modifier) {
+        Column(
+            modifier.border(1.dp, WowForeverDialogStyle.border, WowForeverDialogStyle.shape)
+                .background(WowForeverDialogStyle.panel, WowForeverDialogStyle.shape).padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text("Configuración", color = WowGold, style = MaterialTheme.typography.titleSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Activar asistente", Modifier.weight(1f), color = WowForeverDialogStyle.muted, style = MaterialTheme.typography.bodySmall)
+                Switch(
+                    checked = enabled && session != null,
+                    onCheckedChange = { enabled = it; settings.enabled = it },
+                    enabled = session != null,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = WowForeverDialogStyle.ink,
+                        checkedTrackColor = WowForeverDialogStyle.gold,
+                        uncheckedThumbColor = WowForeverDialogStyle.muted,
+                        uncheckedTrackColor = WowForeverDialogStyle.background,
+                        uncheckedBorderColor = WowForeverDialogStyle.border,
+                    ),
+                )
+            }
+            if (session == null) Text("Inicia sesión para activar el asistente.", color = WowMuted, style = MaterialTheme.typography.labelSmall)
+            Text("Modo de respuesta", color = WowForeverDialogStyle.muted, style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = responseMode == AssistantResponseMode.VOICE,
+                    onClick = { responseMode = AssistantResponseMode.VOICE; settings.responseMode = responseMode },
+                    label = { Text("Voz") },
+                    leadingIcon = { Icon(Icons.Default.Mic, contentDescription = null) },
+                    trailingIcon = if (responseMode == AssistantResponseMode.VOICE) { { Icon(Icons.Default.Check, contentDescription = null) } } else null,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = WowForeverDialogStyle.background,
+                        labelColor = WowForeverDialogStyle.muted,
+                        selectedContainerColor = WowGold,
+                        selectedLabelColor = WowForeverDialogStyle.ink,
+                        selectedLeadingIconColor = WowForeverDialogStyle.ink,
+                        selectedTrailingIconColor = WowForeverDialogStyle.ink,
+                    ),
+                    modifier = Modifier.weight(1f).heightIn(min = 36.dp),
+                )
+                FilterChip(
+                    selected = responseMode == AssistantResponseMode.TEXT,
+                    onClick = { responseMode = AssistantResponseMode.TEXT; settings.responseMode = responseMode },
+                    label = { Text("Texto") },
+                    leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null) },
+                    trailingIcon = if (responseMode == AssistantResponseMode.TEXT) { { Icon(Icons.Default.Check, contentDescription = null) } } else null,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = WowForeverDialogStyle.background,
+                        labelColor = WowForeverDialogStyle.muted,
+                        selectedContainerColor = WowGold,
+                        selectedLabelColor = WowForeverDialogStyle.ink,
+                        selectedLeadingIconColor = WowForeverDialogStyle.ink,
+                        selectedTrailingIconColor = WowForeverDialogStyle.ink,
+                    ),
+                    modifier = Modifier.weight(1f).heightIn(min = 36.dp),
+                )
+            }
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Surface(
+                Modifier.widthIn(max = 640.dp).fillMaxWidth(0.94f)
+                    .heightIn(max = minOf(760.dp, maxHeight * 0.92f)).frameBorder(),
+                shape = WowForeverDialogStyle.shape,
+                color = WowForeverDialogStyle.background,
+            ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Asistente IA", Modifier.weight(1f), color = WowGold, style = MaterialTheme.typography.titleMedium)
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Close, "Cerrar", tint = WowGold) }
+                }
+                HorizontalDivider(color = WowForeverDialogStyle.border)
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("Tu compañero para Azeroth", color = WowGold, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Consulta información con fuentes, dicta mensajes al chat y recibe respuestas por voz o texto. Busca lugares y crea rutas TomTom.",
+                        color = WowForeverDialogStyle.muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text("Cuenta independiente de Battle.net y Classic Forever · cada consulta consume créditos; las recargas son manuales. Las respuestas de voz las genera IA.", color = WowMuted, style = MaterialTheme.typography.labelSmall)
+
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        if (maxWidth >= 560.dp) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                                AccountPanel(Modifier.weight(1f))
+                                ConfigurationPanel(Modifier.weight(1f))
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                AccountPanel(Modifier.fillMaxWidth())
+                                ConfigurationPanel(Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                    account?.let { data ->
+                        if (data.packs.isNotEmpty()) {
+                            Text("Recargar créditos", color = WowGold, style = MaterialTheme.typography.titleSmall)
+                            data.packs.forEach { pack ->
+                                OutlinedButton(
+                                    onClick = { run {
+                                        val checkoutUrl = client.checkout(pack.id, UUID.randomUUID().toString())
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(checkoutUrl)))
+                                    } },
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = WowForeverDialogStyle.gold),
+                                ) { Text("${pack.label} · ${pack.credits} créditos") }
+                            }
+                        }
+                        Text("Pagos y consumos", color = WowGold, style = MaterialTheme.typography.titleSmall)
+                        if (data.ledger.isEmpty()) Text("Todavía no hay movimientos.", color = WowMuted, style = MaterialTheme.typography.bodySmall)
+                        data.ledger.forEach { movement ->
+                            Text(
+                                "${formatMovementDate(movement.createdAt)} · ${movement.kind} · ${movement.credits} créditos",
+                                color = WowForeverDialogStyle.muted,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = WowForeverDialogStyle.gold, trackColor = WowForeverDialogStyle.panel)
+                    if (status.isNotBlank()) Text(status, color = WowGold, style = MaterialTheme.typography.bodySmall)
+                    error?.let { Text(it, color = WowError, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            }
+        }
+    }
+}
+
+private fun formatMovementDate(value: String): String = runCatching {
+    DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", Locale.getDefault())
+        .withZone(ZoneId.systemDefault()).format(Instant.parse(value))
+}.getOrDefault(value)

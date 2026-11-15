@@ -11,7 +11,10 @@
     "api/diagnostics/reports.ts": { "maxDuration": 30 },
     "api/diagnostics/purge.ts": { "maxDuration": 30 },
     "api/performance/reports.ts": { "maxDuration": 30 },
-    "api/performance/purge.ts": { "maxDuration": 60 }
+    "api/performance/purge.ts": { "maxDuration": 60 },
+    "api/assistant/requests.ts": { "maxDuration": 120 },
+    "api/assistant/checkout.ts": { "maxDuration": 30 },
+    "api/assistant/webhook.ts": { "maxDuration": 30 }
   },
   "crons": [{ "path": "/api/diagnostics/purge", "schedule": "0 3 * * *" }, { "path": "/api/performance/purge", "schedule": "30 3 * * *" }]
 }

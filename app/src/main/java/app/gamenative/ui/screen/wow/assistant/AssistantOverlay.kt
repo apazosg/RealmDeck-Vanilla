@@ -1,0 +1,714 @@
+package app.gamenative.ui.screen.wow.assistant
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import app.gamenative.PluviaApp
+import app.gamenative.R
+import app.gamenative.ui.screen.wow.WowForeverDialogStyle
+import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
+import com.winlator.xenvironment.components.MicrophoneComponent
+import com.winlator.xserver.XServer
+import com.winlator.winhandler.WinHandler
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current
+    val settings = remember { AssistantSettings(context) }
+    val client = remember { AssistantClient(context) }
+    val scope = rememberCoroutineScope()
+    val handler = remember { Handler(Looper.getMainLooper()) }
+    var session by remember { mutableStateOf(client.savedSession()) }
+    var status by remember { mutableStateOf("") }
+    var balance by remember { mutableStateOf<Long?>(null) }
+    var recording by remember { mutableStateOf(false) }
+    var processing by remember { mutableStateOf(false) }
+    var deliveryPending by remember { mutableStateOf(false) }
+    var panelOpen by remember { mutableStateOf(false) }
+    var answer by remember { mutableStateOf<AssistantAction.Answer?>(null) }
+    var showSources by remember { mutableStateOf(false) }
+    var retryAudio by remember { mutableStateOf<File?>(null) }
+    var retryRequestId by remember { mutableStateOf<String?>(null) }
+    var retryDuration by remember { mutableStateOf(0.0) }
+    var captureStartedAt by remember { mutableStateOf(0L) }
+    var canRetry by remember { mutableStateOf(false) }
+    var panelSources by remember { mutableStateOf(emptyList<AssistantSource>()) }
+    var hideVoiceResultPanel by remember { mutableStateOf(false) }
+    var activeFile by remember { mutableStateOf<File?>(null) }
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var playbackFile by remember { mutableStateOf<File?>(null) }
+    var speaking by remember { mutableStateOf(false) }
+    var voiceMonitorJob by remember { mutableStateOf<Job?>(null) }
+    var voiceDetected by remember { mutableStateOf(false) }
+    var lastVoiceAt by remember { mutableStateOf(0L) }
+    var permissionGrantedPending by remember { mutableStateOf(false) }
+    var requestJob by remember { mutableStateOf<Job?>(null) }
+    var deliveryTimeoutJob by remember { mutableStateOf<Job?>(null) }
+    val generation = remember { AtomicInteger() }
+    var lifecycleResumed by remember { mutableStateOf(lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    var robotPosition by remember { mutableStateOf<Offset?>(null) }
+    var panelHeight by remember { mutableStateOf(100.dp) }
+    var dragged by remember { mutableStateOf(false) }
+    var downX by remember { mutableStateOf(0f) }
+    var downY by remember { mutableStateOf(0f) }
+    var lastX by remember { mutableStateOf(0f) }
+    var lastY by remember { mutableStateOf(0f) }
+    var finishCaptureAction: (() -> Unit)? = null
+    fun gameMic() = PluviaApp.xEnvironment?.getComponent(MicrophoneComponent::class.java)
+
+    fun stopPlayback() {
+        val current = player
+        player = null
+        speaking = false
+        runCatching { current?.stop() }
+        runCatching { current?.release() }
+        playbackFile?.delete()
+        playbackFile = null
+    }
+
+    fun stopCapture(keepFile: Boolean) {
+        voiceMonitorJob?.cancel()
+        voiceMonitorJob = null
+        voiceDetected = false
+        val current = recorder
+        recorder = null
+        if (current != null) {
+            runCatching { current.stop() }
+            runCatching { current.release() }
+        }
+        recording = false
+        gameMic()?.resumeAfterAssistant()
+        if (!keepFile) {
+            activeFile?.delete()
+            activeFile = null
+        }
+    }
+
+    fun startCapture() {
+        if (recording || processing || deliveryPending) return
+        hideVoiceResultPanel = false
+        if (!settings.enabled) {
+            status = "Asistente desactivado. Ve a Launcher > Asistente IA."
+            return
+        }
+        if (session == null) {
+            status = "Inicia sesión en Launcher > Asistente IA."
+            return
+        }
+        if (balance == 0L) {
+            status = "Sin saldo. Ve a Launcher > Asistente IA para recargar."
+            return
+        }
+        if (!lifecycleResumed) return
+        stopPlayback()
+        answer = null
+        panelSources = emptyList()
+        showSources = false
+        canRetry = false
+        val path = File(context.cacheDir, "assistant-${UUID.randomUUID()}.m4a")
+        var createdRecorder: MediaRecorder? = null
+        try {
+            gameMic()?.suspendForAssistant()
+            val audioRecorder = MediaRecorder().also { createdRecorder = it }
+            audioRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            audioRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            audioRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            audioRecorder.setAudioEncodingBitRate(64000)
+            audioRecorder.setAudioSamplingRate(24000)
+            audioRecorder.setOutputFile(path.absolutePath)
+            audioRecorder.prepare()
+            audioRecorder.start()
+            recorder = audioRecorder
+            activeFile = path
+            captureStartedAt = SystemClock.elapsedRealtime()
+            voiceDetected = false
+            lastVoiceAt = 0L
+            recording = true
+            status = "Escuchando…"
+            voiceMonitorJob?.cancel()
+            voiceMonitorJob = scope.launch {
+                var loudSamples = 0
+                while (recording && lifecycleResumed) {
+                    delay(100)
+                    val amplitude = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
+                    val now = SystemClock.elapsedRealtime()
+                    if (amplitude >= 1_200) {
+                        loudSamples++
+                        if (voiceDetected || loudSamples >= 2) {
+                            voiceDetected = true
+                            lastVoiceAt = now
+                        }
+                    } else if (voiceDetected && now - lastVoiceAt >= 1_300L) {
+                        voiceMonitorJob = null
+                        finishCaptureAction?.invoke()
+                        break
+                    } else {
+                        loudSamples = 0
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            runCatching { createdRecorder?.stop() }
+            runCatching { createdRecorder?.release() }
+            recorder = null
+            activeFile = null
+            recording = false
+            path.delete()
+            gameMic()?.resumeAfterAssistant()
+            status = error.message ?: "No se pudo iniciar la grabación."
+        }
+    }
+
+    fun processAudio(file: File, requestId: String, duration: Double) {
+        if (!settings.enabled || !lifecycleResumed || session == null) return
+        retryAudio = file
+        retryRequestId = requestId
+        retryDuration = duration
+        canRetry = false
+        processing = true
+        hideVoiceResultPanel = false
+        status = "Procesando…"
+        val callGeneration = generation.get()
+        val isCurrentGame = {
+            callGeneration == generation.get() &&
+                lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                settings.enabled && client.savedSession() != null &&
+                xServer != null && winHandler != null &&
+                WinHandler.getActiveInstance() === winHandler &&
+                PluviaApp.xServerView?.getxServer() === xServer && xServer.winHandler === winHandler
+        }
+        requestJob = scope.launch {
+            var waitingForDelivery = false
+            try {
+                if (!isCurrentGame()) return@launch
+                val reply = client.request(file, "audio/mp4", duration, requestId, settings.responseMode)
+                if (!isCurrentGame()) return@launch
+                if (reply.requestId != requestId) error("Respuesta del asistente no coincide con la solicitud.")
+                if (settings.isHandled(reply.requestId)) {
+                    status = "Esta solicitud ya se había gestionado."
+                    retryAudio?.takeIf { it != file }?.delete()
+                    file.delete()
+                    retryAudio = null
+                    retryRequestId = null
+                    return@launch
+                }
+                balance = reply.balance
+                val result = reply.result
+                if (result is AssistantAction.SendChat && AssistantGameInput.chatCommand(result) == null) {
+                    error("No se pudo preparar el mensaje para el chat.")
+                }
+                if ((result is AssistantAction.SendChat || result is AssistantAction.AddWaypoint) &&
+                    (xServer == null || winHandler == null)) error("La partida ya no está disponible.")
+                if (result is AssistantAction.AddWaypoint &&
+                    (result.mapId <= 0 || !result.x.isFinite() || result.x !in 0.0..100.0 ||
+                        !result.y.isFinite() || result.y !in 0.0..100.0 || result.name.isBlank() ||
+                        result.name.contains('\n') || result.name.contains('\r'))) {
+                    error("Coordenadas de TomTom no válidas.")
+                }
+                when (result) {
+                    is AssistantAction.SendChat, is AssistantAction.AddWaypoint -> {
+                        val server = xServer!!
+                        val handler = winHandler!!
+                        val successStatus = when (result) {
+                            is AssistantAction.SendChat -> "Mensaje enviado. Saldo: ${reply.balance}"
+                            is AssistantAction.AddWaypoint -> {
+                                panelSources = result.sources
+                                "Punto enviado a TomTom; requiere TomTom activo. Saldo: ${reply.balance}"
+                            }
+                            is AssistantAction.Answer -> error("Acción inesperada.")
+                        }
+                        val onDelivered: (Boolean) -> Unit = { delivered ->
+                            if (callGeneration == generation.get() && deliveryPending) {
+                                deliveryTimeoutJob?.cancel()
+                                deliveryTimeoutJob = null
+                                if (!isCurrentGame()) {
+                                    deliveryPending = false
+                                    processing = false
+                                    canRetry = false
+                                    status = "La partida ya no está disponible."
+                                } else if (delivered) {
+                                    deliveryPending = false
+                                    processing = false
+                                    canRetry = false
+                                    status = if (settings.markHandled(reply.requestId)) successStatus
+                                    else "Esta solicitud ya se había gestionado."
+                                    retryAudio?.takeIf { it != file }?.delete()
+                                    file.delete()
+                                    retryAudio = null
+                                    retryRequestId = null
+                                } else {
+                                    deliveryPending = false
+                                    processing = false
+                                    canRetry = true
+                                    status = "No se pudo entregar al juego. Puedes reintentar."
+                                }
+                            }
+                        }
+                        deliveryPending = true
+                        waitingForDelivery = true
+                        when (result) {
+                            is AssistantAction.SendChat -> AssistantGameInput.send(
+                                server, handler, result, isCurrentGame, onDelivered,
+                            )
+                            is AssistantAction.AddWaypoint -> AssistantGameInput.addWaypoint(
+                                server, handler, result, isCurrentGame, onDelivered,
+                            )
+                            else -> Unit
+                        }
+                        deliveryTimeoutJob?.cancel()
+                        deliveryTimeoutJob = scope.launch {
+                            delay(10_000)
+                            if (callGeneration == generation.get() && deliveryPending) {
+                                generation.incrementAndGet()
+                                deliveryPending = false
+                                processing = false
+                                canRetry = true
+                                status = "No se pudo confirmar la entrega al juego. Puedes reintentar."
+                            }
+                        }
+                    }
+                    is AssistantAction.Answer -> {
+                        if (!isCurrentGame()) return@launch
+                        answer = result.takeIf { settings.responseMode == AssistantResponseMode.TEXT }
+                        panelSources = result.sources
+                        showSources = false
+                        if (settings.responseMode == AssistantResponseMode.VOICE) {
+                            val audio = result.audio ?: error("La respuesta no incluye audio.")
+                            val audioFile = File(context.cacheDir, "assistant-response-$requestId")
+                            audioFile.writeBytes(android.util.Base64.decode(audio.base64, android.util.Base64.DEFAULT))
+                            stopPlayback()
+                            val audioPlayer = MediaPlayer()
+                            player = audioPlayer
+                            playbackFile = audioFile
+                            audioPlayer.setDataSource(audioFile.absolutePath)
+                            audioPlayer.setOnCompletionListener {
+                                if (player === audioPlayer) {
+                                    player = null
+                                    speaking = false
+                                    playbackFile = null
+                                    runCatching { audioPlayer.release() }
+                                    audioFile.delete()
+                                    if (callGeneration == generation.get() && lifecycleResumed) {
+                                        status = "Respuesta reproducida. Saldo: ${reply.balance}"
+                                    }
+                                }
+                            }
+                            audioPlayer.setOnErrorListener { _, _, _ ->
+                                if (player === audioPlayer) {
+                                    player = null
+                                    speaking = false
+                                    playbackFile = null
+                                    runCatching { audioPlayer.release() }
+                                    audioFile.delete()
+                                    if (callGeneration == generation.get() && lifecycleResumed) status = "No se pudo reproducir la respuesta."
+                                }
+                                true
+                            }
+                            audioPlayer.prepare()
+                            if (!isCurrentGame()) {
+                                stopPlayback()
+                                return@launch
+                            }
+                            audioPlayer.start()
+                            speaking = true
+                            hideVoiceResultPanel = false
+                            panelOpen = false
+                            status = "Reproduciendo respuesta…"
+                        } else {
+                            panelOpen = true
+                            status = "Respuesta lista. Saldo: ${reply.balance}"
+                        }
+                        if (settings.markHandled(reply.requestId)) {
+                            retryAudio?.takeIf { it != file }?.delete()
+                            file.delete()
+                            retryAudio = null
+                            retryRequestId = null
+                        } else {
+                            status = "Esta solicitud ya se había gestionado."
+                        }
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (callGeneration == generation.get() && lifecycleResumed) {
+                    stopPlayback()
+                    deliveryPending = false
+                    waitingForDelivery = false
+                    status = error.message ?: "Error del asistente."
+                    canRetry = true
+                }
+            } finally {
+                if (callGeneration == generation.get() && !waitingForDelivery) processing = false
+            }
+        }
+    }
+
+    fun finishCapture() {
+        if (!recording) return
+        voiceMonitorJob?.cancel()
+        voiceMonitorJob = null
+        val detectedSpeech = voiceDetected
+        voiceDetected = false
+        val elapsed = (SystemClock.elapsedRealtime() - captureStartedAt) / 1000.0
+        val file = activeFile
+        val started = recorder
+        recorder = null
+        val stopFailure = runCatching { started?.stop() }.exceptionOrNull()
+        runCatching { started?.release() }
+        if (stopFailure != null) {
+            file?.delete()
+            activeFile = null
+            gameMic()?.resumeAfterAssistant()
+            status = "No se pudo finalizar la grabación."
+            recording = false
+            return
+        }
+        recording = false
+        gameMic()?.resumeAfterAssistant()
+        if (!detectedSpeech) {
+            file?.delete()
+            activeFile = null
+            status = "No se detectó voz. Toca el asistente para intentarlo de nuevo."
+            return
+        }
+        if (file == null || !file.exists() || file.length() == 0L) {
+            status = "No se capturó audio."
+            return
+        }
+        val duration = elapsed.coerceAtLeast(1.0)
+        processAudio(file, UUID.randomUUID().toString(), duration)
+    }
+    finishCaptureAction = { finishCapture() }
+
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) permissionGrantedPending = true
+        else status = "Permite el micrófono para usar el asistente."
+    }
+    LaunchedEffect(lifecycleResumed, permissionGrantedPending) {
+        if (lifecycleResumed && permissionGrantedPending) {
+            permissionGrantedPending = false
+            startCapture()
+        }
+    }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                lifecycleResumed = false
+                generation.incrementAndGet()
+                requestJob?.cancel()
+                requestJob = null
+                deliveryTimeoutJob?.cancel()
+                deliveryTimeoutJob = null
+                processing = false
+                deliveryPending = false
+                stopCapture(keepFile = false)
+                stopPlayback()
+                status = ""
+            } else if (event == Lifecycle.Event.ON_RESUME) {
+                lifecycleResumed = true
+            }
+        }
+        lifecycle.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.lifecycle.removeObserver(observer)
+            lifecycleResumed = false
+            generation.incrementAndGet()
+            permissionGrantedPending = false
+            requestJob?.cancel()
+            requestJob = null
+            deliveryTimeoutJob?.cancel()
+            deliveryTimeoutJob = null
+            stopCapture(keepFile = false)
+            stopPlayback()
+            retryAudio?.delete()
+        }
+    }
+
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val initialPosition = with(density) {
+            Offset((maxWidth - 66.dp).toPx(), (maxHeight - 66.dp).toPx())
+        }
+        val maxRobotX = with(density) { (maxWidth - 62.dp).toPx().coerceAtLeast(0f) }
+        val maxRobotY = with(density) { (maxHeight - 62.dp).toPx().coerceAtLeast(0f) }
+        val storedPosition = robotPosition ?: initialPosition
+        val position = Offset(storedPosition.x.coerceIn(0f, maxRobotX), storedPosition.y.coerceIn(0f, maxRobotY))
+        val panelVisible = panelOpen || recording || processing || speaking || canRetry || (status.isNotEmpty() && !hideVoiceResultPanel)
+        val panelWidth = minOf(if (settings.responseMode == AssistantResponseMode.VOICE) 250.dp else 360.dp, maxWidth - 16.dp)
+        val panelX = with(density) {
+            (position.x.toDp() - panelWidth / 2 + 27.dp).coerceIn(8.dp, maxWidth - panelWidth - 8.dp)
+        }
+        val robotTop = with(density) { position.y.toDp() }
+        val aboveSpace = (robotTop - 16.dp).coerceAtLeast(0.dp)
+        val belowSpace = (maxHeight - robotTop - 70.dp).coerceAtLeast(0.dp)
+        val panelAboveRobot = aboveSpace >= belowSpace
+        val availablePanelSpace = if (panelAboveRobot) aboveSpace else belowSpace
+        val panelHeightLimit = if (settings.responseMode == AssistantResponseMode.VOICE) 210.dp else 300.dp
+        val panelMaxHeight = minOf(availablePanelSpace, panelHeightLimit)
+        val panelY = if (panelAboveRobot) {
+            (robotTop - 8.dp - panelHeight.coerceAtMost(panelMaxHeight)).coerceAtLeast(8.dp)
+        } else {
+            robotTop + 62.dp
+        }
+        val listeningPulse by rememberInfiniteTransition(label = "assistant-listening")
+            .animateFloat(0.88f, 1f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "listening-pulse")
+        Image(
+            painter = painterResource(R.drawable.wow_ai_assistant_robot),
+            contentDescription = if (recording) "Asistente IA, escuchando" else "Asistente IA",
+            modifier = Modifier
+                .offset { IntOffset(position.x.toInt(), position.y.toInt()) }
+                .size(54.dp)
+                .graphicsLayer {
+                    if (recording) {
+                        scaleX = listeningPulse
+                        scaleY = listeningPulse
+                    }
+                }
+                .background(if (recording) Color(0xFF741F1F) else WowForeverDialogStyle.background, WowForeverDialogStyle.shape)
+                .then(if (recording) Modifier.border(2.dp, Color(0xFFFF3B30), WowForeverDialogStyle.shape) else Modifier.frameBorder())
+                .pointerInteropFilter { event ->
+                    val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            dragged = false
+                            downX = event.rawX
+                            downY = event.rawY
+                            lastX = downX
+                            lastY = downY
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = event.rawX - downX
+                            val dy = event.rawY - downY
+                            if (!dragged && (dx * dx + dy * dy > touchSlop * touchSlop)) {
+                                dragged = true
+                            }
+                            if (dragged) {
+                                val deltaX = event.rawX - lastX
+                                val deltaY = event.rawY - lastY
+                                val storedPosition = robotPosition ?: initialPosition
+                                val currentPosition = Offset(
+                                    storedPosition.x.coerceIn(0f, maxRobotX),
+                                    storedPosition.y.coerceIn(0f, maxRobotY),
+                                )
+                                robotPosition = Offset(
+                                    (currentPosition.x + deltaX).coerceIn(0f, maxRobotX),
+                                    (currentPosition.y + deltaY).coerceIn(0f, maxRobotY),
+                                )
+                            }
+                            lastX = event.rawX
+                            lastY = event.rawY
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            if (!dragged) {
+                                if (recording) {
+                                    finishCapture()
+                                } else {
+                                    stopPlayback()
+                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                        startCapture()
+                                    } else {
+                                        permission.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_CANCEL -> {
+                            if (recording) {
+                                stopCapture(keepFile = false)
+                                status = ""
+                            }
+                            true
+                        }
+                        else -> true
+                    }
+                },
+        )
+        if (panelVisible) {
+            AssistantPanel(
+                status = status,
+                balance = balance,
+                processing = processing,
+                deliveryPending = deliveryPending,
+                recording = recording,
+                speaking = speaking,
+                answer = answer,
+                panelSources = panelSources,
+                showSources = showSources,
+                panelWidth = panelWidth,
+                panelMaxHeight = panelMaxHeight,
+                onSizeChanged = { panelHeight = with(density) { it.height.toDp() } },
+                modifier = Modifier.offset { IntOffset(with(density) { panelX.roundToPx() }, with(density) { panelY.roundToPx() }) },
+                onSources = { showSources = !showSources },
+                onRetry = {
+                    val file = retryAudio
+                    val id = retryRequestId
+                    if (file != null && id != null) processAudio(file, id, retryDuration)
+                },
+                canRetry = canRetry,
+                onClose = {
+                    generation.incrementAndGet()
+                    requestJob?.cancel()
+                    requestJob = null
+                    deliveryTimeoutJob?.cancel()
+                    deliveryTimeoutJob = null
+                    processing = false
+                    deliveryPending = false
+                    if (recording) {
+                        stopCapture(keepFile = false)
+                        status = ""
+                    }
+                    if (speaking) stopPlayback()
+                    panelOpen = false
+                    answer = null
+                    showSources = false
+                    canRetry = false
+                    status = ""
+                    panelSources = emptyList()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AssistantPanel(
+    status: String,
+    balance: Long?,
+    processing: Boolean,
+    deliveryPending: Boolean,
+    recording: Boolean,
+    speaking: Boolean,
+    answer: AssistantAction.Answer?,
+    panelSources: List<AssistantSource>,
+    showSources: Boolean,
+    panelWidth: androidx.compose.ui.unit.Dp,
+    panelMaxHeight: androidx.compose.ui.unit.Dp,
+    onSizeChanged: (androidx.compose.ui.unit.IntSize) -> Unit,
+    modifier: Modifier,
+    onSources: () -> Unit,
+    onRetry: () -> Unit,
+    canRetry: Boolean,
+    onClose: () -> Unit,
+) {
+    val uriHandler = LocalUriHandler.current
+    Surface(
+        modifier = modifier.width(panelWidth).heightIn(max = panelMaxHeight).frameBorder().onSizeChanged(onSizeChanged),
+        color = WowForeverDialogStyle.background.copy(alpha = 0.82f),
+        shape = WowForeverDialogStyle.shape,
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(R.drawable.wow_ai_assistant_robot), null, Modifier.size(28.dp))
+                Text("Asistente IA", Modifier.weight(1f), color = WowForeverDialogStyle.gold)
+                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Close, "Cerrar", tint = WowForeverDialogStyle.gold, modifier = Modifier.size(18.dp))
+                }
+            }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    when {
+                        recording -> Icon(Icons.Default.Mic, contentDescription = "Escuchando", tint = Color(0xFFFF5A52), modifier = Modifier.size(18.dp).padding(end = 4.dp))
+                        processing || deliveryPending -> CircularProgressIndicator(modifier = Modifier.size(18.dp), color = WowForeverDialogStyle.gold, strokeWidth = 2.dp)
+                        speaking -> Icon(Icons.Default.VolumeUp, contentDescription = "Reproduciendo respuesta", tint = WowForeverDialogStyle.gold, modifier = Modifier.size(18.dp))
+                    }
+                    Text(
+                        when { recording -> "Escuchando…"; processing -> "Procesando…"; else -> status },
+                        color = if (recording) Color(0xFFFF5A52) else WowForeverDialogStyle.muted,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                balance?.let { Text("Saldo: $it", color = WowForeverDialogStyle.muted) }
+                answer?.let { Text(it.text, color = WowForeverDialogStyle.muted) }
+                if (panelSources.isNotEmpty()) TextButton(onClick = onSources, colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold)) { Text("Fuentes") }
+                if (showSources) panelSources.forEach { source ->
+                    TextButton(
+                        onClick = { runCatching { uriHandler.openUri(source.url) } },
+                        colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold),
+                    ) { Text(source.title.ifBlank { source.url }) }
+                }
+                if (canRetry && !processing && !recording) {
+                    TextButton(onClick = onRetry, colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold)) { Text("Reintentar") }
+                }
+            }
+        }
+    }
+}

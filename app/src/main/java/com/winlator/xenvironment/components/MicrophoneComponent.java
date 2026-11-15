@@ -73,6 +73,10 @@ public class MicrophoneComponent extends EnvironmentComponent {
     private final File fifoFile;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean paused = new AtomicBoolean(false);
+    private final Object recorderLock = new Object();
+    private boolean lifecyclePaused;
+    private boolean assistantSuspended;
+    private boolean recorderActive;
 
     private volatile Thread worker;
 
@@ -113,12 +117,51 @@ public class MicrophoneComponent extends EnvironmentComponent {
 
     /** Releases the microphone while the activity is in the background. */
     public void pause() {
-        paused.set(true);
+        synchronized (recorderLock) {
+            lifecyclePaused = true;
+            updatePaused();
+            awaitRecorderRelease();
+        }
     }
 
     /** Re-acquires the microphone when the activity comes back to the foreground. */
     public void resume() {
-        paused.set(false);
+        synchronized (recorderLock) {
+            lifecyclePaused = false;
+            updatePaused();
+        }
+    }
+
+    /** Temporarily gives another Android recorder exclusive access, preserving lifecycle pause. */
+    public void suspendForAssistant() {
+        synchronized (recorderLock) {
+            assistantSuspended = true;
+            updatePaused();
+            awaitRecorderRelease();
+        }
+    }
+
+    /** Allows the game microphone to resume only when the app lifecycle is foregrounded. */
+    public void resumeAfterAssistant() {
+        synchronized (recorderLock) {
+            assistantSuspended = false;
+            updatePaused();
+        }
+    }
+
+    private void updatePaused() {
+        paused.set(lifecyclePaused || assistantSuspended);
+    }
+
+    private void awaitRecorderRelease() {
+        while (recorderActive) {
+            try {
+                recorderLock.wait();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     private boolean hasPermission() {
@@ -150,13 +193,13 @@ public class MicrophoneComponent extends EnvironmentComponent {
         try {
             while (running.get() && !Thread.currentThread().isInterrupted()) {
                 if (paused.get()) {
-                    recorder = releaseRecorder(recorder);
+                    recorder = releaseBridgeRecorder(recorder);
                     sleep(150);
                     continue;
                 }
 
                 if (recorder == null) {
-                    recorder = createRecorder();
+                    recorder = createBridgeRecorder();
                     if (recorder == null) {
                         // Another app may hold exclusive access; back off instead of spinning.
                         sleep(1000);
@@ -170,7 +213,7 @@ public class MicrophoneComponent extends EnvironmentComponent {
                         || read == AudioRecord.ERROR_DEAD_OBJECT) {
                         // Typically a device disconnect (USB/BT mic unplugged). Rebuild the stream.
                         Timber.tag(TAG).w("AudioRecord.read() failed (%d), reopening", read);
-                        recorder = releaseRecorder(recorder);
+                        recorder = releaseBridgeRecorder(recorder);
                         sleep(250);
                     }
                     continue;
@@ -186,9 +229,27 @@ public class MicrophoneComponent extends EnvironmentComponent {
         } catch (Throwable t) {
             Timber.tag(TAG).e(t, "Microphone bridge terminated");
         } finally {
-            releaseRecorder(recorder);
+            releaseBridgeRecorder(recorder);
             closeQuietly(fd);
             running.set(false);
+        }
+    }
+
+    private AudioRecord releaseBridgeRecorder(AudioRecord recorder) {
+        AudioRecord released = releaseRecorder(recorder);
+        synchronized (recorderLock) {
+            recorderActive = false;
+            recorderLock.notifyAll();
+        }
+        return released;
+    }
+
+    private AudioRecord createBridgeRecorder() {
+        synchronized (recorderLock) {
+            if (paused.get()) return null;
+            AudioRecord recorder = createRecorder();
+            recorderActive = recorder != null;
+            return recorder;
         }
     }
 
@@ -305,5 +366,3 @@ public class MicrophoneComponent extends EnvironmentComponent {
         }
     }
 }
-
-
