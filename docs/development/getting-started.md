@@ -22,6 +22,8 @@ tools/build_forever_patcher.sh app/src/main/jniLibs/arm64-v8a/libforever_patcher
 
 Los scripts preparan componentes externos fijados/verificados y la biblioteca JNI ARM64, y Gradle genera la variante `modernDebug`. La ruta de salida de APK queda bajo `app/build/outputs/apk/modern/debug/`. El proyecto también contiene `.so` versionadas en `app/src/main/jniLibs/arm64-v8a/`; el script nativo construye `forever_patcher_jni`, que corresponde a la función de modo privado descrita en el [README nativo](../../native/forever-patcher/README.md). No se ha comprobado aquí la compilación ni la presencia de artefactos generados.
 
+La UI del asistente se incluye por defecto. Para compilar sin sus botones del launcher ni su overlay en juego, usa `./gradlew assembleModernDebug -PassistantEnabled=false`; para incluirla explícitamente, usa `./gradlew assembleModernDebug -PassistantEnabled=true`. La preferencia enabled del usuario continúa guardada entre APKs; con la UI incluida, controla la aparición del overlay, no el acceso desde el launcher.
+
 Para usar componentes de runtime ya descargados, `tools/fetch_components.sh /ruta/componentes` acepta un directorio local. La preparación Mali y sus hashes están implementados en `tools/fetch_mali_components.sh`, `tools/stage_mali_components.py` y `tools/components.sha256`; no se requiere añadir archivos de juego al repositorio.
 
 ## Ejecutar en Android

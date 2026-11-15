@@ -18,6 +18,7 @@ val keystoreProperties: Properties? = if (keystorePropertiesFile.exists()) {
         load(FileInputStream(keystorePropertiesFile))
     }
 } else null
+val assistantEnabled = providers.gradleProperty("assistantEnabled").map(String::toBoolean).getOrElse(true)
 
 android {
     namespace = "app.gamenative"
@@ -44,6 +45,7 @@ android {
 
         manifestPlaceholders["screenOrientation"] = "sensorLandscape"
         buildConfigField("boolean", "XR_BUILD", "false")
+        buildConfigField("boolean", "ASSISTANT_ENABLED", assistantEnabled.toString())
 
         versionCode = 238
         versionName = "0.0.2"

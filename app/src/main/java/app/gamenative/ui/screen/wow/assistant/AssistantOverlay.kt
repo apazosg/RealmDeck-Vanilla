@@ -69,6 +69,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import app.gamenative.BuildConfig
 import app.gamenative.PluviaApp
 import app.gamenative.R
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle
@@ -88,8 +89,9 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
     val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current
     val settings = remember { AssistantSettings(context) }
+    if (!BuildConfig.ASSISTANT_ENABLED || !settings.enabled) return
+    val lifecycle = LocalLifecycleOwner.current
     val client = remember { AssistantClient(context) }
     val scope = rememberCoroutineScope()
     val handler = remember { Handler(Looper.getMainLooper()) }

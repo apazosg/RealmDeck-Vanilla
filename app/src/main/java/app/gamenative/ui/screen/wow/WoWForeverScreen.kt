@@ -653,12 +653,14 @@ fun WoWForeverScreen(
                             if (isUpdating) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = WowGold)
                         }
                         Column(Modifier.width(quickPanelWidth).align(Alignment.Bottom)) {
-                             OutlinedButton(onClick = { showAssistant = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
-                                 Image(painterResource(R.drawable.wow_ai_assistant_robot), contentDescription = null, modifier = Modifier.size(40.dp), contentScale = ContentScale.Fit)
-                                 Spacer(Modifier.width(8.dp))
-                                 Text("Asistente IA", color = WowGold, maxLines = 1)
+                             if (BuildConfig.ASSISTANT_ENABLED) {
+                                 OutlinedButton(onClick = { showAssistant = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
+                                     Image(painterResource(R.drawable.wow_ai_assistant_robot), contentDescription = null, modifier = Modifier.size(40.dp), contentScale = ContentScale.Fit)
+                                     Spacer(Modifier.width(8.dp))
+                                     Text("Asistente IA", color = WowGold, maxLines = 1)
+                                 }
+                                 Spacer(Modifier.height(8.dp))
                              }
-                             Spacer(Modifier.height(8.dp))
                              OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp)) {
                                  Icon(Icons.Default.Settings, contentDescription = null, tint = WowGold)
                                  Spacer(Modifier.width(8.dp))
@@ -719,12 +721,14 @@ fun WoWForeverScreen(
                         errorMessage?.let { Text(it, color = WowError, fontSize = 11.sp) }
                     }
                         Column(Modifier.width(quickPanelWidth)) {
-                             OutlinedButton(onClick = { showAssistant = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
-                                 Image(painterResource(R.drawable.wow_ai_assistant_robot), contentDescription = null, modifier = Modifier.size(40.dp), contentScale = ContentScale.Fit)
-                                 Spacer(Modifier.width(8.dp))
-                                 Text("Asistente IA", color = WowGold, maxLines = 1)
-                             }
-                             Spacer(Modifier.height(8.dp))
+                              if (BuildConfig.ASSISTANT_ENABLED) {
+                                  OutlinedButton(onClick = { showAssistant = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
+                                      Image(painterResource(R.drawable.wow_ai_assistant_robot), contentDescription = null, modifier = Modifier.size(40.dp), contentScale = ContentScale.Fit)
+                                      Spacer(Modifier.width(8.dp))
+                                      Text("Asistente IA", color = WowGold, maxLines = 1)
+                                  }
+                                  Spacer(Modifier.height(8.dp))
+                              }
                              OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp)) {
                                  Icon(Icons.Default.Settings, contentDescription = null, tint = WowGold)
                                  Spacer(Modifier.width(8.dp))
@@ -746,7 +750,7 @@ fun WoWForeverScreen(
     }
 
     if (showAddons) ForeverAddonsScreen(gamePath = gamePath, onDismiss = { showAddons = false })
-    if (showAssistant) AssistantScreen(onDismiss = { showAssistant = false })
+    if (BuildConfig.ASSISTANT_ENABLED && showAssistant) AssistantScreen(onDismiss = { showAssistant = false })
 
     if (showSettings) Dialog(
         onDismissRequest = { showSettings = false },

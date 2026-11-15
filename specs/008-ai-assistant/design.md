@@ -4,6 +4,8 @@
 
 La capacidad está repartida entre UI Android, entrega de acciones al XServer y API/backend; las fuentes reales están en [spec](spec.md). Los requisitos FR-01–FR-03 viven en `AssistantScreen.kt`, `AssistantModels.kt`, `AssistantClient.kt` y los handlers de cuenta/auth/créditos. FR-04–FR-05 y FR-10/FR-12 residen en `services/backend/src/assistant.ts`. `AssistantOverlay.kt` captura/coordina presentación y reproducción; `AssistantStreamingAudio.kt` es el sink PCM; `AssistantGameInput.kt` entrega únicamente acciones estructuradas y controla el CLIPBOARD X11 privado (FR-06–FR-11). Se conserva la separación entre credenciales del juego y cuenta Supabase.
 
+La propiedad Gradle `assistantEnabled` genera `BuildConfig.ASSISTANT_ENABLED` (por defecto `true`). En `false`, el launcher no compone los botones de acceso y el overlay retorna sin UI; en `true`, el acceso launcher sigue disponible para cambiar la preferencia, y el overlay solo se compone cuando `AssistantSettings.enabled` está activo. No se modifica ni elimina la preferencia persistida al cambiar de APK.
+
 El flujo de request existente es: autenticación → reservar estimación por `requestId`/huella → transcribir → clasificar → investigar si pregunta/navegación → (TTS solo si VOICE y respuesta) → liquidar coste real y guardar respuesta. La estimación no es un tope de liquidación: la RPC serializa por usuario y exige saldo suficiente una vez descontadas otras reservas activas. Si falla la validación, la transacción no deja débito/estado parcial; error libera reserva y resultado ya completado se sirve desde caché. No se introduce API o bandera de streaming: `Accept` selecciona NDJSON únicamente para VOICE. El stream puede emitir PCM mientras sigue la síntesis; resultado terminal espera liquidación.
 
 ## Modelos, contratos e integraciones
@@ -28,5 +30,6 @@ El token de sesión autoriza acciones de cuenta/solicitud; las RPC de saldo/requ
 | AC-03 | Pruebas existentes temporales/revisión estática de estado y callbacks | Sin verificación en dispositivo de la revisión del APK ni entrega real dentro del juego |
 | AC-04 | Sondas de contrato/clasificación y revisión de catálogo/validación | Sin ejecución de comandos o navegación en Forever |
 | AC-05 | Sonda backend simulada, cinco pruebas Android focalizadas y `assembleModernDebug` | Sin reproducción perceptiva ni medición de extremo a extremo |
+| AC-06 | Builds default y `-PassistantEnabled=false`; lectura de `BuildConfig.ASSISTANT_ENABLED` y revisión estática de condiciones launcher/overlay | Sin validación visual en dispositivo |
 
 La evidencia exacta y las revisiones correspondientes se registran en [tasks](tasks.md) y en la sección de evidencias de [spec](spec.md). Las pruebas temporales citadas no añaden dependencias ni archivos al repositorio.
