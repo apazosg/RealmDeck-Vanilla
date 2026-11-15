@@ -60,6 +60,7 @@ import androidx.compose.runtime.setValue
 import app.gamenative.MainActivity
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -95,6 +96,7 @@ import app.gamenative.data.ShooterModeConfig
 import app.gamenative.events.AndroidEvent
 import app.gamenative.ui.enums.Orientation
 import java.util.EnumSet
+import kotlin.math.roundToInt
 import app.gamenative.externaldisplay.ExternalDisplayInputController
 import app.gamenative.externaldisplay.ExternalDisplaySwapController
 import app.gamenative.externaldisplay.SwapInputOverlayView
@@ -1340,7 +1342,23 @@ fun XServerScreen(
         }
     }
 
-    val gameBack: () -> Unit = gameBack@{
+    val openQuickMenu: () -> Unit = {
+        val controllerManager = ControllerManager.getInstance()
+        controllerManager.scanForDevices()
+        hasPhysicalController = controllerManager.getDetectedDevices().isNotEmpty()
+        PluviaApp.touchpadView?.postDelayed({
+            val view = PluviaApp.touchpadView
+            if (view != null) {
+                // Delay technically not required for the function to work but this can
+                // race against tryCapturePointer() and end up capturing after release
+                // was already called
+                view.releasePointerCapture()
+            }
+        }, 100)
+        showQuickMenu = true
+    }
+
+    fun handleGameBack(allowOpenMenu: Boolean) {
         val imeVisible = ViewCompat.getRootWindowInsets(view)
             ?.isVisible(WindowInsetsCompat.Type.ime()) == true
 
@@ -1354,30 +1372,26 @@ fun XServerScreen(
                     if (view.windowToken != null) imm.hideSoftInputFromWindow(view.windowToken, 0)
                 }
             }
-            return@gameBack
+            return
         }
 
         if (showQuickMenu) {
             dismissOverlayMenu()
-            return@gameBack
+            return
         }
 
-        Timber.i("BackHandler")
+        if (allowOpenMenu) {
+            Timber.i("BackHandler")
+            openQuickMenu()
+        }
+    }
 
-        val controllerManager = ControllerManager.getInstance()
-        controllerManager.scanForDevices()
-        hasPhysicalController = controllerManager.getDetectedDevices().isNotEmpty()
-        PluviaApp.touchpadView?.postDelayed({
-            val view = PluviaApp.touchpadView
-            if (view != null) {
-                // Delay technically not required for the function to work but this can
-                // race against tryCapturePointer() and end up capturing after release
-                // was already called
-                view.releasePointerCapture()
-            }
-        }, 100)
-
-        showQuickMenu = true
+    val gameBack: () -> Unit = { handleGameBack(allowOpenMenu = true) }
+    val systemBack: () -> Unit = {
+        handleGameBack(
+            allowOpenMenu = context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
+                .getString("overlay_access", "gesture") != "button",
+        )
     }
 
     DisposableEffect(Unit) {
@@ -1418,11 +1432,11 @@ fun XServerScreen(
     // which no longer delivers KEYCODE_BACK to MainActivity.dispatchKeyEvent.
     // BackHandler registers with OnBackPressedDispatcher to catch that path.
     // Legacy flavor (targetSdk 28) still receives BACK as a KeyEvent, so it keeps
-    // master's event-bus route via registerBackAction(gameBack) below.
-    BackHandler(enabled = BuildConfig.MODERN_ANDROID) { gameBack() }
+    // master's event-bus route via registerBackAction(systemBack) below.
+    BackHandler(enabled = BuildConfig.MODERN_ANDROID) { systemBack() }
 
     DisposableEffect(container) {
-        registerBackAction(gameBack)
+        registerBackAction(systemBack)
         if (isLsfgAvailable) {
             LsfgVkManager.startVsyncClock(context, container)
         }
@@ -2535,6 +2549,49 @@ fun XServerScreen(
             xServer = xServerView?.getxServer(),
             winHandler = xServerView?.getxServer()?.winHandler,
         )
+
+        if (context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
+                .getString("overlay_access", "gesture") == "button") {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val buttonSize = 44.dp
+                val maxX = (constraints.maxWidth - with(LocalDensity.current) { buttonSize.roundToPx() }).coerceAtLeast(0)
+                val maxY = (constraints.maxHeight - with(LocalDensity.current) { buttonSize.roundToPx() }).coerceAtLeast(0)
+                val overlayPrefs = remember(context) { context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE) }
+                var xFraction by remember(overlayPrefs) {
+                    mutableStateOf(overlayPrefs.getFloat("overlay_button_x", 0.9f).coerceIn(0f, 1f))
+                }
+                var yFraction by remember(overlayPrefs) {
+                    mutableStateOf(overlayPrefs.getFloat("overlay_button_y", 0.5f).coerceIn(0f, 1f))
+                }
+                Surface(
+                    modifier = Modifier
+                        .offset { IntOffset((xFraction * maxX).roundToInt(), (yFraction * maxY).roundToInt()) }
+                        .size(buttonSize)
+                        .clickable { openQuickMenu() }
+                        .pointerInput(maxX, maxY) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    overlayPrefs.edit().putFloat("overlay_button_x", xFraction)
+                                        .putFloat("overlay_button_y", yFraction).apply()
+                                },
+                            ) { change, dragAmount ->
+                                change.consume()
+                                if (maxX > 0) xFraction = (xFraction + dragAmount.x / maxX).coerceIn(0f, 1f)
+                                if (maxY > 0) yFraction = (yFraction + dragAmount.y / maxY).coerceIn(0f, 1f)
+                            }
+                        },
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Menu,
+                        contentDescription = stringResource(R.string.cf_launcher_overlay_button),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+        }
 
         // Click highlight overlay (gesture overhaul)
         if (currentGestureConfig.showClickHighlight && clickHighlightPoints.isNotEmpty()) {

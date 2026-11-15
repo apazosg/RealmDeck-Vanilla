@@ -124,6 +124,12 @@ fun WoWForeverScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var overlayAccess by remember {
+        mutableStateOf(
+            context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
+                .getString("overlay_access", "gesture") ?: "gesture"
+        )
+    }
     val detectedGpu = remember { detectWowGpu(context) }
     var panvkVersion by remember {
         mutableStateOf(WowGraphicsProfile.panvkVersion(
@@ -777,6 +783,21 @@ fun WoWForeverScreen(
                 Text(stringResource(R.string.cf_launcher_camera_distance_value, String.format(java.util.Locale.ROOT, "%.1f", cameraZoom)), color = Color.White, fontSize = 12.sp)
             }
             val appSettings: @Composable ColumnScope.() -> Unit = {
+                OptionMenu(
+                    stringResource(
+                        R.string.cf_launcher_overlay_access,
+                        stringResource(if (overlayAccess == "button") R.string.cf_launcher_overlay_button else R.string.cf_launcher_overlay_gesture),
+                    ),
+                    Icons.Default.Settings,
+                    listOf("gesture", "button"),
+                    overlayAccess,
+                    { context.getString(if (it == "button") R.string.cf_launcher_overlay_button else R.string.cf_launcher_overlay_gesture) },
+                    true,
+                ) {
+                    overlayAccess = it
+                    context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit()
+                        .putString("overlay_access", it).apply()
+                }
                 OptionMenu(
                     stringResource(R.string.cf_launcher_background, stringResource(launcherBackground.labelRes)),
                     Icons.Default.Settings,
