@@ -202,7 +202,7 @@ Tareas de este cambio:
 |---|---|---|---|
 | Backend: streaming, instrucciones y medición | `services/backend/src/assistant.ts` | VOZ-01 a VOZ-04 | Verificado localmente y desplegado en producción; smoke HTTP y métricas comprobados. |
 | Android: lectura y reproducción progresivas | `AssistantClient.kt`, `AssistantModels.kt`, `AssistantOverlay.kt` y helper de audio | VOZ-01, VOZ-02 | Verificado localmente: cinco pruebas focalizadas y APK; pendiente audio en dispositivo. |
-| Integración y revisión | Contrato de ambos extremos y este plan | VOZ-01 a VOZ-04 | Contrato y revisiones independientes verificados localmente, backend publicado; consulta real y latencia extremo a extremo pendientes. |
+| Integración y revisión | Contrato de ambos extremos y este plan | VOZ-01 a VOZ-04 | Contrato y revisiones independientes verificados localmente, backend publicado; consulta real completa y latencia extremo a extremo pendientes. |
 
 ### Paso 5 — Interfaz Android
 
@@ -336,6 +336,15 @@ Se medirán mensajes y preguntas representativos en ambos modos de respuesta par
 - Tras la autorización expresa del usuario, `npx --yes vercel deploy --prod --yes`, desde `services/backend/`, publicó el código de `48d1d2e` en `pelele/wow-forever-mali-backend`. Vercel devolvió **READY**, destino **production**, deployment `dpl_6GkdFgcM3Vr76UJgxWT2NcJMg56M` y alias público `https://wow-forever-mali-backend.vercel.app`. Log: `/tmp/opencode/wow-assistant-production-deploy.log`.
 - El alias respondió con los JSON esperados: `GET /api/assistant/account` sin sesión → **401** `unauthenticated`; `GET /api/assistant/requests` → **405** `method-not-allowed`; `POST /api/assistant/requests` sin sesión → **401** `unauthenticated`. Los logs de ese deployment en producción registraron `assistant_request_metrics` con `result: failed`, `authMs` y `totalMs` para el rechazo de autenticación.
 - Estas comprobaciones acreditan publicación, rutas y emisión de métricas, no una consulta autenticada ni la latencia del flujo con OpenAI. No se hicieron llamadas de pago ni se instaló el APK. La reproducción progresiva, el micrófono y las acciones dentro de Forever siguen pendientes de validación en dispositivo.
+
+### Liquidación: incidencia real y corrección del 15 de noviembre de 2026
+
+- El usuario pidió ayuda para llegar al sastre de Ironforge y recibió `service unavailable`. La petición `25f84bb3-427d-407e-8035-462cedc0ddf2`, en modo texto, superó autenticación, reserva, transcripción, clasificación e investigación con OpenAI; falló en `complete`, tras unos 16,7 s en backend. El log de Postgres confirmó `reservation-exceeded` a las **12:42:37.598 UTC**: el coste medido superaba la estimación reservada.
+- La consulta del estado real confirmó `failed`, reserva liberada, coste liquidado nulo y **ningún cargo de uso** para esa petición. La cuenta tenía saldo; el rechazo registrado fue `reservation-exceeded`, no `insufficient-credits`. Esto no elimina el consumo del proveedor ya realizado durante la prueba del usuario.
+- La [migración de liquidación](../../services/backend/supabase/migrations/202611150001_assistant_actual_settlement.sql) elimina únicamente ese tope artificial. Cobra el coste real solo si el saldo, descontadas las demás reservas activas, lo permite; mantiene bloqueo por usuario, transacción, idempotencia y validación del intento. No cambia precios, modelos ni la reserva inicial.
+- Una sonda SQL local en PostgreSQL 16 reprodujo el rechazo anterior y verificó la corrección, insuficiencia de saldo/otras reservas, atomicidad, repetición sin doble cargo e intento obsoleto. Revisión independiente sin hallazgos. La evidencia focalizada se registra en [las tareas de la spec](../../specs/008-ai-assistant/tasks.md).
+- Aplicada en el proyecto Supabase `pelele` a las **13:01:13 UTC**. La lectura posterior comprobó que la función coincide con la migración y conserva propietario, ACL, `SECURITY DEFINER` y `search_path`. Evidencia: `/tmp/opencode/wow-assistant-production-settlement-apply.json`. No se modificaron registros de usuarios ni se hicieron llamadas nuevas a OpenAI. No requiere otra APK ni despliegue Vercel: el cambio es la función SQL utilizada por el backend publicado.
+- **Pendiente:** repetir una petición real tras la corrección y comprobar la respuesta/acción completa. El incidente acredita conexión autenticada y ejecución de proveedores, no calidad de la ubicación, ejecución TomTom, reproducción progresiva ni latencia de una respuesta exitosa.
 
 ### Verificaciones integradas pendientes
 

@@ -4,7 +4,7 @@
 
 La capacidad está repartida entre UI Android, entrega de acciones al XServer y API/backend; las fuentes reales están en [spec](spec.md). Los requisitos FR-01–FR-03 viven en `AssistantScreen.kt`, `AssistantModels.kt`, `AssistantClient.kt` y los handlers de cuenta/auth/créditos. FR-04–FR-05 y FR-10/FR-12 residen en `services/backend/src/assistant.ts`. `AssistantOverlay.kt` captura/coordina presentación y reproducción; `AssistantStreamingAudio.kt` es el sink PCM; `AssistantGameInput.kt` entrega únicamente acciones estructuradas y controla el CLIPBOARD X11 privado (FR-06–FR-11). Se conserva la separación entre credenciales del juego y cuenta Supabase.
 
-El flujo de request existente es: autenticación → reservar por `requestId`/huella → transcribir → clasificar → investigar si pregunta/navegación → (TTS solo si VOICE y respuesta) → liquidar y guardar respuesta. Error libera reserva; resultado ya completado se sirve desde caché. No se introduce API o bandera de streaming: `Accept` selecciona NDJSON únicamente para VOICE. El stream puede emitir PCM mientras sigue la síntesis; resultado terminal espera liquidación.
+El flujo de request existente es: autenticación → reservar estimación por `requestId`/huella → transcribir → clasificar → investigar si pregunta/navegación → (TTS solo si VOICE y respuesta) → liquidar coste real y guardar respuesta. La estimación no es un tope de liquidación: la RPC serializa por usuario y exige saldo suficiente una vez descontadas otras reservas activas. Si falla la validación, la transacción no deja débito/estado parcial; error libera reserva y resultado ya completado se sirve desde caché. No se introduce API o bandera de streaming: `Accept` selecciona NDJSON únicamente para VOICE. El stream puede emitir PCM mientras sigue la síntesis; resultado terminal espera liquidación.
 
 ## Modelos, contratos e integraciones
 
@@ -23,9 +23,9 @@ El token de sesión autoriza acciones de cuenta/solicitud; las RPC de saldo/requ
 
 | Aceptación | Comprobación registrada | Límite |
 |---|---|---|
-| AC-01 | Inspección de cliente/RPC; ejecución de rutas públicas de producción: account/request sin sesión 401, GET requests 405 | Sin recorrido autenticado de cuenta/saldo desde el APK |
+| AC-01 | Inspección de cliente/RPC y prueba focalizada PostgreSQL de liquidación, insuficiencia, rollback, idempotencia y attempt obsoleto; producción confirmó `reservation-exceeded` en el incidente y readback confirmó definición/ACL de la RPC corregida | Falta una solicitud autenticada exitosa posterior a la corrección y el recorrido integral |
 | AC-02 | Typecheck/build backend y sonda temporal de proveedores simulados | No calidad/latencia real de Luna con instrucciones compactas |
-| AC-03 | Pruebas existentes temporales/revisión estática de estado y callbacks | Sin instalación APK ni entrega real dentro del juego |
+| AC-03 | Pruebas existentes temporales/revisión estática de estado y callbacks | Sin verificación en dispositivo de la revisión del APK ni entrega real dentro del juego |
 | AC-04 | Sondas de contrato/clasificación y revisión de catálogo/validación | Sin ejecución de comandos o navegación en Forever |
 | AC-05 | Sonda backend simulada, cinco pruebas Android focalizadas y `assembleModernDebug` | Sin reproducción perceptiva ni medición de extremo a extremo |
 
