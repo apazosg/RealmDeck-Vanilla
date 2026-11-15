@@ -369,7 +369,7 @@ internal object ForeverAddons {
             if (!Files.isDirectory(dir, NOFOLLOW_LINKS)) fail("unsafe-path")
             val candidates = dir.toFile().listFiles()?.filter { it.name.endsWith(".toc", true) } ?: fail("io")
             val file = candidates.sortedBy { it.name }.firstOrNull() ?: return null
-            val text = read(file.toPath(), MAX_TOC).toString(Charsets.UTF_8)
+            val text = readPrefix(file.toPath(), MAX_TOC).toString(Charsets.UTF_8)
             fun field(name: String): String? = text.lineSequence().mapNotNull { line ->
                 Regex("^\\s*##\\s*$name\\s*:\\s*(.*)$", RegexOption.IGNORE_CASE).find(line)?.groupValues?.get(1)
             }.firstOrNull()?.replace(Regex("\\|c[0-9a-fA-F]{8}|\\|r"), "")?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
@@ -436,6 +436,20 @@ internal object ForeverAddons {
                 val buffer = ByteArray(8192)
                 while (true) { val n = input.read(buffer); if (n < 0) break
                     if (out.size() + n > max) fail("unsafe-state"); out.write(buffer, 0, n) }
+            }
+            return out.toByteArray()
+        }
+        private fun readPrefix(path: Path, max: Int): ByteArray {
+            safe(path)
+            if (!Files.isRegularFile(path, NOFOLLOW_LINKS)) fail("unsafe-state")
+            val out = ByteArrayOutputStream()
+            FileInputStream(path.toFile()).use { input ->
+                val buffer = ByteArray(8192)
+                while (out.size() < max) {
+                    val n = input.read(buffer, 0, minOf(buffer.size, max - out.size()))
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                }
             }
             return out.toByteArray()
         }
