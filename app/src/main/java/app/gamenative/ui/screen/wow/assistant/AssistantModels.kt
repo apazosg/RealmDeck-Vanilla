@@ -65,6 +65,13 @@ internal sealed interface AssistantAction {
     ) : AssistantAction
 }
 
+internal fun AssistantAction.followUpContext(): String = when (this) {
+    is AssistantAction.SendChat -> "send_chat channel=$channel recipient=${recipient.orEmpty()} text=$text"
+    is AssistantAction.GameCommand -> "game_command command=$command argument=${argument.orEmpty()}"
+    is AssistantAction.AddWaypoint -> "add_waypoint name=$name map=$map mapId=$mapId x=$x y=$y"
+    is AssistantAction.Answer -> "answer text=$text sources=${sources.joinToString { "${it.title} (${it.url})" }}"
+}
+
 internal data class AssistantReply(val requestId: String, val balance: Long, val result: AssistantAction, val audioStreamed: Boolean = false)
 
 /** Assistant preferences and delivery receipts are independent of both game accounts. */

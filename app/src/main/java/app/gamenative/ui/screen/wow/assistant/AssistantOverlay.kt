@@ -107,6 +107,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
     var retryAudio by remember { mutableStateOf<File?>(null) }
     var retryRequestId by remember { mutableStateOf<String?>(null) }
     var retryDuration by remember { mutableStateOf(0.0) }
+    var followUpContext by remember { mutableStateOf<String?>(null) }
     var captureStartedAt by remember { mutableStateOf(0L) }
     var canRetry by remember { mutableStateOf(false) }
     var panelSources by remember { mutableStateOf(emptyList<AssistantSource>()) }
@@ -295,7 +296,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     streamingAudio = created
                     created
                 } else null
-                val reply = client.request(file, "audio/mp4", duration, requestId, responseMode) { pcm ->
+                val reply = client.request(file, "audio/mp4", duration, requestId, responseMode, followUpContext) { pcm ->
                     if (callGeneration == generation.get()) requestAudioSink?.offer(pcm)
                 }
                 if (!reply.audioStreamed) {
@@ -319,6 +320,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                 balance = reply.balance
                 streamBalance = reply.balance
                 val result = reply.result
+                followUpContext = result.followUpContext()
                 val localGuidance = when {
                     result is AssistantAction.SendChat && result.channel.equals("whisper", ignoreCase = true) ->
                         "Solo puedo responder a susurros, no iniciar nuevos."

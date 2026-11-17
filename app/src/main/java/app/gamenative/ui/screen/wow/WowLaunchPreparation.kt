@@ -22,7 +22,8 @@ import java.io.File
 
 private const val CONTAINER_ID = "wow_forever"
 private const val PROTON_VERSION = "proton-11.0-90624-arm64ec"
-private const val DXVK_VERSION = "2.4.1-wow-aarch64-test"
+private const val PROTON_ASSET = "proton-11.0-90624-arm64ec.wcp"
+private const val DXVK_VERSION = "3.1.1-upstream-arm64-c6f453f"
 
 internal fun prefs(context: Context) = context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
 
@@ -260,7 +261,7 @@ private fun installBundledComponents(context: Context, gpu: WowGraphicsProfile, 
     val protonDir = File(ImageFs.getSharedProtonDir(context), PROTON_VERSION)
     if (!File(protonDir, "profile.json").exists() || !File(protonDir, "bin/wine").exists()) {
         onStatus(context.getString(R.string.cf_launcher_extract_proton))
-        check(extractBundledWcp(context, "$PROTON_VERSION.wcp", protonDir)) { context.getString(R.string.cf_launcher_extract_components_failed) }
+        check(extractBundledWcp(context, PROTON_ASSET, protonDir)) { context.getString(R.string.cf_launcher_extract_components_failed) }
         File(protonDir, "bin").listFiles()?.forEach {
             it.setExecutable(true, false)
             it.setReadable(true, false)

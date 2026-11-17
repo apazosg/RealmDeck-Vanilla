@@ -71,11 +71,13 @@ internal class AssistantClient(context: Context) {
         durationSeconds: Double,
         requestId: String,
         responseMode: AssistantResponseMode,
+        context: String? = null,
         onAudioChunk: ((ByteArray) -> Unit)? = null,
     ): AssistantReply = withContext(Dispatchers.IO) {
         val current = currentSession()
         val revision = synchronized(sessionLock) { generation }
         val body = JSONObject().put("requestId", requestId).put("responseMode", responseMode.value)
+            .apply { context?.let { put("context", it) } }
             .put("audio", JSONObject().put("base64", Base64.encodeToString(audio.readBytes(), Base64.NO_WRAP))
                 .put("mimeType", mimeType).put("durationSeconds", durationSeconds))
         val json = if (responseMode == AssistantResponseMode.VOICE && onAudioChunk != null) {

@@ -1,22 +1,41 @@
-# Runtime Android/Wine y componentes nativos
+# Versiones actuales del runtime
 
-**Implementado (inspección estática).** El juego ejecutado es el cliente Windows ARM64 directamente, dentro del contenedor Bionic + Proton ARM64EC; el launcher configura `wow64Mode=true`, ejecutable bajo la unidad `G:`, DXVK/D3D11 y un renderer Vulkan. Esta cadena no debe confundirse con el renderer Vulkan del X server Android, que tiene su propia biblioteca JNI. La configuración del contenedor está en [`containerConfig`](../../app/src/main/java/app/gamenative/ui/screen/wow/WowLaunchPreparation.kt#L115) y el runtime se prepara en [`installBundledComponents`](../../app/src/main/java/app/gamenative/ui/screen/wow/WowLaunchPreparation.kt#L253).
+Actualizado: **2026-11-17**. Configuración en uso en el **POCO X8 Pro Max** (`2602BPC18G`, `dash`, Android 16).
 
-| Capa | Identidad/artefacto y entrada → salida | Procedencia y verificación que sí consta |
+## Versiones, origen y parches
+
+| Componente | Versión en uso | Origen | Parches o adaptación |
+|---|---|---|---|
+| Proton/Wine | `proton-11.0-90624-arm64ec` | [The412Banner/proton-wine, `e5fa703`](https://github.com/The412Banner/proton-wine/tree/e5fa703ed7f7329e20d7ede481ab185cf8b1a8b2) | Build ARM64EC/Bionic con corrección ARM64 de copied-syscall y parche de asignación NLS fallback, según la procedencia del proveedor. |
+| DXVK | `3.1.1-upstream-arm64-c6f453f` | [doitsujin/dxvk, `c6f453f`](https://github.com/doitsujin/dxvk/tree/c6f453f710a6be3246e893068b44ec5136929d8e) | **Sin parches de fuente.** Compilación Windows ARM64 y empaquetado WCP propios. |
+| PanVK Mali | Zenith `26.3.1`, revisión declarada `795ca7ff3e8` | [panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v26.3.1) | Adaptación externa de Mesa para Android/kbase. El launcher reempaqueta el binario sin modificarlo. `minApi=35`. |
+| Wrapper Vulkan | GameNative `wrapper.tzst`; versión y commit de fuente no identificados | [Paquete GameNative](https://downloads.gamenative.app/graphics_driver/wrapper.tzst) | Se usa el binario del proveedor. Sus parches de fuente no están identificados; no se puede clasificar como upstream sin cambios. |
+| Hooks | `libmain_hook.so`, `libhook_impl.so`; sin versión identificada | Mismo paquete GameNative | Integración externa conservada sin cambios locales. |
+| Control no-OpenGL Mali | `libGL.so.1`, compilado con NDK `24.0.8215888` | [`no_opengl_shim.c`](../../tools/no_opengl_shim.c) | Artefacto local para el subproceso Wine Mali; no es un parche de PanVK ni de DXVK. |
+
+**Upstream sin parches de fuente: DXVK.** Proton y PanVK incorporan las adaptaciones de sus proveedores. En wrapper y hooks falta identificar la revisión de fuente y sus modificaciones. La presencia de un parche en un build no demuestra que siga siendo necesario en cualquier otra versión.
+
+## Perfiles Adreno del proyecto
+
+| Perfil | Base | Parches declarados por el proveedor |
 |---|---|---|
-| Windows/Wine | Ejecutable WoW ARM64 (`_forever_/Wow-ARM64.exe`) → Proton/Wine inicia la app ARM64 directamente, sin pasar por `winhandler.exe`/FEX. | README describe la adaptación y su origen GameNative/Winlator ([“Credits and how it works”](../../README.md#L215), [“Native ARM64 launch”](../../README.md#L232)). Nombre efectivo: [`WowClientDownloader.EXE_NAME`](../../app/src/main/java/app/gamenative/ui/screen/wow/WowClientDownloader.kt#L23); configuración del contenedor y `PROTON_VERSION` en [`WowLaunchPreparation.kt`](../../app/src/main/java/app/gamenative/ui/screen/wow/WowLaunchPreparation.kt). |
-| Proton | `app/src/main/assets/bundled_components/proton-11.0-90624-arm64ec.wcp` → extraído a `ImageFs.getSharedProtonDir()/proton-11.0-90624-arm64ec`, consumido como `wineVersion`. | README atribuye Proton 11 ARM64EC a build The412Banner basada en revisión `e5fa703…`; el [manifiesto de hashes](../../tools/components.sha256) fija su SHA-256. Es un componente externo descargado, no versionado como fuente. [`installBundledComponents`](../../app/src/main/java/app/gamenative/ui/screen/wow/WowLaunchPreparation.kt#L253), [`README procedencia`](../../README.md#L216). |
-| DXVK / D3D11 | `dxvk-2.4.1-wow-aarch64-test.wcp` → `ContentType.DXVK/2.4.1-wow-aarch64-test`; contenedor referencia `dxvk-2.4.1-wow-aarch64-test-1`; WoW fuerza D3D11. Traduce D3D11 del juego a Vulkan del runtime. | README atribuye DXVK 2.4.1 AArch64 a doitsujin revisión `0cf057…`; SHA-256 WCP `f660b5c6…ce1db8a`. El nombre/versión del artefacto de esta variante está fijado en `WowLaunchPreparation.kt`. [`dxwrapper manifest`](../../app/src/main/assets/dxwrapper_download.json#L41), [`configuración runtime`](../../app/src/main/java/app/gamenative/ui/screen/wow/WowLaunchPreparation.kt#L115), [`hashes`](../../tools/components.sha256). |
-| Driver Vulkan del juego | `graphicsDriver=Wrapper`; Mali apunta `ADRENOTOOLS_DRIVER_PATH/NAME` a `libvulkan_panfrost.so`; Adreno selecciona perfil Turnip. Wrapper/biblioteca dirige Vulkan del proceso Wine al driver privado del perfil, no reemplaza el driver Android de sistema. | README detalla la arquitectura de wrapper y separación Mali/Turnip ([línea 5](../../README.md#L5), [línea 232](../../README.md#L232)); opciones concretas en [`containerConfig`](../../app/src/main/java/app/gamenative/ui/screen/wow/WowLaunchPreparation.kt#L115) y [`graphics_driver_download.json`](../../app/src/main/assets/graphics_driver_download.json#L103). |
-| PanVK Mali | Assets `panvk-mali.zip`, `panvk-mali-beta17.zip`, `panvk-mali-jimvulkan-1.6.0.zip` → extracción a `context.filesDir/contents/adrenotools/<driver>`; carga de `libvulkan_panfrost.so` por adrenotools en Wine. Incluyen `meta.json` y no-OpenGL shim. | [`PanvkRuntimeFiles`](../../app/src/main/java/app/gamenative/ui/screen/wow/PanvkRuntimeFiles.kt#L11) comprueba tamaño y SHA-256 del binario extraído; tabla de procedencia/hashes de ZIP, productores, hash de shim y `minApi=35` de Zenith está en [`MALI_PORT`](../../MALI_PORT.md#L43). JimVulkan 1.6.0/r10 declara `minApi=31`. `tools/fetch_mali_components.sh` y [`stage_mali_components.py`](../../tools/stage_mali_components.py#L10) producen assets. |
-| Turnip Adreno | ZIPs `turnip-wow-scheduler-test.zip` y `turnip-V32-RP6sched.zip` → misma ruta `contents/adrenotools/<perfil>`; `WowGraphicsProfile` elige perfil por renderer/Adreno 8xx. | Entradas y checksums en [`components.sha256`](../../tools/components.sha256); `fetch_components.sh` las descarga o copia y verifica. [`WowGraphicsProfile`](../../app/src/main/java/app/gamenative/ui/screen/wow/WowGraphicsProfile.kt#L13), [`manifest GPU`](../../app/src/main/assets/graphics_driver_download.json#L1). |
-| Vulkan Android/X server | `VulkanRenderer.java` llama `nativeInit`/operaciones JNI en `app/src/main/cpp/winlator/vulkan_jni.cpp`; backend nativo depende de bibliotecas del renderer empaquetadas para ARM64. Dibuja el entorno de ventanas/X server Android; no es el Vulkan ICD PanVK/Turnip elegido para WoW. | `app/src/modern/jniLibs/arm64-v8a/libvulkan_renderer.so` y JNI C/C++ son entradas existentes. Hay CMake en `app/src/main/cpp/CMakeLists.txt`, pero `app/build.gradle.kts` no declara `externalNativeBuild`: no atribuir a Gradle la compilación automática de esos `.so`. [`VulkanRenderer`](../../app/src/main/java/com/winlator/renderer/VulkanRenderer.java), [`vulkan_jni.cpp`](../../app/src/main/cpp/winlator/vulkan_jni.cpp#L1), [`jniLibs`](../../app/build.gradle.kts#L126). |
-| Classic Forever JNI | Kotlin `ForeverPatchWorker` → `System.loadLibrary`/bridge → `libforever_patcher_jni.so` → JSON status/result; core Rust valida y parchea memoria del proceso del juego. | Fuente en `native/forever-patcher/{src,core}` y contrato JSON; salida generada `app/src/main/jniLibs/arm64-v8a/libforever_patcher_jni.so`, ignorada por Git. Build manual con [`tools/build_forever_patcher.sh`](../../tools/build_forever_patcher.sh), no fase Gradle. El script selecciona NDK desde variables de entorno o SDK, usa `Cargo.lock`/`--locked` y configura alineación ELF de 16 KiB. [`native README`](../../native/forever-patcher/README.md), [`contrato`](../../native/forever-patcher/forever/contract.json). |
+| `Turnip-WoW-scheduler-test` — Adreno 740 | Mesa `fe067b17d9` | Corrección del scheduler barycentric: limita las esperas al bloque actual. |
+| `Turnip-V32-RP6sched` — Adreno 8xx | `whitebelyash/mesa-unified`, `turnip/gen8` v32 | Corrección del scheduler barycentric y exports ICD. |
 
-## Compilación, empaquetado y procedencia
+Procedencia: [README](../../README.md#credits-and-how-it-works). Estos perfiles no forman parte de la configuración Mali indicada arriba.
 
-- **Implementado (inspección estática):** Android configura NDK `27.3.13750724` y `jniLibs`; el código C/C++ fuente y CMake conviven con bibliotecas `.so` ya empaquetadas. Su existencia no prueba que se hayan reconstruido con ese CMake. [`app/build.gradle.kts`](../../app/build.gradle.kts#L27), [`CMakeLists.txt`](../../app/src/main/cpp/CMakeLists.txt), [bridge JNI Kotlin](../../app/src/main/java/com/wowforever/launcher/ForeverPatchBridge.kt).
-- **Procedencia reportada en el repo:** `README` menciona JDK 17+, SDK API 36 y NDK 24.0.8215888 (Linux x86_64) para reproducir no-OpenGL shim; `MALI_PORT` especifica origen/hashes de PanVK. NDK 24 del shim no sustituye al NDK 27.3 configurado para Android. Véase [`MALI_PORT`, reproducible inputs](../../MALI_PORT.md#L43) y [`README`, build requirements](../../README.md#L181).
-- `tools/fetch_components.sh` aporta Proton/DXVK/Turnip desde release upstream configurable o ruta local y valida `tools/components.sha256`; `fetch_mali_components.sh` trae PanVK pinned, compila shim con el NDK 24 indicado y delega staging con hashes. Esta documentación no ejecutó esos scripts ni verificó los artefactos descargados.
+## Identidad de los binarios en uso
 
-**Pendiente.** La procedencia descrita no equivale a reconstrucción independiente, ni el empaquetado de un runtime prueba que una GPU/dispositivo lo ejecute. Alcance de evidencia de dispositivos: [compatibility-evidence.md](../domain/compatibility-evidence.md). Las instrucciones operativas de build se mantienen en [development](../development/getting-started.md), no se duplican aquí.
+SHA-256 de los archivos instalados, no de los paquetes WCP/ZIP:
+
+| Archivo | SHA-256 |
+|---|---|
+| Proton `bin/wine` | `389c7e15f699471042845a24fa47ce7d4e3276fd23181e0afb78b63b91cecc3f` |
+| DXVK `dxgi.dll` | `d5208a6f592f28490040bba1ec11cd3998ab9342f1aef73d929bd3038f64cb81` |
+| DXVK `d3d11.dll` | `34678e0c165b1e86a931a5768fafc276aa57801a72036b179ab79b1143c1a303` |
+| PanVK `libvulkan_panfrost.so` | `62c2b3f98ca987d5ab50b6f01e2d2c1c5b3ee995fe93666aa5da9415f65c3348` |
+| Wrapper `libvulkan_wrapper.so` | `b598a54166790a6fc071f08495f141f92dc192f1eb339e029bfc7a303c7486ce` |
+| `libmain_hook.so` | `de9418db319242ad08e2c0d52ecfefb1eeede5341989ef1aa20cba8dca8fb926` |
+| `libhook_impl.so` | `63d5960e97119a93a00c0d5b7fa1c4e4a84ec47f7dd7c15024142f1943487632` |
+
+Preparación: [build DXVK](../../tools/build_dxvk_upstream.sh), [componentes generales](../../tools/fetch_components.sh), [componentes Mali](../../tools/fetch_mali_components.sh). Hashes de paquetes: [`components.sha256`](../../tools/components.sha256).

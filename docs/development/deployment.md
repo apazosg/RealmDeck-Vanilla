@@ -29,6 +29,8 @@ Variables requeridas identificadas en el código y `.env.example`:
 
 Provisiona estos valores en el entorno de despliegue correspondiente (y localmente solo desde un archivo ignorado, si hace falta); no los incluyas en comandos registrados, documentación, logs ni Git. `.env.example` enumera nombres sin valores; no es un almacén de secretos. No se ha confirmado por inspección de este documento la configuración del proyecto Vercel ni el estado/retención real del Blob.
 
+Las claves para evaluar buscadores se guardan en `services/backend/.env.local` (ignorado por Git): `TAVILY_API_KEY` para Tavily, `BRAVE_SEARCH_API_KEY` para Brave Search API y `EXA_API_KEY` para Exa Search. Son credenciales de pruebas locales; guardarlas no configura ni integra estos proveedores en producción.
+
 Comandos habituales de Vercel no están versionados como scripts en este repositorio; por tanto, el método de publicación y sus opciones deben seguir el proyecto Vercel autorizado. Antes de un release, ejecuta las comprobaciones documentadas en [pruebas](testing.md), revisa variables y build logs, y comprueba endpoints/crons después del despliegue. No hay evidencia de un despliegue realizado.
 
 ## Dominio y correo del asistente

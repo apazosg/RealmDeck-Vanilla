@@ -136,14 +136,25 @@ internal object AssistantGameInput {
                         }
                     }
                 }
-                // Slash opens chat if closed; Ctrl+A replaces existing input before pasting.
-                if (!sendIfCurrent(xServer, isCurrent) { tap(xServer, KeyEvent.KEYCODE_SLASH) } ||
-                    !sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_A) } ||
-                    !sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_V) }
-                ) {
+                // Slash opens chat if closed; if already open it only edits the buffer. In both
+                // cases Ctrl+A below replaces that buffer before the clipboard paste.
+                if (!sendIfCurrent(xServer, isCurrent) { tap(xServer, KeyEvent.KEYCODE_SLASH) }) {
                     completeOnce(false)
                 } else {
-                    pasteQueued = true
+                    mainHandler.postDelayed({
+                        try {
+                            if (!isActive()) return@postDelayed
+                            if (!sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_A) } ||
+                                !sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_V) }
+                            ) {
+                                completeOnce(false)
+                            } else {
+                                pasteQueued = true
+                            }
+                        } catch (_: RuntimeException) {
+                            failDelivery()
+                        }
+                    }, 150)
                 }
             } catch (_: RuntimeException) {
                 failDelivery()

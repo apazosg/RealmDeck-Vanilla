@@ -243,6 +243,13 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                         color = WowForeverDialogStyle.muted,
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    TextButton(
+                        onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://foreverdb.net"))) },
+                        contentPadding = PaddingValues(0.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = WowGold),
+                    ) {
+                        Text("Datos de ForeverDB.net", style = MaterialTheme.typography.bodySmall)
+                    }
                     Text(
                         "TomTom es requerido para la navegación. Instálalo desde Addons y actívalo dentro de WoW.",
                         color = WowGold,

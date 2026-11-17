@@ -14,7 +14,7 @@ Incluye configuración del contenedor, configuración de juego, runtimes/drivers
 
 `prepareLaunch` elimina de forma estricta cualquier login file previo antes de preparar runtime, verifica `.build.info`, prepara configuración y, en modo Classic Forever, instala `forever/contract.json`, comprueba disponibilidad del `ForeverPatchBridge` y aplica configuración separada. Carga credenciales del modo escogido a `_forever_/login.txt` y arranca watcher si hay credenciales. Si falta el ejecutable, descarga el cliente. Crea/actualiza un contenedor y fija `execArgs` a `-d3d11` con argumentos adicionales solo en modo Classic Forever.
 
-Configuración común reporta `graphicsDriver=Wrapper`, `displayRenderer=vulkan`, `dxwrapper=dxvk-2.4.1-wow-aarch64-test-1`, `wineVersion=proton-11.0-90624-arm64ec-1`, variante `bionic`, `wow64Mode=true`; asigna `G:` a raíz del juego. WoW tiene `gxApi "D3D11"`, para que DXVK traduzca D3D11 a Vulkan. Renderer Mali selecciona por detección textual `Mali` PanVK 26.3.1 predeterminado y opciones específicas; variantes PanVK beta17/JimVulkan se enumeran como perfiles. Adreno mantiene perfiles Turnip. La biblioteca Mali se carga por la ruta privada del wrapper y no reemplaza el driver Android del sistema.
+Configuración común reporta `graphicsDriver=Wrapper`, `displayRenderer=vulkan`, `dxwrapper=dxvk-3.1.1-upstream-arm64-c6f453f-1`, `wineVersion=proton-11.0-90624-arm64ec-1`, variante `bionic`, `wow64Mode=true`; asigna `G:` a raíz del juego. WoW tiene `gxApi "D3D11"`, para que DXVK traduzca D3D11 a Vulkan. Renderer Mali selecciona por detección textual `Mali` PanVK 26.3.1 predeterminado y opciones específicas; variantes PanVK beta17/JimVulkan se enumeran como perfiles. Adreno mantiene perfiles Turnip. La biblioteca Mali se carga por la ruta privada del wrapper y no reemplaza el driver Android del sistema. El Proton 11.0-2 SDK 28 se conserva como runtime experimental ARM64EC/Bionic, no como default.
 
 ## Entradas, resultados y errores
 
@@ -41,6 +41,18 @@ Los tests citados son **Implementado (inspección estática)**, no ejecutados; n
 - Versiones declaradas por perfil: PanVK Zenith 26.3.1, beta.17, JimVulkan 1.6.0 (r10, sustituye a r9 por petición del usuario el 2026-11-12); nombres Adreno `Turnip-WoW-scheduler-test`, `Turnip-V32-RP6sched`. La selección guardada de JimVulkan 1.5.0 se resuelve a r10, sin cambiar Zenith como predeterminado.
 - **Reportado (README, no verificado aquí):** el README diferencia el antecedente RealmDeck POCO xaga/Mali-G610 (login/in-game reportados) del smoke test del launcher de esta bifurcación y de la validación in-game pendiente. Son versiones/artefactos y alcance de prueba distintos, no resultados contradictorios ni soporte universal. No generalizar a POCO X8 ni a todos los Mali. [README](../../README.md#L5-L7), [MALI_PORT](../../MALI_PORT.md#L78-L136).
 - **Pendiente:** confirmar runtime empaquetado/instalado y flujo nativo compatible con cada versión de cliente y dispositivo. La lectura estática de la invocación bridge no prueba que el patch alcance login in-game.
+
+## Identidad del runtime y build upstream (2026-11-17)
+
+Los 34–35 FPS observados estaban condicionados por el limitador de FPS, según confirmó el usuario; no representan el rendimiento máximo ni permiten comparar runtimes.
+
+**Implementado (inspección estática):** el default vuelve al runtime previamente usado `proton-11.0-90624-arm64ec`, que el selector referencia como `wineVersion=proton-11.0-90624-arm64ec-1`. El runtime experimental SDK28 conserva su asset, metadata raw `versionName=11.0-2-arm64ec` e identidad normalizada `proton-11.0-2-arm64ec`; ambos WCP se descargan/verifican en una preparación limpia.
+
+**Verificado (ADB, trial A):** con Proton previo y DXVK upstream 3.1.1, a las 20:34:00.655 el estado nativo fue `apply PATCHED` y se mostró la selección de personajes (`/tmp/opencode/runtime-upstream/wifi/trial-A-after-patch.png`); luego, la captura `/tmp/opencode/runtime-upstream/wifi/trial-A-world-final.png` mostró personaje en Ironforge/The Great Forge con mundo y UI renderizados. El overlay indicó 34.2 FPS instantáneos, no un benchmark. El hash del prefijo `dxgi` coincide con el DXVK upstream nuevo. En el control anterior, Proton SDK28 con el mismo DXVK permaneció en el splash inicial. El usuario confirmó después que funciona correctamente y que había salido del juego. La observación acredita llegada al mundo en este ensayo, no estabilidad general ni rendimiento sostenido.
+
+**Build upstream (verificado):** doitsujin/dxvk commit `c6f453f710a6be3246e893068b44ec5136929d8e` compiló con Meson 1.12.1/Ninja 1.13.2, glslang 16.6.0 y LLVM-MinGW 20261104, usando cross-file Windows AArch64. Compilación (327 pasos) e instalación completaron con exit 0; `d3d11.dll` y `dxgi.dll` son PE32+ `IMAGE_FILE_MACHINE_ARM64 (0xAA64)`. Se empaquetaron en `dxvk-3.1.1-upstream-arm64-c6f453f.wcp` junto con metadata y licencia; SHA-256 `a2fca1c4d5613c32ff1b9cab303cbebb53a9946c42e43c0556a33a4e2b79248f`. La receta [`build_dxvk_upstream.sh`](../../tools/build_dxvk_upstream.sh) y `fetch_components.sh` regeneran el asset. El trial A reportó `PATCHED` y llegada al mundo con Proton previo; no demuestra estabilidad general ni rendimiento sostenido.
+
+Las [versiones actuales del runtime](../../docs/architecture/runtime-native.md) recogen únicamente la configuración en uso, su origen, parches o adaptaciones y SHA-256 de los binarios.
 
 ## BL-008 — Separación autorizada de la preparación
 
