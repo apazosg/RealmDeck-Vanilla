@@ -1,5 +1,4 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import WebSocket from "ws";
 import { search, searchPriceUsd, SearchError, type ResearchKind } from "./assistant-search.js";
 import { foreverdbGet } from "./assistant-foreverdb.js";
 
@@ -93,35 +92,51 @@ function usdCredits(amount: number): number {
   return Math.ceil(Math.max(0, amount) * rate);
 }
 function requiredRate(key: string): number { const n = Number(env(key)); if (!Number.isFinite(n) || n < 0) throw new AssistantError(503, "service-not-configured"); return n; }
-function cost(tokenInput: number, tokenOutput: number, searchCostUsd: number, audioSeconds: number, realtimeInputText: number, realtimeOutputAudio: number, realtimeOutputText: number, decisionInputTokens = 0): number {
-  return usdCredits(audioSeconds / 60 * requiredRate("ASSISTANT_TRANSCRIPTION_USD_PER_MINUTE") + tokenInput / 1e6 * requiredRate("ASSISTANT_INPUT_USD_PER_MILLION_TOKENS") + decisionInputTokens / 1e6 * 0.1 + tokenOutput / 1e6 * requiredRate("ASSISTANT_OUTPUT_USD_PER_MILLION_TOKENS") + searchCostUsd + realtimeInputText / 1e6 * requiredRate("ASSISTANT_REALTIME_INPUT_TEXT_USD_PER_MILLION_TOKENS") + realtimeOutputAudio / 1e6 * requiredRate("ASSISTANT_REALTIME_OUTPUT_AUDIO_USD_PER_MILLION_TOKENS") + realtimeOutputText / 1e6 * requiredRate("ASSISTANT_REALTIME_OUTPUT_TEXT_USD_PER_MILLION_TOKENS"));
+function cost(tokenInput: number, tokenOutput: number, searchCostUsd: number, audioSeconds: number, speechCostUsd = 0, decisionCostUsd = 0, transcriptionCostUsd?: number): number {
+  return usdCredits((transcriptionCostUsd ?? audioSeconds / 60 * requiredRate("ASSISTANT_TRANSCRIPTION_USD_PER_MINUTE")) + tokenInput / 1e6 * requiredRate("ASSISTANT_INPUT_USD_PER_MILLION_TOKENS") + decisionCostUsd + tokenOutput / 1e6 * requiredRate("ASSISTANT_OUTPUT_USD_PER_MILLION_TOKENS") + searchCostUsd + speechCostUsd);
 }
 const SYSTEM = `Classify the user's World of Warcraft Forever request. Return JSON only. Natural-language action requests: {"type":"game_command","command":"sit|kneel|sleep|dance|wave|salute|bow|cheer|laugh|thank|pvp|duel|yield|target|follow|assist|invite|uninvite|readycheck|roll|dismount|mountspecial|afk|dnd|reload|played|who","argument":optional original text,"guidance":optional {"text":localized explanation,"language":BCP-47}}. Use reload only when the user explicitly asks to reload/restart the game UI; never interpret retrying, repeating, or correcting a previous assistant request (for example, "try again") as reload or another game command. When prior assistant context is supplied and the user asks to retry/repeat its action, classify the same action using that context; if the context is an answer, answer again using that context. Preserve every dictated name/argument exactly, including Unicode and roll numbers/ranges; never omit targets/recipients. Named duel/invite: retain player as argument and guidance in user's language to mark/target them first; never issue unqualified action. New whisper: answer with localized guidance that only received whispers can be replied to. Whisper reply: {"type":"send_chat","channel":"reply","recipient":optional original recipient,"text":original message}; preserve named recipient and give localized guidance that reply only reaches last whisper and cannot target another person. Other chat: send_chat with channel party|general|reply|raid|guild and original text. New whisper may instead be send_chat channel whisper with the same guidance; recipient/message not required. Questions (including about commands) are answer, not actions; do not answer during classification. Explicit navigation request is add_waypoint. A direct request to add a named location to TomTom is explicit navigation and must be classified as add_waypoint. When prior assistant context identifies the location, resolve a follow-up such as "add it to TomTom" as add_waypoint using that context. Do not search or invent waypoint details. Preserve language and WoW names. Return only supported action fields.`;
 const SYSTEM_LENGTH = SYSTEM.length;
-async function openAi(path: string, init: RequestInit): Promise<unknown> {
-  const r = await fetch(`https://api.openai.com/v1/${path}`, { ...init, headers: { Authorization: `Bearer ${env("OPENAI_API_KEY")}`, ...(init.headers ?? {}) } });
+async function openRouterResponses(init: RequestInit): Promise<unknown> {
+  const r = await fetch("https://openrouter.ai/api/v1/responses", { ...init, headers: { Authorization: `Bearer ${env("OPENROUTER_API_KEY")}`, ...(init.headers ?? {}) } });
   const data: unknown = await r.json().catch(() => null);
   if (!r.ok || !record(data)) {
     const providerError = record(data) && record(data.error) ? data.error : {};
-    throw new AssistantError(503, "assistant-unavailable", { provider: "openai", httpStatus: r.status, ...(typeof providerError.code === "string" ? { providerCode: diagnosticString(providerError.code) } : {}), ...(typeof providerError.type === "string" ? { providerType: diagnosticString(providerError.type) } : {}), ...(typeof providerError.message === "string" ? { providerMessage: diagnosticString(providerError.message) } : {}) });
+    throw new AssistantError(503, "assistant-unavailable", { provider: "openrouter", httpStatus: r.status, ...(typeof providerError.code === "string" ? { providerCode: diagnosticString(providerError.code) } : {}), ...(typeof providerError.type === "string" ? { providerType: diagnosticString(providerError.type) } : {}), ...(typeof providerError.message === "string" ? { providerMessage: diagnosticString(providerError.message) } : {}) });
   }
   return data;
 }
-async function transcribe(audio: Json): Promise<{ text: string; language: string; seconds: number }> {
+async function openRouterDecisions(init: RequestInit): Promise<unknown> {
+  const r = await fetch("https://openrouter.ai/api/alpha/decisions", { ...init, headers: { Authorization: `Bearer ${env("OPENROUTER_API_KEY")}`, ...(init.headers ?? {}) } });
+  const data: unknown = await r.json().catch(() => null);
+  if (!r.ok || !record(data)) {
+    const providerError = record(data) && record(data.error) ? data.error : {};
+    throw new AssistantError(503, "assistant-unavailable", { provider: "openrouter", httpStatus: r.status, ...(typeof providerError.code === "string" ? { providerCode: diagnosticString(providerError.code) } : {}), ...(typeof providerError.type === "string" ? { providerType: diagnosticString(providerError.type) } : {}), ...(typeof providerError.message === "string" ? { providerMessage: diagnosticString(providerError.message) } : {}) });
+  }
+  return data;
+}
+async function transcribe(audio: Json): Promise<{ text: string; language: string; seconds: number; costUsd: number }> {
   if (typeof audio.base64 !== "string" || typeof audio.mimeType !== "string" || typeof audio.durationSeconds !== "number" || !Number.isFinite(audio.durationSeconds) || audio.durationSeconds <= 0 || audio.durationSeconds > 120) throw new AssistantError(400, "invalid-audio");
   const bytes = Buffer.from(audio.base64, "base64");
   if (!bytes.length || bytes.length > MAX_AUDIO || bytes.toString("base64").replace(/=+$/, "") !== audio.base64.replace(/=+$/, "")) throw new AssistantError(400, "invalid-audio");
   const mimeExt: Record<string, string> = { "audio/wav": "wav", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/ogg": "ogg", "audio/webm": "webm", "audio/flac": "flac" };
   const ext = mimeExt[audio.mimeType]; if (!ext) throw new AssistantError(400, "invalid-audio");
-  const form = new FormData(); form.set("model", process.env.ASSISTANT_OPENAI_TRANSCRIPTION_MODEL ?? "gpt-transcribe"); form.set("response_format", "json"); form.set("file", new Blob([bytes], { type: audio.mimeType }), `speech.${ext}`); form.set("prompt", "World of Warcraft Forever. Preserve the speaker's original language and wording. Keep character, place, and game names unchanged.");
-  const data = await openAi("audio/transcriptions", { method: "POST", body: form });
+  const r = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${env("OPENROUTER_API_KEY")}`, "Content-Type": "application/json" }, body: JSON.stringify({ model: process.env.ASSISTANT_OPENROUTER_TRANSCRIPTION_MODEL ?? "microsoft/mai-transcribe-2", input_audio: { data: bytes.toString("base64"), format: ext }, response_format: "verbose_json", temperature: 0 }) });
+  const data: unknown = await r.json().catch(() => null);
+  if (!r.ok || !record(data)) {
+    const providerError = record(data) && record(data.error) ? data.error : {};
+    throw new AssistantError(503, "assistant-unavailable", { provider: "openrouter", httpStatus: r.status, ...(typeof providerError.code === "string" ? { providerCode: diagnosticString(providerError.code) } : {}), ...(typeof providerError.type === "string" ? { providerType: diagnosticString(providerError.type) } : {}), ...(typeof providerError.message === "string" ? { providerMessage: diagnosticString(providerError.message) } : {}) });
+  }
   if (!record(data) || typeof data.text !== "string" || !data.text.trim()) throw new AssistantError(503, "assistant-unavailable");
   const usage = record(data.usage) ? data.usage : {};
   const seconds = Number(usage.seconds);
   if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 120) throw new AssistantError(503, "assistant-unavailable");
   const langs = Array.isArray(data.languages) ? data.languages : [];
-  const lang = record(langs[0]) && typeof langs[0].code === "string" ? langs[0].code : "und";
-  return { text: data.text, language: lang, seconds };
+  const lang = typeof data.language === "string" ? data.language : record(langs[0]) && typeof langs[0].code === "string" ? langs[0].code : "und";
+  const reportedCost = usage.cost;
+  // Microsoft MAI Transcribe 2 catalog rate is $0.10/audio-hour; the configured per-minute rate is its fallback.
+  const costUsd = typeof reportedCost === "number" && Number.isFinite(reportedCost) && reportedCost >= 0 ? reportedCost : seconds / 60 * requiredRate("ASSISTANT_TRANSCRIPTION_USD_PER_MINUTE");
+  return { text: data.text, language: lang, seconds, costUsd };
 }
 function extractResponse(data: Json): { text: string; speechText: string; citations: { title: string; url: string }[]; input: number; output: number; searches: number } {
   if (!Array.isArray(data.output)) throw new AssistantError(503, "assistant-unavailable");
@@ -149,40 +164,41 @@ function extractResponse(data: Json): { text: string; speechText: string; citati
   return { text, speechText, citations: [...citations.values()].slice(0, 10), input: Number(usage.input_tokens) || 0, output: Number(usage.output_tokens) || 0, searches };
 }
 async function responses(input: unknown[], search: boolean, researchSchema?: Json): Promise<ReturnType<typeof extractResponse>> {
-  const data = await openAi("responses", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: process.env.ASSISTANT_OPENAI_RESPONSES_MODEL ?? "gpt-6-luna", reasoning: { effort: "none" }, max_output_tokens: 900, ...(search ? { tools: [{ type: "web_search", search_context_size: "low" }], tool_choice: "required", max_tool_calls: 3 } : {}), ...(!search ? { text: researchSchema ? { format: { type: "json_schema", name: "wow_research", strict: true, schema: researchSchema } } : { format: { type: "json_object" } } } : {}), input }) });
+  const data = await openRouterResponses({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: process.env.ASSISTANT_OPENROUTER_RESPONSES_MODEL ?? "deepseek/deepseek-v4-flash", reasoning: { effort: "none" }, max_output_tokens: 900, ...(search ? { tools: [{ type: "openrouter:web_search", parameters: { search_context_size: "low", max_uses: 3 } }], tool_choice: "required" } : {}), ...(!search ? { text: researchSchema ? { format: { type: "json_schema", name: "wow_research", strict: true, schema: researchSchema } } : { format: { type: "json_object" } } } : {}), input }) });
   if (!record(data)) throw new AssistantError(503, "assistant-unavailable");
   return extractResponse(data);
 }
 type ClassifiedIntent = "send_chat" | "answer" | "add_waypoint" | "game_command";
 type AssistantGuidance = { text: string; language: string };
-type ClassifiedResponse = ReturnType<typeof extractResponse> & { intent: ClassifiedIntent; decisionInput: number; decisionOutput: number; searchCostUsd?: number; guidance?: AssistantGuidance; source?: "web_search" | "foreverdb" };
+type ClassifiedResponse = ReturnType<typeof extractResponse> & { intent: ClassifiedIntent; decisionInput: number; decisionOutput: number; decisionCostUsd: number; searchCostUsd?: number; guidance?: AssistantGuidance; source?: "web_search" | "foreverdb" };
 async function classify(transcript: string, detectedLanguage: string, durations?: Record<string, number>, context?: string, onStep?: (phase: string, value?: string) => void): Promise<ClassifiedResponse> {
   const input = [{ role: "system", content: SYSTEM }, ...(context ? [{ role: "assistant", content: `Previous assistant result for follow-up context only:\n${context}` }] : []), { role: "user", content: `Transcription (detected language ${detectedLanguage}; do not translate):\n${transcript}` }];
   const classifyStart = monotonic(); let decision: unknown;
   try {
-    decision = await openAi("decisions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-      model: "gpt-6-luna", input,
-      questions: [{ type: "choice", name: "intent", instructions: "Select only the intent type according to the classification rules in the system message. Do not generate the action fields or research an answer.", choices: [
-        { value: "send_chat", description: "Send a dictated chat message." },
-        { value: "answer", description: "Answer a question, including questions about locations or commands." },
-        { value: "add_waypoint", description: "An explicit navigation or TomTom waypoint request." },
-        { value: "game_command", description: "Execute a supported game command." },
-      ] }, { type: "choice", name: "research_kind", instructions: "Select the evidence the request actually needs. Classify only, without generating an answer. Asking how to obtain a recipe/item is item_source, not a specific map location.", choices: [
-        { value: "location", description: "Locate a specific NPC, service, quest target or place, including a waypoint request." },
-        { value: "item_source", description: "How or where to obtain an item or recipe: acquisition methods or sources." },
-        { value: "quest_objectives", description: "What to do for a quest: its objectives, required items or hand-in." },
-        { value: "other", description: "Other information, dictated chat or game commands." },
-      ] }],
+    decision = await openRouterDecisions({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+      model: process.env.ASSISTANT_OPENROUTER_DECISIONS_MODEL ?? "typesafe/jev-1.14",
+      state: input.map((item) => item.content).join("\n\n"),
+      questions: {
+        intent: { type: "choice", instructions: "Select only the intent type according to the classification rules in the system message. Do not generate the action fields or research an answer.", criteria: {
+          send_chat: "Send a dictated chat message.", answer: "Answer a question, including questions about locations or commands.", add_waypoint: "An explicit navigation or TomTom waypoint request.", game_command: "Execute a supported game command.",
+        } },
+        research_kind: { type: "choice", instructions: "Select the evidence the request actually needs. Classify only, without generating an answer. Asking how to obtain a recipe/item is item_source, not a specific map location.", criteria: {
+          location: "Locate a specific NPC, service, quest target or place, including a waypoint request.", item_source: "How or where to obtain an item or recipe: acquisition methods or sources.", quest_objectives: "What to do for a quest: its objectives, required items or hand-in.", other: "Other information, dictated chat or game commands.",
+        } },
+      },
     }) });
   } finally { if (durations) durations.classifyMs = monotonic() - classifyStart; }
-  if (!record(decision) || !Array.isArray(decision.answers) || !record(decision.answers[0])) throw new AssistantError(503, "assistant-unavailable");
-  const intentAnswer = decision.answers.find((item) => record(item) && item.name === "intent");
+  if (!record(decision) || !record(decision.answers)) throw new AssistantError(503, "assistant-unavailable");
+  const normalizeAnswer = (answer: unknown): Json | undefined => typeof answer === "string" ? { type: "choice", choice: answer } : record(answer) ? { type: typeof answer.type === "string" ? answer.type : "choice", ...answer } : undefined;
+  const intentAnswer = normalizeAnswer(decision.answers.intent);
   if (!record(intentAnswer) || intentAnswer.type !== "choice" || typeof intentAnswer.choice !== "string" || !["send_chat", "answer", "add_waypoint", "game_command"].includes(intentAnswer.choice)) throw new AssistantError(503, "assistant-unavailable");
   const intent = intentAnswer.choice as ClassifiedIntent;
-  const researchKindAnswer = decision.answers.find((item) => record(item) && item.name === "research_kind");
+  const researchKindAnswer = normalizeAnswer(decision.answers.research_kind);
   const researchKind: ResearchKind = record(researchKindAnswer) && researchKindAnswer.type === "choice" && ["location", "item_source", "quest_objectives", "other"].includes(String(researchKindAnswer.choice)) ? researchKindAnswer.choice as ResearchKind : "other";
   const decisionUsage = record(decision.usage) ? decision.usage : {};
-  const decisionInput = Number(decisionUsage.input_tokens) || 0; const decisionOutput = Number(decisionUsage.output_tokens) || 0;
+  const decisionInput = Number(decisionUsage.input_tokens ?? decisionUsage.inputTokens) || 0; const decisionOutput = Number(decisionUsage.output_tokens ?? decisionUsage.outputTokens) || 0;
+  const reportedDecisionCost = Number(decisionUsage.cost);
+  const decisionCostUsd = Number.isFinite(reportedDecisionCost) && reportedDecisionCost >= 0 ? reportedDecisionCost : decisionInput / 1e6 * 0.1;
   onStep?.("decisions", JSON.stringify({ intent: intentAnswer, ...(researchKindAnswer ? { research_kind: researchKindAnswer } : {}) }));
   if (intent === "send_chat" || intent === "game_command") {
     onStep?.("extraction");
@@ -195,7 +211,7 @@ async function classify(transcript: string, detectedLanguage: string, durations?
     const guidance = record(extracted) && record(extracted.guidance) && typeof extracted.guidance.text === "string" && extracted.guidance.text.trim() && typeof extracted.guidance.language === "string" && /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/.test(extracted.guidance.language)
       ? { text: extracted.guidance.text.trim(), language: extracted.guidance.language }
       : undefined;
-    return { ...extraction, intent, input: decisionInput + extraction.input, output: decisionOutput + extraction.output, decisionInput, decisionOutput, ...(guidance ? { guidance } : {}) };
+    return { ...extraction, intent, input: decisionInput + extraction.input, output: decisionOutput + extraction.output, decisionInput, decisionOutput, decisionCostUsd, ...(guidance ? { guidance } : {}) };
   }
   const classification = { text: "", speechText: "", citations: [], input: decisionInput, output: decisionOutput, searches: 0 };
   const waypoint = intent === "add_waypoint";
@@ -221,10 +237,10 @@ async function classify(transcript: string, detectedLanguage: string, durations?
       const sourceSchema: Json = ids.length ? { type: "array", items: { type: "integer", enum: ids } } : { type: "array", maxItems: 0, items: { type: "integer" } };
       const answerSchema: Json = { type: "object", additionalProperties: false, required: ["type", "text", "language", "sources"], properties: { type: { type: "string", enum: ["answer"] }, text: { type: "string" }, language: { type: "string" }, sources: sourceSchema } };
       const waypointSchema: Json = { type: "object", additionalProperties: false, required: ["type", "text", "language", "sources", "name", "map", "mapId", "x", "y"], properties: { type: { type: "string", enum: ["add_waypoint"] }, text: { type: "string" }, language: { type: "string" }, sources: sourceSchema, name: { type: "string" }, map: { type: "string" }, mapId: { type: "integer", minimum: 1 }, x: { type: "number", minimum: 0, maximum: 100 }, y: { type: "number", minimum: 0, maximum: 100 } } };
-      const rawResponse: unknown = await openAi("responses", {
+      const rawResponse: unknown = await openRouterResponses({
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: process.env.ASSISTANT_OPENAI_RESPONSES_MODEL ?? "gpt-6-luna", reasoning: { effort: "none" }, max_output_tokens: 900,
+          model: process.env.ASSISTANT_OPENROUTER_RESPONSES_MODEL ?? "deepseek/deepseek-v4-flash", reasoning: { effort: "none" }, max_output_tokens: 900,
           tools, tool_choice: round === 0 ? "required" : "auto",
           text: { format: { type: "json_schema", name: "wow_research", strict: true, schema: { type: "object", additionalProperties: false, required: ["result"], properties: { result: { anyOf: [answerSchema, waypointSchema] } } } } },
           input: history,
@@ -285,7 +301,7 @@ async function classify(transcript: string, detectedLanguage: string, durations?
     const reconstructed: Json = { ...result, sources: citations.map(({ url }) => url) };
     research.text = JSON.stringify(reconstructed); research.speechText = research.text; research.citations = citations;
     onStep?.("research", research.text);
-    return { ...research, searches: webSearches, searchCostUsd, intent, input: classification.input + inputTokens, output: classification.output + outputTokens, decisionInput, decisionOutput, ...(webSearches ? { source: "web_search" as const } : usedTools.has("foreverdb_get") ? { source: "foreverdb" as const } : {}) };
+    return { ...research, searches: webSearches, searchCostUsd, intent, input: classification.input + inputTokens, output: classification.output + outputTokens, decisionInput, decisionOutput, decisionCostUsd, ...(webSearches ? { source: "web_search" as const } : usedTools.has("foreverdb_get") ? { source: "foreverdb" as const } : {}) };
   } finally { if (durations) durations.researchMs = monotonic() - researchStart; }
 }
 const GAME_COMMANDS = new Set(["sit", "kneel", "sleep", "dance", "wave", "salute", "bow", "cheer", "laugh", "thank", "pvp", "duel", "yield", "target", "follow", "assist", "invite", "uninvite", "readycheck", "roll", "dismount", "mountspecial", "afk", "dnd", "reload", "played", "who"]);
@@ -359,35 +375,50 @@ function pcmWav(pcm: Buffer): Buffer {
   header.writeUInt32LE(pcm.length, 40);
   return Buffer.concat([header, pcm]);
 }
-async function realtimeSpeech(text: string, language: string, userId: string, onPcm: (pcm: Buffer) => void): Promise<{ base64: string; mimeType: string; audioTokens: number; inputTextTokens: number; outputTextTokens: number }> {
-  if (typeof WebSocket === "undefined") throw new AssistantError(503, "assistant-unavailable");
-  const ws = new WebSocket(`wss://api.openai.com/v1/realtime?model=${encodeURIComponent(process.env.ASSISTANT_OPENAI_REALTIME_MODEL ?? "gpt-realtime-2.1-mini")}`, { headers: { Authorization: `Bearer ${env("OPENAI_API_KEY")}`, "OpenAI-Safety-Identifier": createHmac("sha256", env("ASSISTANT_SAFETY_SALT")).update(userId).digest("hex") } });
-  const chunks: Uint8Array[] = []; let done = false; let failure: Error | undefined; let resolve!: () => void; let audioTokens = 0; let inputTextTokens = 0; let outputTextTokens = 0;
-  const finished = new Promise<void>((r) => { resolve = r; });
-  ws.on("open", () => {
-    ws.send(JSON.stringify({ type: "session.update", session: { type: "realtime", model: process.env.ASSISTANT_OPENAI_REALTIME_MODEL ?? "gpt-realtime-2.1-mini", output_modalities: ["audio"], audio: { output: { format: { type: "audio/pcm", rate: 24000 }, voice: "marin" } }, instructions: `Speak the following text exactly as given, in its original language (${language}). Do not add, omit, translate, or paraphrase anything. Text: ${text}` } }));
-    ws.send(JSON.stringify({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: `Read this verbatim in ${language}, without adding anything: ${text}` }] } }));
-    ws.send(JSON.stringify({ type: "response.create", response: { output_modalities: ["audio"], max_output_tokens: 6000 } }));
-  });
-  ws.on("message", (raw) => {
-    try { const e: unknown = JSON.parse(String(raw)); if (!record(e)) return;
-      if (e.type === "response.output_audio.delta" && typeof e.delta === "string") { const pcm = Buffer.from(e.delta, "base64"); if (pcm.length) { chunks.push(pcm); try { onPcm(pcm); } catch { /* A disconnected HTTP client must not interrupt generation or persistence. */ } } }
-      if (e.type === "response.done") {
-        const response = record(e.response) ? e.response : {};
-        const usage = record(response.usage) ? response.usage : {};
-        const detailsIn = record(usage.input_token_details) ? usage.input_token_details : {};
-        const detailsOut = record(usage.output_token_details) ? usage.output_token_details : {};
-        audioTokens = Number(detailsOut.audio_tokens) || 0; inputTextTokens = Number(detailsIn.text_tokens) || 0; outputTextTokens = Number(detailsOut.text_tokens) || 0;
-        done = true; resolve(); ws.close();
+async function openRouterSpeechCost(generationId: string | null, text: string): Promise<number> {
+  if (generationId) {
+    try {
+      const r = await fetch(`https://openrouter.ai/api/v1/generation?id=${encodeURIComponent(generationId)}`, { headers: { Authorization: `Bearer ${env("OPENROUTER_API_KEY")}` } });
+      if (r.ok) {
+        const data: unknown = await r.json().catch(() => null);
+        const generation = record(data) && record(data.data) ? data.data : {};
+        const value = Number(generation.total_cost ?? generation.usage);
+        if (Number.isFinite(value) && value >= 0) return value;
       }
-      if (e.type === "error" || e.type === "response.failed") { failure = new Error("realtime failure"); resolve(); ws.close(); }
-    } catch { failure = new Error("realtime failure"); resolve(); ws.close(); }
+    } catch { /* Cost lookup must not discard audio already generated and streamed. */ }
+  }
+  // OpenRouter lists MAI Flash at $15 per million input characters.
+  return [...text].length * 15 / 1_000_000;
+}
+function maiVoice(language: string): string {
+  const locale = language.toLowerCase().split("-");
+  const voices: Record<string, string> = {
+    cs: "cs-CZ-Grant", da: "da-DK-Grant", de: "de-DE-Mia", en: "en-US-Harper", es: "es-ES-Marta", fi: "fi-FI-Grant", fr: "fr-FR-Soleil", hi: "hi-IN-Kavya", hu: "hu-HU-Lilla", id: "id-ID-Grant", it: "it-IT-Rosa", ko: "ko-KR-Haena", nb: "nb-NO-Grant", no: "nb-NO-Grant", nl: "nl-NL-Sander", pl: "pl-PL-Grant", pt: locale[1] === "br" ? "pt-BR-Luana" : "pt-PT-Rui", ro: "ro-RO-Elena", ru: "ru-RU-Masha", sv: "sv-SE-Grant", th: "th-TH-Krit", tr: "tr-TR-Elif", vi: "vi-VN-Grant", zh: "zh-CN-Mei",
+  };
+  if (locale[0] === "en" && locale[1] === "gb") return "en-GB-Emily:MAI-Voice-2.1-Flash";
+  if (locale[0] === "en" && locale[1] === "au") return "en-AU-Isla:MAI-Voice-2.1-Flash";
+  if (locale[0] === "en" && locale[1] === "in") return "en-IN-Priya:MAI-Voice-2.1-Flash";
+  if (locale[0] === "es" && locale[1] === "mx") return "es-MX-Valeria:MAI-Voice-2.1-Flash";
+  const voice = voices[locale[0] ?? ""] ?? voices.en!;
+  return `${voice}:MAI-Voice-2.1-Flash`;
+}
+async function synthesizeSpeech(text: string, language: string, onPcm: (pcm: Buffer) => void): Promise<{ base64: string; mimeType: string; costUsd: number }> {
+  const r = await fetch("https://openrouter.ai/api/v1/audio/speech", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env("OPENROUTER_API_KEY")}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: process.env.ASSISTANT_OPENROUTER_TTS_MODEL ?? "microsoft/mai-voice-2.1-flash", input: text, voice: maiVoice(language), response_format: "pcm" }),
   });
-  ws.on("error", () => { failure = new Error("realtime failure"); resolve(); });
-  const timer = setTimeout(() => { failure = new Error("realtime timeout"); resolve(); ws.close(); }, 45_000);
-  await finished; clearTimeout(timer);
-  if (failure || !done || chunks.length === 0) throw new AssistantError(503, "assistant-unavailable");
-  const audio = pcmWav(Buffer.concat(chunks)); return { base64: b64Audio(audio), mimeType: "audio/wav", audioTokens, inputTextTokens, outputTextTokens };
+  if (!r.ok || !r.body) throw new AssistantError(503, "assistant-unavailable");
+  const generationId = r.headers.get("x-generation-id");
+  const chunks: Buffer[] = []; const reader = r.body.getReader();
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value?.length) { const pcm = Buffer.from(value); chunks.push(pcm); try { onPcm(pcm); } catch { /* A disconnected HTTP client must not interrupt generation or persistence. */ } }
+  }
+  if (!chunks.length) throw new AssistantError(503, "assistant-unavailable");
+  const audio = pcmWav(Buffer.concat(chunks));
+  return { base64: b64Audio(audio), mimeType: "audio/wav", costUsd: await openRouterSpeechCost(generationId, text) };
 }
 type RequestStream = { requested: boolean; started: boolean; ended: boolean };
 const monotonic = (): number => performance.now();
@@ -400,7 +431,7 @@ async function assistantRequest(req: AssistantRequest, res: AssistantResponse, s
     if (typeof b.requestId !== "string" || !UUID.test(b.requestId) || !["text", "voice"].includes(String(b.responseMode)) || !record(b.audio)) throw new AssistantError(400, "invalid-request");
     const audio = b.audio; if (typeof audio.base64 !== "string" || Buffer.byteLength(audio.base64, "base64") > MAX_AUDIO) throw new AssistantError(400, "invalid-audio");
     const fingerprint = createHmac("sha256", env("ASSISTANT_SAFETY_SALT")).update(JSON.stringify([b.responseMode, audio.base64, audio.mimeType, audio.durationSeconds])).digest("hex");
-    const reserve = cost(3000, 1800, 3 * searchPriceUsd(), 120, b.responseMode === "voice" ? 1500 : 0, b.responseMode === "voice" ? 6000 : 0, b.responseMode === "voice" ? 6000 : 0) + usdCredits(0.001);
+    const reserve = cost(3000, 1800, 3 * searchPriceUsd(), 120, b.responseMode === "voice" ? 0.09 : 0) + usdCredits(0.001);
     phase = "reservation"; const started: unknown = await timed("reserveMs", () => rpc("assistant_request_start", { p_user: u.id, p_request_id: b.requestId, p_fingerprint: fingerprint, p_reserve: reserve }));
     if (record(started) && started.status === "completed") { outcome = "cached"; response = record(started.response) ? { ...started.response } : undefined; if (response && record(response.result)) { response.result = { ...response.result }; delete (response.result as Json).audio; } return started.response; }
     if (record(started) && started.status !== "started") throw new AssistantError(409, "request-in-progress");
@@ -418,11 +449,12 @@ async function assistantRequest(req: AssistantRequest, res: AssistantResponse, s
       phase = intent.type === "answer" || intent.type === "add_waypoint" ? "response" : "action";
       let final: Json; let actual: number;
       if (intent.type === "send_chat" || intent.type === "game_command") {
-        final = intent; actual = cost(classified.input - classified.decisionInput, classified.output - classified.decisionOutput, classified.searchCostUsd ?? 0, transcription.seconds, 0, 0, 0, classified.decisionInput);
+       final = intent; actual = cost(classified.input - classified.decisionInput, classified.output - classified.decisionOutput, classified.searchCostUsd ?? 0, transcription.seconds, 0, classified.decisionCostUsd, transcription.costUsd);
       } else {
         const synthesized = intent.type === "answer" && b.responseMode === "voice" ? await timed("speechMs", () => {
           speechBegan = monotonic();
-          return realtimeSpeech(parsed.speechText ?? String(intent.text), String(intent.language), u.id, (pcm) => {
+          const speechLanguage = typeof intent.language === "string" && intent.language !== "und" ? intent.language : language ?? "und";
+          return synthesizeSpeech(parsed.speechText ?? String(intent.text), speechLanguage, (pcm) => {
             if (firstPcmFromRequestMs === undefined) { firstPcmFromRequestMs = monotonic() - began; firstPcmSinceSpeechMs = monotonic() - (speechBegan ?? began); }
             if (!stream.requested || stream.ended) return;
             try {
@@ -433,9 +465,9 @@ async function assistantRequest(req: AssistantRequest, res: AssistantResponse, s
             } catch { stream.ended = true; }
           });
         }) : undefined;
-        if (synthesized) { usage.realtimeInputTextTokens = synthesized.inputTextTokens; usage.realtimeOutputAudioTokens = synthesized.audioTokens; usage.realtimeOutputTextTokens = synthesized.outputTextTokens; }
+        if (synthesized) usage.speechCostUsd = synthesized.costUsd;
         final = { ...intent }; if (synthesized) final.audio = { base64: synthesized.base64, mimeType: synthesized.mimeType };
-        actual = cost(classified.input - classified.decisionInput, classified.output - classified.decisionOutput, classified.searchCostUsd ?? 0, transcription.seconds, synthesized?.inputTextTokens ?? 0, synthesized?.audioTokens ?? 0, synthesized?.outputTextTokens ?? 0, classified.decisionInput);
+         actual = cost(classified.input - classified.decisionInput, classified.output - classified.decisionOutput, classified.searchCostUsd ?? 0, transcription.seconds, synthesized?.costUsd ?? 0, classified.decisionCostUsd, transcription.costUsd);
       }
       response = { ...final }; delete response.audio;
       phase = "settlement"; const completeStart = monotonic();
