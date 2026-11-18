@@ -3,7 +3,6 @@ package app.gamenative.ui.screen.wow.assistant
 import android.Manifest
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
-import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -82,9 +81,12 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
@@ -113,7 +115,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
     var panelSources by remember { mutableStateOf(emptyList<AssistantSource>()) }
     var hideVoiceResultPanel by remember { mutableStateOf(false) }
     var activeFile by remember { mutableStateOf<File?>(null) }
-    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var recorder by remember { mutableStateOf<AssistantWavRecorder?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var streamingAudio by remember { mutableStateOf<AssistantStreamingAudio?>(null) }
     var playbackFile by remember { mutableStateOf<File?>(null) }
@@ -153,21 +155,30 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         voiceMonitorJob = null
         voiceDetected = false
         val current = recorder
-        recorder = null
         if (current != null) {
-            runCatching { current.stop() }
-            runCatching { current.release() }
+            val file = activeFile
+            current.requestStop()
+            Thread {
+                current.stopAndWait()
+                if (!keepFile) file?.delete()
+                handler.post {
+                    if (recorder === current) recorder = null
+                    gameMic()?.resumeAfterAssistant()
+                }
+            }.start()
+        } else {
+            gameMic()?.resumeAfterAssistant()
         }
         recording = false
-        gameMic()?.resumeAfterAssistant()
-        if (!keepFile) {
+        if (!keepFile && current == null) {
             activeFile?.delete()
             activeFile = null
         }
+        if (!keepFile) activeFile = null
     }
 
     fun startCapture() {
-        if (recording || processing || deliveryPending) return
+        if (recording || recorder != null || processing || deliveryPending) return
         hideVoiceResultPanel = false
         if (!settings.enabled) {
             status = "Asistente desactivado. Ve a Launcher > Asistente IA."
@@ -187,19 +198,11 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         panelSources = emptyList()
         showSources = false
         canRetry = false
-        val path = File(context.cacheDir, "assistant-${UUID.randomUUID()}.m4a")
-        var createdRecorder: MediaRecorder? = null
+        val path = File(context.cacheDir, "assistant-${UUID.randomUUID()}.wav")
+        var createdRecorder: AssistantWavRecorder? = null
         try {
             gameMic()?.suspendForAssistant()
-            val audioRecorder = MediaRecorder().also { createdRecorder = it }
-            audioRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
-            audioRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            audioRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            audioRecorder.setAudioEncodingBitRate(64000)
-            audioRecorder.setAudioSamplingRate(24000)
-            audioRecorder.setOutputFile(path.absolutePath)
-            audioRecorder.prepare()
-            audioRecorder.start()
+            val audioRecorder = AssistantWavRecorder(path).also { createdRecorder = it }
             recorder = audioRecorder
             activeFile = path
             captureStartedAt = SystemClock.elapsedRealtime()
@@ -212,7 +215,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                 var loudSamples = 0
                 while (recording && lifecycleResumed) {
                     delay(100)
-                    val amplitude = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
+                    val amplitude = runCatching { recorder?.maxAmplitude() ?: 0 }.getOrDefault(0)
                     val now = SystemClock.elapsedRealtime()
                     if (amplitude >= 1_200) {
                         loudSamples++
@@ -230,13 +233,23 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                 }
             }
         } catch (error: Exception) {
-            runCatching { createdRecorder?.stop() }
-            runCatching { createdRecorder?.release() }
-            recorder = null
+            val failedRecorder = createdRecorder
+            if (failedRecorder != null) {
+                failedRecorder.requestStop()
+                Thread {
+                    failedRecorder.stopAndWait()
+                    path.delete()
+                    handler.post {
+                        if (recorder === failedRecorder) recorder = null
+                        gameMic()?.resumeAfterAssistant()
+                    }
+                }.start()
+            } else {
+                path.delete()
+                gameMic()?.resumeAfterAssistant()
+            }
             activeFile = null
             recording = false
-            path.delete()
-            gameMic()?.resumeAfterAssistant()
             status = error.message ?: "No se pudo iniciar la grabación."
         }
     }
@@ -296,7 +309,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     streamingAudio = created
                     created
                 } else null
-                val reply = client.request(file, "audio/mp4", duration, requestId, responseMode, followUpContext) { pcm ->
+                val reply = client.request(file, "audio/wav", duration, requestId, responseMode, followUpContext) { pcm ->
                     if (callGeneration == generation.get()) requestAudioSink?.offer(pcm)
                 }
                 if (!reply.audioStreamed) {
@@ -520,31 +533,39 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         val elapsed = (SystemClock.elapsedRealtime() - captureStartedAt) / 1000.0
         val file = activeFile
         val started = recorder
-        recorder = null
-        val stopFailure = runCatching { started?.stop() }.exceptionOrNull()
-        runCatching { started?.release() }
-        if (stopFailure != null) {
-            file?.delete()
-            activeFile = null
-            gameMic()?.resumeAfterAssistant()
-            status = "No se pudo finalizar la grabación."
-            recording = false
-            return
-        }
         recording = false
-        gameMic()?.resumeAfterAssistant()
-        if (!detectedSpeech) {
-            file?.delete()
-            activeFile = null
-            status = "No se detectó voz. Toca el asistente para intentarlo de nuevo."
-            return
+        scope.launch {
+            val stopFailure = try {
+                withContext(NonCancellable + Dispatchers.IO) { started?.stopAndWait() }
+            } catch (error: Exception) {
+                error
+            }
+            if (recorder === started) recorder = null
+            gameMic()?.resumeAfterAssistant()
+            if (stopFailure != null) {
+                file?.delete()
+                activeFile = null
+                status = "No se pudo finalizar la grabación."
+                return@launch
+            }
+            if (!lifecycleResumed) {
+                file?.delete()
+                activeFile = null
+                return@launch
+            }
+            if (!detectedSpeech) {
+                file?.delete()
+                activeFile = null
+                status = "No se detectó voz. Toca el asistente para intentarlo de nuevo."
+                return@launch
+            }
+            if (file == null || !file.exists() || file.length() <= 44L) {
+                activeFile = null
+                status = "No se capturó audio."
+                return@launch
+            }
+            processAudio(file, UUID.randomUUID().toString(), elapsed.coerceAtLeast(1.0))
         }
-        if (file == null || !file.exists() || file.length() == 0L) {
-            status = "No se capturó audio."
-            return
-        }
-        val duration = elapsed.coerceAtLeast(1.0)
-        processAudio(file, UUID.randomUUID().toString(), duration)
     }
     finishCaptureAction = { finishCapture() }
 
