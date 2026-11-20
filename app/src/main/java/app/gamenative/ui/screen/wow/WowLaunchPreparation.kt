@@ -40,6 +40,7 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
     try {
         ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context), graphicsQuality)
         installCameraZoomAddon(gameRoot, prefs(context).getFloat("camera_zoom", 1f))
+        installAssistantBridgeAddon(context, gameRoot)
         if (classicForever) {
             val contract = File(context.filesDir, "forever/contract.json")
             contract.parentFile?.mkdirs()
@@ -95,6 +96,17 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
         BattleNetSignIn.stageLoginFile(gameRoot, login)
     }
     return CONTAINER_ID
+}
+
+private fun installAssistantBridgeAddon(context: Context, gameRoot: File) {
+    val addon = File(gameRoot, "$FLAVOR_DIR/Interface/AddOns/WoWForeverAssistantBridge")
+    addon.mkdirs()
+    context.assets.open("assistant/WoWForeverAssistantBridge.toc").use { input ->
+        File(addon, "WoWForeverAssistantBridge.toc").outputStream().use(input::copyTo)
+    }
+    context.assets.open("assistant/WoWForeverAssistantBridge.lua").use { input ->
+        File(addon, "WoWForeverAssistantBridge.lua").outputStream().use(input::copyTo)
+    }
 }
 
 private fun installCameraZoomAddon(gameRoot: File, zoom: Float) {

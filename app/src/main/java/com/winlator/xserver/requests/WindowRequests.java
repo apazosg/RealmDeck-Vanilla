@@ -446,22 +446,23 @@ public abstract class WindowRequests {
     public static void sendEvent(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
         int windowId = inputStream.readInt();
 
+        Bitmask eventMask = new Bitmask(inputStream.readInt());
+        byte[] data = new byte[32];
+        inputStream.read(data);
         if (windowId == 0 || windowId == 1) {
-            client.skipRequest();
+            if (windowId == client.xServer.windowManager.rootWindow.id && (data[0] & 0x7f) == 31) {
+                client.xServer.selectionManager.onIncomingSelectionNotify(client, data);
+            }
             return;
         }
 
         Window destination = client.xServer.windowManager.getWindow(windowId);
         if (destination == null) throw new BadWindow(windowId);
 
-        Bitmask eventMask = new Bitmask(inputStream.readInt());
-
-        byte[] data = new byte[32];
-        inputStream.read(data);
         Event event = new RawEvent(data);
 
         if (eventMask.isEmpty()) {
-            destination.originClient.sendEvent(event);
+            if (destination.originClient != null) destination.originClient.sendEvent(event);
         }
         else destination.sendEvent(eventMask, event);
     }

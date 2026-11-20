@@ -6,6 +6,7 @@ import com.winlator.xserver.events.SelectionClear;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.function.Consumer;
 
 public class SelectionManager implements XResourceManager.OnResourceLifecycleListener {
     private final SparseArray<Selection> selections = new SparseArray<>();
@@ -22,12 +23,19 @@ public class SelectionManager implements XResourceManager.OnResourceLifecycleLis
     private int pendingReadProperty;
     private int pendingReadKind;
     private byte[] pendingReadExpectedData;
+    private long incomingGeneration;
+    private Consumer<String> incomingCallback;
+    private final int incomingProperty;
+    private int incomingTimestamp;
+    private Window incomingOwner;
+    private XClient incomingOwnerClient;
 
     public SelectionManager(WindowManager windowManager) {
         rootWindow = windowManager.rootWindow;
         clipboardAtom = Atom.internAtom("CLIPBOARD");
         utf8StringAtom = Atom.internAtom("UTF8_STRING");
         targetsAtom = Atom.internAtom("TARGETS");
+        incomingProperty = Atom.internAtom("WFBRIDGE_ACK");
         windowManager.addOnResourceLifecycleListener(this);
     }
 
@@ -51,6 +59,73 @@ public class SelectionManager implements XResourceManager.OnResourceLifecycleLis
     public int getClipboardAtom() { return clipboardAtom; }
     public int getUtf8StringAtom() { return utf8StringAtom; }
     public int getTargetsAtom() { return targetsAtom; }
+
+    public long requestIncomingClipboardText(Consumer<String> callback) {
+        XClient ownerClient;
+        IncomingSelectionRequest request;
+        long token;
+        synchronized (this) {
+            token = ++incomingGeneration;
+            rootWindow.removeProperty(incomingProperty);
+            incomingCallback = callback;
+            incomingTimestamp = (int)System.currentTimeMillis();
+            Selection selection = getSelection(clipboardAtom);
+            incomingOwner = selection.owner;
+            incomingOwnerClient = selection.client;
+            if (selection.owner == null || selection.owner == rootWindow || selection.client == null) {
+                incomingCallback = null;
+                ownerClient = null;
+                request = null;
+            } else {
+                ownerClient = selection.client;
+                request = new IncomingSelectionRequest(selection.owner.id, rootWindow.id, clipboardAtom,
+                        utf8StringAtom, incomingProperty, incomingTimestamp);
+            }
+        }
+        if (ownerClient == null) callback.accept(null);
+        else ownerClient.sendEvent(request);
+        return token;
+    }
+
+    public synchronized void cancelIncomingClipboardText(long token) {
+        if (token == incomingGeneration) {
+            incomingCallback = null;
+            if (incomingProperty != 0) rootWindow.removeProperty(incomingProperty);
+        }
+    }
+
+    public void onIncomingSelectionNotify(XClient sender, byte[] event) {
+        Consumer<String> callback = null;
+        String value = null;
+        synchronized (this) {
+            if (event.length < 32 || (event[0] & 0x7f) != 31) return;
+            java.nio.ByteBuffer fields = java.nio.ByteBuffer.wrap(event).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            int requestor = fields.getInt(8), selection = fields.getInt(12), target = fields.getInt(16), property = fields.getInt(20);
+            if (requestor != rootWindow.id || selection != clipboardAtom || target != utf8StringAtom || property == 0) return;
+            if (incomingCallback == null || property != incomingProperty || fields.getInt(4) != incomingTimestamp) return;
+            Selection current = getSelection(clipboardAtom);
+            if (sender != incomingOwnerClient || current.client != sender || current.owner != incomingOwner) return;
+            Property response = rootWindow.getProperty(property);
+            if (response == null || response.type != utf8StringAtom || response.format != Property.Format.BYTE_ARRAY) return;
+            value = new String(response.data.array(), StandardCharsets.UTF_8);
+            callback = incomingCallback;
+            incomingCallback = null;
+            rootWindow.removeProperty(property);
+        }
+        if (callback != null) callback.accept(value);
+    }
+
+    private static final class IncomingSelectionRequest extends com.winlator.xserver.events.Event {
+        private final int owner, requestor, selection, target, property, timestamp;
+        IncomingSelectionRequest(int owner, int requestor, int selection, int target, int property, int timestamp) {
+            super(30); this.owner = owner; this.requestor = requestor; this.selection = selection; this.target = target; this.property = property;
+            this.timestamp = timestamp;
+        }
+        @Override public void send(short sequence, com.winlator.xconnector.XOutputStream output) throws java.io.IOException {
+            output.writeByte(code); output.writeByte((byte)0); output.writeShort(sequence); output.writeInt(timestamp);
+            output.writeInt(owner); output.writeInt(requestor); output.writeInt(selection); output.writeInt(target); output.writeInt(property); output.writeInt(0);
+        }
+    }
 
     public synchronized void onClipboardConversion(int selection, int target, int requestor, int property,
             byte[] propertyData) {
@@ -119,6 +194,13 @@ public class SelectionManager implements XResourceManager.OnResourceLifecycleLis
         pendingReadExpectedData = null;
     }
 
+    public synchronized void releaseClipboardData(long expectedGeneration) {
+        if (expectedGeneration != clipboardGeneration || getSelection(clipboardAtom).owner != rootWindow) return;
+        cancelClipboardReadCallbacks(expectedGeneration);
+        clipboardData = null;
+        setSelection(clipboardAtom, null, null, 0);
+    }
+
     public static class Selection {
         public Window owner;
         private XClient client;
@@ -137,6 +219,11 @@ public class SelectionManager implements XResourceManager.OnResourceLifecycleLis
             pendingReadKind = 0;
             pendingReadExpectedData = null;
         }
+        if (atom == clipboardAtom && (selection.owner != owner || selection.client != client)) {
+            incomingGeneration++;
+            incomingCallback = null;
+            if (incomingProperty != 0) rootWindow.removeProperty(incomingProperty);
+        }
         selection.owner = owner;
         selection.client = client;
     }
@@ -152,11 +239,17 @@ public class SelectionManager implements XResourceManager.OnResourceLifecycleLis
     @Override
     public synchronized void onFreeResource(XResource resource) {
         for (int i = 0; i < selections.size(); i++) {
+            int atom = selections.keyAt(i);
             Selection selection = selections.valueAt(i);
             if (selection.owner == resource) {
                 selection.owner = null;
                 selection.client = null;
                 if (resource == rootWindow) clipboardData = null;
+                if (atom == clipboardAtom) {
+                    incomingGeneration++;
+                    incomingCallback = null;
+                    if (incomingProperty != 0) rootWindow.removeProperty(incomingProperty);
+                }
             }
         }
     }

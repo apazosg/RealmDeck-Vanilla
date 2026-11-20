@@ -497,18 +497,21 @@ internal object Diagnostics {
         events: List<String> = emptyList(),
         stackTrace: String? = null,
         synchronous: Boolean = false,
+        assistant: JSONObject? = null,
     ) {
         runCatching {
+            val assistantSnapshot = assistant?.let { JSONObject(it.toString()) }
+            val isAssistant = source == "assistant"
             val reportCapture = synchronized(idLock) {
                 val reportTimeMillis = System.currentTimeMillis()
                 val snapshot = ReportContext(sessionId(), Instant.ofEpochMilli(reportTimeMillis).toString(), activeGameRoot, activeGameContext?.toString())
-                val graphicsSnapshot = synchronized(graphicsLogLock) { graphicsLogTextLocked() }
+                val graphicsSnapshot = if (isAssistant) "" else synchronized(graphicsLogLock) { graphicsLogTextLocked() }
                 val startTimeMillis = if (gameSessionId != null) graphicsSessionStartedAtMillis else processDiagnosticsStartedAtMillis
                 ReportCapture(snapshot, graphicsSnapshot, startTimeMillis, reportTimeMillis)
             }
             val capturedEvents = events.toList()
             val app = context.applicationContext
-            val task = Runnable { runCatching { createAndQueue(app, source, code, message, capturedEvents, stackTrace, reportCapture) } }
+            val task = Runnable { runCatching { createAndQueue(app, source, code, message, capturedEvents, stackTrace, reportCapture, assistantSnapshot) } }
             if (synchronous) task.run() else io.execute(task)
         }
     }
@@ -568,7 +571,7 @@ internal object Diagnostics {
 
     private data class ReportCapture(val context: ReportContext, val graphicsSnapshot: String, val graphicsStartedAtMillis: Long, val reportTimeMillis: Long)
 
-    private fun createAndQueue(context: Context, source: String, code: String, message: String, events: List<String>, stackTrace: String?, capture: ReportCapture) {
+    private fun createAndQueue(context: Context, source: String, code: String, message: String, events: List<String>, stackTrace: String?, capture: ReportCapture, assistant: JSONObject?) {
         val snapshot = capture.context
         val installationId = synchronized(idLock) {
             val prefs = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
@@ -577,26 +580,28 @@ internal object Diagnostics {
             }
         }
         val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-        val root = snapshot.gameRoot?.let(::File)
         val attachments = JSONObject()
-        root?.let { gameRoot ->
-            addAttachment(attachments, "connectionLog", tail(File(gameRoot, "${WowClientDownloader.FLAVOR_DIR}/Logs/Connection.log")))
-        }
-        addAttachment(attachments, "wineLog", tail(File(context.getExternalFilesDir(null), "wine_logs/wine_debug.log")))
-        stackTrace?.let { addAttachment(attachments, "stackTrace", it) }
-        val appLog = runCatching { CrashHandler.getAppLogs(256) }.getOrNull()
-        if (!appLog.isNullOrBlank()) addAttachment(attachments, "appLog", appLog)
-        val hostGraphicsLogs = runCatching { CrashHandler.getGraphicsLogs(256, capture.graphicsStartedAtMillis, capture.reportTimeMillis) }.getOrNull().orEmpty()
-        val graphicsCombined = buildString {
-            append(capture.graphicsSnapshot)
-            if (hostGraphicsLogs.isNotBlank()) {
-                if (isNotEmpty()) append('\n')
-                append(hostGraphicsLogs)
+        if (source != "assistant") {
+            val root = snapshot.gameRoot?.let(::File)
+            root?.let { gameRoot ->
+                addAttachment(attachments, "connectionLog", tail(File(gameRoot, "${WowClientDownloader.FLAVOR_DIR}/Logs/Connection.log")))
             }
-        }
-        if (graphicsCombined.isNotBlank()) {
-            val redactedGraphics = redact(graphicsCombined)
-            attachments.put("graphicsLog", boundedUtf8(redactedGraphics, MAX_GRAPHICS_ATTACHMENT_BYTES, "[redacted graphics log truncated at 32 KiB]\n"))
+            addAttachment(attachments, "wineLog", tail(File(context.getExternalFilesDir(null), "wine_logs/wine_debug.log")))
+            stackTrace?.let { addAttachment(attachments, "stackTrace", it) }
+            val appLog = runCatching { CrashHandler.getAppLogs(256) }.getOrNull()
+            if (!appLog.isNullOrBlank()) addAttachment(attachments, "appLog", appLog)
+            val hostGraphicsLogs = runCatching { CrashHandler.getGraphicsLogs(256, capture.graphicsStartedAtMillis, capture.reportTimeMillis) }.getOrNull().orEmpty()
+            val graphicsCombined = buildString {
+                append(capture.graphicsSnapshot)
+                if (hostGraphicsLogs.isNotBlank()) {
+                    if (isNotEmpty()) append('\n')
+                    append(hostGraphicsLogs)
+                }
+            }
+            if (graphicsCombined.isNotBlank()) {
+                val redactedGraphics = redact(graphicsCombined)
+                attachments.put("graphicsLog", boundedUtf8(redactedGraphics, MAX_GRAPHICS_ATTACHMENT_BYTES, "[redacted graphics log truncated at 32 KiB]\n"))
+            }
         }
 
         val gameContext = snapshot.gameContext?.let(::JSONObject)
@@ -607,7 +612,7 @@ internal object Diagnostics {
             .put("sessionId", snapshot.sessionId)
             .put("occurredAt", snapshot.occurredAt)
             .put("source", source)
-            .put("error", JSONObject().put("code", code).put("message", redact(message).take(1000)))
+            .put("error", JSONObject().put("code", if (source == "assistant") "assistant.trace" else code).put("message", redact(message).take(1000)))
             .put("context", JSONObject()
                 .put("app", context.packageName)
                 .put("build", packageInfo.versionName ?: "unknown")
@@ -619,9 +624,10 @@ internal object Diagnostics {
                     .put("androidVersion", Build.VERSION.RELEASE)
                     .put("sdkInt", Build.VERSION.SDK_INT))
                 .put("game", gameContext ?: JSONObject()))
-            .put("events", JSONArray(events.take(32).map { redact(it).take(500) }))
+            .put("events", JSONArray(if (source == "assistant") emptyList<String>() else events.take(32).map { redact(it).take(500) }))
             .put("performanceSummary", performanceSummary())
             .put("attachments", attachments)
+        assistant?.let { body.put("assistant", it) }
         var bytes = body.toString().toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_REPORT_BYTES) {
             for (key in listOf("appLog", "wineLog", "connectionLog", "stackTrace", "graphicsLog")) {

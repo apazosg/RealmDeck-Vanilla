@@ -1,0 +1,4 @@
+## Title: WoW Forever Assistant Bridge
+## Interface: 16001
+## Notes: TomTom waypoint acknowledgement bridge
+WoWForeverAssistantBridge.lua

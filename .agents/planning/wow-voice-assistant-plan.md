@@ -386,7 +386,7 @@ Además, comprobar el funcionamiento dentro del juego. Estos comandos y escenari
 3. Conservar el contrato estructurado `add_waypoint`: `name`, `map`, `mapId` entero positivo, `x` e `y` porcentuales de 0 a 100 y `sources`. El clasificador solo detecta la intención; las coordenadas se obtienen después mediante búsqueda. Las preguntas ordinarias siguen siendo respuestas privadas, no acciones de navegación; la investigación no genera mensajes al chat.
 4. Android construye `/tomtomway #<UiMapID> <x> <y> <nombre>`, con punto decimal independiente del idioma del dispositivo, y lo entrega por el mismo mecanismo del chat con recuperación de bloqueos, sin confirmación adicional. Las fuentes quedan consultables en el panel. El estado acredita el envío al puente, no que el addon haya creado ya el punto.
 
-**No crear un addon propio si TomTom ya resuelve la necesidad.** El asistente no recibiría contexto de la partida.
+**Decisión inicial:** no crear un addon propio si TomTom ya resuelve la necesidad. **Sustituida el 18-11-2026 para el transporte:** el usuario solicita intentar una integración más robusta mediante un puente. Se prepara un addon mínimo que usa la API de TomTom y devuelve un acuse correlacionado, sin sustituir TomTom ni leer contexto de la partida. El diseño y la aceptación del cambio están en [FR-13 / AC-07](../../specs/008-ai-assistant/spec.md) y [el diseño del puente](../../specs/008-ai-assistant/design.md#puente-tomtom-solicitado-el-18-11-2026-fr-13--ac-07). Los pasos 1 y 4 anteriores describen la entrega histórica sin acuse, no la garantía nueva.
 
 ### Evidencia local y límites
 

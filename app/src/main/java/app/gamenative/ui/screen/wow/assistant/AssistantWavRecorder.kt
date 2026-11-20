@@ -76,7 +76,7 @@ internal class AssistantWavRecorder(private val file: File) {
                     bytes[index * 2] = sample.toByte()
                     bytes[index * 2 + 1] = (sample shr 8).toByte()
                 }
-                maxAmplitude.set(peak)
+                maxAmplitude.updateAndGet { maxOf(it, peak) }
                 output.write(bytes, 0, count * 2)
                 dataSize += count * 2L
             }
@@ -115,7 +115,7 @@ internal class AssistantWavRecorder(private val file: File) {
 
     private companion object {
         const val SAMPLE_RATE = 16_000
-        const val BUFFER_SAMPLES = 4_096
+        const val BUFFER_SAMPLES = 320
         const val WAV_HEADER_SIZE = 44
     }
 }

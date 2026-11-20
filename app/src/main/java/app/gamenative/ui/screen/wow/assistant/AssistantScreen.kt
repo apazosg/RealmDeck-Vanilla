@@ -96,6 +96,11 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
         ) {
             Text("Cuenta y créditos", color = WowGold, style = MaterialTheme.typography.titleSmall)
             if (session == null) {
+                Text(
+                    "¡Prueba el asistente gratis! Al registrarte recibirás 1 € de crédito de bienvenida.",
+                    color = WowGold,
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 OutlinedTextField(
                     email, { email = it }, label = { Text("Correo electrónico") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(), textStyle = MaterialTheme.typography.bodySmall,
@@ -251,7 +256,7 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                         Text("Datos de ForeverDB.net", style = MaterialTheme.typography.bodySmall)
                     }
                     Text(
-                        "TomTom es requerido para la navegación. Instálalo desde Addons y actívalo dentro de WoW.",
+                        "El puente del asistente se prepara al iniciar el juego para chat, comandos y navegación. TomTom solo es necesario para crear puntos de navegación: instálalo desde Addons y actívalo dentro de WoW.",
                         color = WowGold,
                         style = MaterialTheme.typography.bodySmall,
                     )

@@ -16,7 +16,7 @@ interface Response {
 const MAX_BODY_BYTES = 1024 * 1024;
 const PAGE_SIZE = 100;
 const TIMEOUT_MS = 10_000;
-const SOURCES = new Set(["login", "launch", "install", "update", "patch", "crash", "guest"]);
+const SOURCES = new Set(["login", "launch", "install", "update", "patch", "crash", "guest", "assistant"]);
 
 function respond(res: Response, status: number, data: unknown): void {
   res.setHeader("Cache-Control", "no-store");
@@ -37,10 +37,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function validAssistant(value: unknown): boolean {
+  if (!isRecord(value) || value.v !== 1 || !validUuid(value.requestId) || !validUuid(value.attemptId) || !Array.isArray(value.events)) return false;
+  return value.events.every((event) => isRecord(event) && Number.isInteger(event.seq) && (event.seq as number) >= 1 &&
+    typeof event.elapsedMs === "number" && Number.isFinite(event.elapsedMs) && event.elapsedMs >= 0 &&
+    (event.origin === "android" || event.origin === "lua") && typeof event.stage === "string" && typeof event.status === "string" &&
+    (event.bridgeNonce === undefined || validUuid(event.bridgeNonce)) &&
+    (event.durationMs === undefined || (typeof event.durationMs === "number" && Number.isFinite(event.durationMs) && event.durationMs >= 0)) &&
+    (event.data === undefined || isRecord(event.data)));
+}
+
 function validReport(value: unknown): value is Record<string, any> {
   if (!isRecord(value) || value.schemaVersion !== 1 || !validUuid(value.reportId) || !validUuid(value.installationId) || !validUuid(value.sessionId)) return false;
   if (typeof value.occurredAt !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value.occurredAt) || !Number.isFinite(Date.parse(value.occurredAt))) return false;
   if (typeof value.source !== "string" || !SOURCES.has(value.source) || !isRecord(value.error) || typeof value.error.code !== "string" || typeof value.error.message !== "string") return false;
+  if (value.source === "assistant" && (value.error.code !== "assistant.trace" || !validAssistant(value.assistant))) return false;
   if (!isRecord(value.context) || !isRecord(value.context.device)) return false;
   const device = value.context.device;
   if (!["manufacturer", "brand", "model", "device", "androidVersion"].every((key) => typeof device[key] === "string") || !Number.isInteger(device.sdkInt)) return false;
@@ -137,7 +148,8 @@ export default async function handler(req: Request, res: Response): Promise<void
   const installationId = query(req, "installationId");
   const sessionId = query(req, "sessionId");
   const reportId = query(req, "reportId");
-  if ((installationId && !validUuid(installationId)) || (sessionId && !validUuid(sessionId)) || (reportId && !validUuid(reportId))) {
+  const requestId = query(req, "requestId");
+  if ((installationId && !validUuid(installationId)) || (sessionId && !validUuid(sessionId)) || (reportId && !validUuid(reportId)) || (requestId && !validUuid(requestId))) {
     respond(res, 400, { error: "invalid-id" });
     return;
   }
@@ -166,13 +178,19 @@ export default async function handler(req: Request, res: Response): Promise<void
       const [, pathInstallation, pathSession, filename] = pathname.split("/");
       if (sessionId && pathSession !== sessionId) return null;
       const report = await readBlob(pathname, timer.signal);
-      if (!isRecord(report)) return null;
+      if (!isRecord(report) || (requestId && (report.source !== "assistant" || !isRecord(report.assistant) || report.assistant.requestId !== requestId))) return null;
       const device = isRecord(report.context) && isRecord(report.context.device) ? report.context.device : {};
       const model = device.model;
       const brand = device.brand;
       const manufacturer = device.manufacturer;
       if (deviceSearch && ![model, brand, manufacturer].some((part) => typeof part === "string" && normalizeDevice(part).includes(normalizeDevice(deviceSearch)))) return null;
-      return { manufacturer, brand, model, installationId: pathInstallation, sessionId: pathSession, occurredAt: report.occurredAt, error: report.error, reportId: filename?.replace(/\.json$/, "") };
+      const summary: Record<string, unknown> = { manufacturer, brand, model, installationId: pathInstallation, sessionId: pathSession, occurredAt: report.occurredAt, error: report.error, reportId: filename?.replace(/\.json$/, "") };
+      if (typeof report.source === "string") summary.source = report.source;
+      if (report.source === "assistant" && isRecord(report.assistant)) {
+        summary.requestId = report.assistant.requestId;
+        summary.attemptId = report.assistant.attemptId;
+      }
+      return summary;
     }));
     respond(res, 200, { reports: reports.filter((report) => report !== null), cursor: page.cursor ?? null, hasMore: page.hasMore });
   } catch {

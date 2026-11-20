@@ -78,6 +78,7 @@ import com.winlator.xserver.XServer
 import com.winlator.winhandler.WinHandler
 import java.io.File
 import java.util.UUID
+import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -109,6 +110,8 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
     var retryAudio by remember { mutableStateOf<File?>(null) }
     var retryRequestId by remember { mutableStateOf<String?>(null) }
     var retryDuration by remember { mutableStateOf(0.0) }
+    var contextSnapshotRequestId by remember { mutableStateOf<String?>(null) }
+    var characterContextSnapshot by remember { mutableStateOf<JSONObject?>(null) }
     var followUpContext by remember { mutableStateOf<String?>(null) }
     var captureStartedAt by remember { mutableStateOf(0L) }
     var canRetry by remember { mutableStateOf(false) }
@@ -259,6 +262,8 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         retryAudio = file
         retryRequestId = requestId
         retryDuration = duration
+        val trace = AssistantTrace(context.applicationContext, requestId)
+        trace.event("attempt", "started", JSONObject().put("attemptId", trace.attemptId).put("durationSeconds", duration))
         val responseMode = settings.responseMode
         canRetry = false
         processing = true
@@ -275,11 +280,37 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         }
         requestJob = scope.launch {
             var waitingForDelivery = false
+            var awaitingBackendResponse = false
             try {
-                if (!isCurrentGame()) return@launch
+                if (!isCurrentGame()) {
+                    trace.event("attempt", "ignored_stale_session")
+                    return@launch
+                }
                 if (settings.isHandled(requestId)) {
+                    trace.event("attempt", "ignored_already_handled")
                     status = "Esta solicitud ya se había gestionado."
                     return@launch
+                }
+                val characterContext = if (contextSnapshotRequestId == requestId) {
+                    trace.event("character_context", if (characterContextSnapshot == null) "cached_absent" else "cached")
+                    characterContextSnapshot
+                } else {
+                    trace.event("character_context", "requested")
+                    val snapshot = try {
+                        if (xServer != null && isCurrentGame()) {
+                            AssistantGameInput.requestCharacterContext(xServer, requestId, trace, isCurrentGame)
+                        } else null
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        trace.event("character_context", "error", JSONObject().put("class", error.javaClass.name).put("message", error.message.orEmpty()).put("stackTrace", error.stackTraceToString()))
+                        null
+                    }
+                    if (!isCurrentGame()) return@launch
+                    contextSnapshotRequestId = requestId
+                    characterContextSnapshot = snapshot
+                    trace.event("character_context", if (snapshot == null) "absent" else "obtained")
+                    snapshot
                 }
                 var streamBalance: Long? = null
                 val streamAudioFailed = AtomicBoolean(false)
@@ -287,9 +318,11 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     lateinit var created: AssistantStreamingAudio
                     created = AssistantStreamingAudio(
                         onStarted = { handler.post {
+                            trace.event("audio_playback", "started")
                             if (streamingAudio === created && callGeneration == generation.get() && lifecycleResumed) speaking = true
                         } },
                         onCompleted = { handler.post {
+                            trace.event("audio_playback", "completed")
                             if (streamingAudio === created && callGeneration == generation.get() && lifecycleResumed) {
                                 speaking = false
                                 status = "Respuesta reproducida${streamBalance?.let { ". Saldo: $it" }.orEmpty()}"
@@ -297,6 +330,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                             }
                         } },
                         onError = {
+                            trace.event("audio_playback", "error")
                             streamAudioFailed.set(true)
                             handler.post {
                                 if (streamingAudio === created && callGeneration == generation.get() && lifecycleResumed) {
@@ -309,9 +343,16 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     streamingAudio = created
                     created
                 } else null
-                val reply = client.request(file, "audio/wav", duration, requestId, responseMode, followUpContext) { pcm ->
+                trace.event("backend_request", "started", JSONObject().put("responseMode", responseMode.value))
+                awaitingBackendResponse = true
+                val reply = client.request(
+                    file, "audio/wav", duration, requestId, responseMode, followUpContext,
+                    characterContext = characterContext,
+                ) { pcm ->
                     if (callGeneration == generation.get()) requestAudioSink?.offer(pcm)
                 }
+                awaitingBackendResponse = false
+                trace.event("backend_request", "succeeded")
                 if (!reply.audioStreamed) {
                     requestAudioSink?.close()
                     if (streamingAudio === requestAudioSink) streamingAudio = null
@@ -322,6 +363,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                 }
                 if (reply.requestId != requestId) error("Respuesta del asistente no coincide con la solicitud.")
                 if (settings.isHandled(reply.requestId)) {
+                    trace.event("response", "ignored_already_handled")
                     stopPlayback()
                     status = "Esta solicitud ya se había gestionado."
                     retryAudio?.takeIf { it != file }?.delete()
@@ -333,6 +375,12 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                 balance = reply.balance
                 streamBalance = reply.balance
                 val result = reply.result
+                trace.event("response", "generated", JSONObject().put("type", when (result) {
+                    is AssistantAction.SendChat -> "send_chat"
+                    is AssistantAction.GameCommand -> "game_command"
+                    is AssistantAction.AddWaypoint -> "add_waypoint"
+                    is AssistantAction.Answer -> "answer"
+                }))
                 followUpContext = result.followUpContext()
                 val localGuidance = when {
                     result is AssistantAction.SendChat && result.channel.equals("whisper", ignoreCase = true) ->
@@ -375,12 +423,20 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                             is AssistantAction.SendChat -> "Mensaje enviado. Saldo: ${reply.balance}"
                             is AssistantAction.AddWaypoint -> {
                                 panelSources = result.sources
-                                "Punto enviado a TomTom; requiere TomTom activo. Saldo: ${reply.balance}"
+                                "TomTom confirmó el punto. Saldo: ${reply.balance}"
                             }
                             is AssistantAction.GameCommand -> "Comando enviado al juego. Saldo: ${reply.balance}"
                             is AssistantAction.Answer -> error("Acción inesperada.")
                         }
-                        val onDelivered: (Boolean) -> Unit = { delivered ->
+                        var deliveryFailureStatus = "no_ack"
+                        val onDelivered: (Boolean, String) -> Unit = { delivered, bridgeStatus ->
+                            val deliveryStatus = if (!delivered) "not_confirmed" else when (result) {
+                                is AssistantAction.SendChat, is AssistantAction.AddWaypoint -> "confirmed"
+                                is AssistantAction.GameCommand -> "dispatched"
+                                is AssistantAction.Answer -> "not_applicable"
+                            }
+                            trace.event("delivery_callback", deliveryStatus, JSONObject().put("status", bridgeStatus))
+                            if (!delivered) deliveryFailureStatus = bridgeStatus
                             if (callGeneration == generation.get() && deliveryPending) {
                                 deliveryTimeoutJob?.cancel()
                                 deliveryTimeoutJob = null
@@ -403,7 +459,21 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                                     deliveryPending = false
                                     processing = false
                                     canRetry = true
-                                    status = "No se pudo entregar al juego. Puedes reintentar."
+                                    status = if (result is AssistantAction.AddWaypoint) when (deliveryFailureStatus) {
+                                        "tomtom_missing" -> "TomTom no está instalado o activo. Instálalo desde Addons y reintenta."
+                                        "invalid_waypoint" -> "TomTom no pudo validar el punto. Puedes reintentar."
+                                        "api_error" -> "La API de TomTom devolvió un error. Puedes reintentar."
+                                        else -> "No se recibió confirmación del puente TomTom. Puedes reintentar."
+                                    } else when (deliveryFailureStatus) {
+                                        "invalid_chat" -> "El mensaje supera el límite de envío del chat o contiene saltos de línea; no se envió."
+                                        "chat_timeout", "chat_uncertain" -> "No se confirmó el envío. Reintentar no volverá a enviar el mensaje."
+                                        "chat_error" -> "El juego no pudo enviar el mensaje. Puedes reintentar."
+                                        "command_error" -> "El juego no pudo despachar el comando. Puedes reintentar."
+                                        "command_uncertain" -> "No se confirmó el comando. Reintentar no volverá a ejecutarlo."
+                                        "dispatch_error" -> "El puente no pudo despachar la acción. Puedes reintentar."
+                                        "duplicate_mismatch" -> "La solicitud ya existe con otro contenido."
+                                        else -> "No se recibió confirmación del puente del juego. Comprueba que el addon esté activo y reintenta."
+                                    }
                                 }
                             }
                         }
@@ -411,13 +481,14 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                         waitingForDelivery = true
                         when (result) {
                             is AssistantAction.SendChat -> AssistantGameInput.send(
-                                server, result, isCurrentGame, onDelivered,
+                                server, result, reply.requestId, trace, isCurrentGame, onDelivered,
                             )
                             is AssistantAction.AddWaypoint -> AssistantGameInput.addWaypoint(
-                                server, result, isCurrentGame, onDelivered,
+                                server, result, reply.requestId, trace, isCurrentGame, onDelivered,
+                                onStatus = { deliveryFailureStatus = it },
                             )
                             is AssistantAction.GameCommand -> AssistantGameInput.executeCommand(
-                                server, result, isCurrentGame, onDelivered,
+                                server, result, reply.requestId, trace, isCurrentGame, onDelivered,
                             )
                             else -> Unit
                         }
@@ -425,6 +496,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                         deliveryTimeoutJob = scope.launch {
                             delay(10_000)
                             if (callGeneration == generation.get() && deliveryPending) {
+                                trace.event("ui_delivery_timeout", "timeout", JSONObject().put("timeoutMs", 10000))
                                 generation.incrementAndGet()
                                 deliveryPending = false
                                 processing = false
@@ -443,6 +515,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                                 if (streamAudioFailed.get()) error("No se pudo reproducir la respuesta.")
                                 val audioSink = streamingAudio ?: error("No se pudo preparar la reproducción.")
                                 audioSink.finish()
+                                trace.event("audio_playback", "stream_queued")
                                 if (!isCurrentGame()) {
                                     stopPlayback()
                                     return@launch
@@ -461,6 +534,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                                 audioPlayer.setDataSource(audioFile.absolutePath)
                                 audioPlayer.setOnCompletionListener {
                                     if (player === audioPlayer) {
+                                        trace.event("audio_playback", "completed")
                                         player = null
                                         speaking = false
                                         playbackFile = null
@@ -473,6 +547,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                                 }
                                 audioPlayer.setOnErrorListener { _, _, _ ->
                                     if (player === audioPlayer) {
+                                        trace.event("audio_playback", "error")
                                         player = null
                                         speaking = false
                                         playbackFile = null
@@ -488,12 +563,14 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                                     return@launch
                                 }
                                 audioPlayer.start()
+                                trace.event("audio_playback", "started")
                                 speaking = true
                                 hideVoiceResultPanel = false
                                 panelOpen = false
                                 status = "Reproduciendo respuesta…"
                             }
                         } else {
+                            trace.event("response", "ready_text")
                             panelOpen = true
                             status = "Respuesta lista. Saldo: ${reply.balance}"
                         }
@@ -508,9 +585,11 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     }
                 }
             } catch (error: CancellationException) {
+                trace.event(if (awaitingBackendResponse) "backend_request" else "attempt", "cancelled")
                 if (callGeneration == generation.get()) stopPlayback()
                 throw error
             } catch (error: Exception) {
+                trace.event(if (awaitingBackendResponse) "backend_request" else "attempt", "error", JSONObject().put("class", error.javaClass.name).put("message", error.message.orEmpty()).put("stackTrace", error.stackTraceToString()))
                 if (callGeneration == generation.get() && lifecycleResumed) {
                     stopPlayback()
                     deliveryPending = false
