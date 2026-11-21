@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import app.gamenative.ui.screen.wow.WowClientDownloader
+import app.gamenative.ui.screen.wow.migrateLegacyRealmDeckAddons
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -35,7 +36,8 @@ internal class ForeverAddonsService(context: Context, gamePath: String) {
 
     suspend fun inventory(): Inventory = serializedStore {
         val store = store()
-        if (store.hasPendingTransaction()) store.recover()
+        recover(store)
+        migrateLegacyRealmDeckAddons(appContext, flavorRoot)
         Inventory(store.list(), File(flavorRoot, "Interface/AddOns").absolutePath)
     }
 

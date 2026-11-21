@@ -44,7 +44,7 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
     check(File(gameRoot, BUILD_INFO).exists()) { context.getString(R.string.cf_launcher_missing_build_info, BUILD_INFO, gameRoot.absolutePath) }
     try {
         ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context), graphicsQuality)
-        installRealmDeckBridgeAddon(context, gameRoot, prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM))
+        installRealmDeckBridgeAddon(context, File(gameRoot, FLAVOR_DIR), prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM))
         if (classicForever) {
             val contract = File(context.filesDir, "forever/contract.json")
             contract.parentFile?.mkdirs()
@@ -102,8 +102,20 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
     return CONTAINER_ID
 }
 
-private fun installRealmDeckBridgeAddon(context: Context, gameRoot: File, zoom: Float) {
-    val interfaceDir = File(gameRoot, "$FLAVOR_DIR/Interface")
+internal fun migrateLegacyRealmDeckAddons(context: Context, flavorRoot: File) {
+    val interfaceDir = File(flavorRoot, "Interface")
+    if (legacyRealmDeckAddons(interfaceDir).any { it.isDirectory }) {
+        installRealmDeckBridgeAddon(context, flavorRoot, prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM))
+    }
+}
+
+private fun legacyRealmDeckAddons(interfaceDir: File) =
+    listOf("AddOns", ".forever-addons/disabled").flatMap { folder ->
+        listOf("WoWForeverCameraZoom", "WoWForeverAssistantBridge").map { name -> File(interfaceDir, "$folder/$name") }
+    }
+
+private fun installRealmDeckBridgeAddon(context: Context, flavorRoot: File, zoom: Float) {
+    val interfaceDir = File(flavorRoot, "Interface")
     val disabled = File(interfaceDir, ".forever-addons/disabled")
     val disabledAddon = File(disabled, "RealmDeckBridge")
     val addon = if (disabledAddon.exists()) disabledAddon else File(interfaceDir, "AddOns/RealmDeckBridge")
@@ -119,10 +131,7 @@ private fun installRealmDeckBridgeAddon(context: Context, gameRoot: File, zoom: 
     context.assets.open("assistant/RealmDeckBridge.toc").use { input ->
         File(addon, "RealmDeckBridge.toc").outputStream().use(input::copyTo)
     }
-    retireLegacyAddon(File(interfaceDir, "AddOns/WoWForeverCameraZoom"), interfaceDir)
-    retireLegacyAddon(File(interfaceDir, "AddOns/WoWForeverAssistantBridge"), interfaceDir)
-    retireLegacyAddon(File(disabled, "WoWForeverCameraZoom"), interfaceDir)
-    retireLegacyAddon(File(disabled, "WoWForeverAssistantBridge"), interfaceDir)
+    legacyRealmDeckAddons(interfaceDir).forEach { retireLegacyAddon(it, interfaceDir) }
 }
 
 private fun retireLegacyAddon(addon: File, interfaceDir: File) {
