@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import android.view.WindowManager
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
@@ -35,17 +37,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,19 +63,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import app.gamenative.BuildConfig
 import app.gamenative.PluviaApp
 import app.gamenative.R
+import app.gamenative.ui.component.NoExtractOutlinedTextField
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
 import com.winlator.xenvironment.components.MicrophoneComponent
@@ -105,9 +118,12 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
     var processing by remember { mutableStateOf(false) }
     var deliveryPending by remember { mutableStateOf(false) }
     var panelOpen by remember { mutableStateOf(false) }
+    var textEntryOpen by remember { mutableStateOf(false) }
+    var textInput by remember { mutableStateOf("") }
     var answer by remember { mutableStateOf<AssistantAction.Answer?>(null) }
     var showSources by remember { mutableStateOf(false) }
     var retryAudio by remember { mutableStateOf<File?>(null) }
+    var retryText by remember { mutableStateOf<String?>(null) }
     var retryRequestId by remember { mutableStateOf<String?>(null) }
     var retryDuration by remember { mutableStateOf(0.0) }
     var contextSnapshotRequestId by remember { mutableStateOf<String?>(null) }
@@ -182,6 +198,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
 
     fun startCapture() {
         if (recording || recorder != null || processing || deliveryPending) return
+        textEntryOpen = false
         hideVoiceResultPanel = false
         if (!settings.enabled) {
             status = "Asistente desactivado. Ve a Launcher > Asistente IA."
@@ -257,14 +274,29 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         }
     }
 
-    fun processAudio(file: File, requestId: String, duration: Double) {
+    fun processRequest(
+        requestId: String,
+        responseMode: AssistantResponseMode,
+        file: File?,
+        text: String?,
+        duration: Double,
+    ) {
+        if (processing || deliveryPending) return
         if (!settings.enabled || !lifecycleResumed || session == null) return
-        retryAudio = file
+        if (file == null) {
+            retryAudio?.delete()
+            retryAudio = null
+            retryText = text
+        } else {
+            retryAudio = file
+            retryText = null
+        }
         retryRequestId = requestId
         retryDuration = duration
         val trace = AssistantTrace(context.applicationContext, requestId)
-        trace.event("attempt", "started", JSONObject().put("attemptId", trace.attemptId).put("durationSeconds", duration))
-        val responseMode = settings.responseMode
+        trace.event("attempt", "started", JSONObject().put("attemptId", trace.attemptId).apply {
+            if (file != null) put("durationSeconds", duration)
+        })
         canRetry = false
         processing = true
         hideVoiceResultPanel = false
@@ -345,11 +377,15 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                 } else null
                 trace.event("backend_request", "started", JSONObject().put("responseMode", responseMode.value))
                 awaitingBackendResponse = true
-                val reply = client.request(
-                    file, "audio/wav", duration, requestId, responseMode, followUpContext,
-                    characterContext = characterContext,
-                ) { pcm ->
-                    if (callGeneration == generation.get()) requestAudioSink?.offer(pcm)
+                val reply = if (text != null) {
+                    client.requestText(text, requestId, followUpContext, characterContext)
+                } else {
+                    client.request(
+                        file!!, "audio/wav", duration, requestId, responseMode, followUpContext,
+                        characterContext = characterContext,
+                    ) { pcm ->
+                        if (callGeneration == generation.get()) requestAudioSink?.offer(pcm)
+                    }
                 }
                 awaitingBackendResponse = false
                 trace.event("backend_request", "succeeded")
@@ -367,8 +403,9 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     stopPlayback()
                     status = "Esta solicitud ya se había gestionado."
                     retryAudio?.takeIf { it != file }?.delete()
-                    file.delete()
+                    file?.delete()
                     retryAudio = null
+                    retryText = null
                     retryRequestId = null
                     return@launch
                 }
@@ -397,8 +434,9 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     status = if (settings.markHandled(reply.requestId)) localGuidance
                     else "Esta solicitud ya se había gestionado."
                     retryAudio?.takeIf { it != file }?.delete()
-                    file.delete()
+                    file?.delete()
                     retryAudio = null
+                    retryText = null
                     retryRequestId = null
                     return@launch
                 }
@@ -452,8 +490,9 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                                     status = if (settings.markHandled(reply.requestId)) successStatus
                                     else "Esta solicitud ya se había gestionado."
                                     retryAudio?.takeIf { it != file }?.delete()
-                                    file.delete()
+                                    file?.delete()
                                     retryAudio = null
+                                    retryText = null
                                     retryRequestId = null
                                 } else {
                                     deliveryPending = false
@@ -576,8 +615,9 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                         }
                         if (settings.markHandled(reply.requestId)) {
                             retryAudio?.takeIf { it != file }?.delete()
-                            file.delete()
+                            file?.delete()
                             retryAudio = null
+                            retryText = null
                             retryRequestId = null
                         } else {
                             status = "Esta solicitud ya se había gestionado."
@@ -601,6 +641,35 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                 if (callGeneration == generation.get() && !waitingForDelivery) processing = false
             }
         }
+    }
+
+    fun processAudio(file: File, requestId: String, duration: Double) {
+        processRequest(requestId, settings.responseMode, file, null, duration)
+    }
+
+    fun submitText() {
+        if (processing || deliveryPending || recording) return
+        if (textInput.isBlank()) {
+            status = "Escribe un mensaje para el asistente."
+            return
+        }
+        if (!settings.enabled) {
+            status = "Asistente desactivado. Ve a Launcher > Asistente IA."
+            return
+        }
+        if (session == null) {
+            status = "Inicia sesión en Launcher > Asistente IA."
+            return
+        }
+        if (balance == 0L) {
+            status = "Sin saldo. Ve a Launcher > Asistente IA para recargar."
+            return
+        }
+        if (!lifecycleResumed) return
+        val submittedText = textInput
+        textInput = ""
+        stopPlayback()
+        processRequest(UUID.randomUUID().toString(), AssistantResponseMode.TEXT, null, submittedText, 0.0)
     }
 
     fun finishCapture() {
@@ -692,6 +761,38 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         }
     }
 
+    val retryRequest: () -> Unit = {
+        val file = retryAudio
+        val id = retryRequestId
+        val text = retryText
+        if (id != null && text != null) {
+            processRequest(id, AssistantResponseMode.TEXT, null, text, 0.0)
+        } else if (file != null && id != null) {
+            processAudio(file, id, retryDuration)
+        }
+    }
+    val closePanel: () -> Unit = {
+        generation.incrementAndGet()
+        requestJob?.cancel()
+        requestJob = null
+        deliveryTimeoutJob?.cancel()
+        deliveryTimeoutJob = null
+        processing = false
+        deliveryPending = false
+        if (recording) {
+            stopCapture(keepFile = false)
+            status = ""
+        }
+        stopPlayback()
+        panelOpen = false
+        textEntryOpen = false
+        answer = null
+        showSources = false
+        canRetry = false
+        status = ""
+        panelSources = emptyList()
+    }
+
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val initialPosition = with(density) {
@@ -701,9 +802,12 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         val maxRobotY = with(density) { (maxHeight - 62.dp).toPx().coerceAtLeast(0f) }
         val storedPosition = robotPosition ?: initialPosition
         val position = Offset(storedPosition.x.coerceIn(0f, maxRobotX), storedPosition.y.coerceIn(0f, maxRobotY))
-        val panelVisible = panelOpen || recording || processing || speaking || canRetry || (status.isNotEmpty() && !hideVoiceResultPanel)
-        val panelWidth = minOf(if (settings.responseMode == AssistantResponseMode.VOICE) 250.dp else 360.dp, maxWidth - 16.dp)
-        val panelX = with(density) {
+        val panelVisible = textEntryOpen || panelOpen || recording || processing || speaking || canRetry || (status.isNotEmpty() && !hideVoiceResultPanel)
+        val panelWidth = minOf(
+            if (textEntryOpen) 360.dp else if (settings.responseMode == AssistantResponseMode.VOICE) 250.dp else 360.dp,
+            maxWidth - 16.dp,
+        )
+        val panelX = if (textEntryOpen) 8.dp else with(density) {
             (position.x.toDp() - panelWidth / 2 + 27.dp).coerceIn(8.dp, maxWidth - panelWidth - 8.dp)
         }
         val robotTop = with(density) { position.y.toDp() }
@@ -711,9 +815,11 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         val belowSpace = (maxHeight - robotTop - 70.dp).coerceAtLeast(0.dp)
         val panelAboveRobot = aboveSpace >= belowSpace
         val availablePanelSpace = if (panelAboveRobot) aboveSpace else belowSpace
-        val panelHeightLimit = if (settings.responseMode == AssistantResponseMode.VOICE) 210.dp else 300.dp
-        val panelMaxHeight = minOf(availablePanelSpace, panelHeightLimit)
-        val panelY = if (panelAboveRobot) {
+        val panelHeightLimit = if (textEntryOpen) 360.dp else if (settings.responseMode == AssistantResponseMode.VOICE) 210.dp else 300.dp
+        val panelMaxHeight = if (textEntryOpen) {
+            minOf((maxHeight - 16.dp).coerceAtLeast(0.dp), panelHeightLimit)
+        } else minOf(availablePanelSpace, panelHeightLimit)
+        val panelY = if (textEntryOpen) 8.dp else if (panelAboveRobot) {
             (robotTop - 8.dp - panelHeight.coerceAtMost(panelMaxHeight)).coerceAtLeast(8.dp)
         } else {
             robotTop + 62.dp
@@ -772,6 +878,10 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                             if (!dragged) {
                                 if (recording) {
                                     finishCapture()
+                                } else if (settings.responseMode == AssistantResponseMode.TEXT) {
+                                    textEntryOpen = true
+                                    panelOpen = true
+                                    hideVoiceResultPanel = false
                                 } else {
                                     stopPlayback()
                                     if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -794,7 +904,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     }
                 },
         )
-        if (panelVisible) {
+        if (panelVisible && !textEntryOpen) {
             AssistantPanel(
                 status = status,
                 balance = balance,
@@ -805,38 +915,58 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                 answer = answer,
                 panelSources = panelSources,
                 showSources = showSources,
+                textEntryOpen = textEntryOpen,
+                textInput = textInput,
                 panelWidth = panelWidth,
                 panelMaxHeight = panelMaxHeight,
                 onSizeChanged = { panelHeight = with(density) { it.height.toDp() } },
                 modifier = Modifier.offset { IntOffset(with(density) { panelX.roundToPx() }, with(density) { panelY.roundToPx() }) },
                 onSources = { showSources = !showSources },
-                onRetry = {
-                    val file = retryAudio
-                    val id = retryRequestId
-                    if (file != null && id != null) processAudio(file, id, retryDuration)
-                },
+                onTextInputChange = { textInput = it },
+                onSubmitText = { submitText() },
+                onRetry = retryRequest,
                 canRetry = canRetry,
-                onClose = {
-                    generation.incrementAndGet()
-                    requestJob?.cancel()
-                    requestJob = null
-                    deliveryTimeoutJob?.cancel()
-                    deliveryTimeoutJob = null
-                    processing = false
-                    deliveryPending = false
-                    if (recording) {
-                        stopCapture(keepFile = false)
-                        status = ""
-                    }
-                    stopPlayback()
-                    panelOpen = false
-                    answer = null
-                    showSources = false
-                    canRetry = false
-                    status = ""
-                    panelSources = emptyList()
-                },
+                onClose = closePanel,
             )
+        }
+        if (textEntryOpen) {
+            Dialog(
+                onDismissRequest = closePanel,
+                properties = DialogProperties(usePlatformDefaultWidth = false),
+            ) {
+                val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+                SideEffect {
+                    dialogWindow?.setDimAmount(0f)
+                    dialogWindow?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                }
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val textPanelWidth = minOf(360.dp, maxWidth - 16.dp)
+                    val textPanelMaxHeight = minOf((maxHeight - 16.dp).coerceAtLeast(0.dp), 360.dp)
+                    AssistantPanel(
+                        status = status,
+                        balance = balance,
+                        processing = processing,
+                        deliveryPending = deliveryPending,
+                        recording = recording,
+                        speaking = speaking,
+                        answer = answer,
+                        panelSources = panelSources,
+                        showSources = showSources,
+                        textEntryOpen = true,
+                        textInput = textInput,
+                        panelWidth = textPanelWidth,
+                        panelMaxHeight = textPanelMaxHeight,
+                        onSizeChanged = { panelHeight = with(density) { it.height.toDp() } },
+                        modifier = Modifier.offset { IntOffset(8.dp.roundToPx(), 8.dp.roundToPx()) },
+                        onSources = { showSources = !showSources },
+                        onTextInputChange = { textInput = it },
+                        onSubmitText = { submitText() },
+                        onRetry = retryRequest,
+                        canRetry = canRetry,
+                        onClose = closePanel,
+                    )
+                }
+            }
         }
     }
 }
@@ -852,16 +982,25 @@ private fun AssistantPanel(
     answer: AssistantAction.Answer?,
     panelSources: List<AssistantSource>,
     showSources: Boolean,
+    textEntryOpen: Boolean,
+    textInput: String,
     panelWidth: androidx.compose.ui.unit.Dp,
     panelMaxHeight: androidx.compose.ui.unit.Dp,
     onSizeChanged: (androidx.compose.ui.unit.IntSize) -> Unit,
     modifier: Modifier,
     onSources: () -> Unit,
+    onTextInputChange: (String) -> Unit,
+    onSubmitText: () -> Unit,
     onRetry: () -> Unit,
     canRetry: Boolean,
     onClose: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
+    val focusManager = LocalFocusManager.current
+    val textFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(textEntryOpen) {
+        if (textEntryOpen) textFocusRequester.requestFocus()
+    }
     Surface(
         modifier = modifier.width(panelWidth).heightIn(max = panelMaxHeight).frameBorder().onSizeChanged(onSizeChanged),
         color = WowForeverDialogStyle.background.copy(alpha = 0.82f),
@@ -876,6 +1015,37 @@ private fun AssistantPanel(
                 }
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (textEntryOpen) {
+                    NoExtractOutlinedTextField(
+                        value = textInput,
+                        onValueChange = onTextInputChange,
+                        modifier = Modifier.fillMaxWidth().focusRequester(textFocusRequester),
+                        textStyle = MaterialTheme.typography.bodySmall.copy(color = WowForeverDialogStyle.gold),
+                        label = { Text("Mensaje para el asistente") },
+                        minLines = 2,
+                        maxLines = 4,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = WowForeverDialogStyle.gold,
+                            unfocusedBorderColor = WowForeverDialogStyle.border,
+                            focusedLabelColor = WowForeverDialogStyle.gold,
+                            cursorColor = WowForeverDialogStyle.gold,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                        ),
+                    )
+                    Button(
+                        onClick = {
+                            onSubmitText()
+                            focusManager.clearFocus()
+                        },
+                        enabled = textInput.isNotBlank() && !processing && !deliveryPending && !recording,
+                        modifier = Modifier.align(Alignment.End),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = WowForeverDialogStyle.gold,
+                            contentColor = WowForeverDialogStyle.ink,
+                        ),
+                    ) { Text("Enviar") }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     when {
                         recording -> Icon(Icons.Default.Mic, contentDescription = "Escuchando", tint = Color(0xFFFF5A52), modifier = Modifier.size(18.dp).padding(end = 4.dp))

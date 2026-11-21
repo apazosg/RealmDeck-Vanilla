@@ -133,8 +133,7 @@ fun WoWForeverScreen(
     val detectedGpu = remember { detectWowGpu(context) }
     var panvkVersion by remember {
         mutableStateOf(WowGraphicsProfile.panvkVersion(
-            context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
-                .getString("panvk_driver", WowGraphicsProfile.PANVK_DRIVER) ?: WowGraphicsProfile.PANVK_DRIVER
+            WowGraphicsProfile.PANVK_BETA_DRIVER
         ))
     }
     val gpu = remember(detectedGpu, panvkVersion) {
@@ -359,7 +358,7 @@ fun WoWForeverScreen(
 
         launchJob = scope.launch {
             try {
-                val screenSize = fitScreenSizeToWindow(context, resolution.size)
+                val screenSize = if (gpu.mali) "960x424" else fitScreenSizeToWindow(context, resolution.size)
                 val containerId = withContext(Dispatchers.IO) {
                     prepareLaunch(context, File(gamePath), gpu, screenSize, classicForever, graphicsQuality) { msg ->
                         scope.launch(Dispatchers.Main) { statusText = msg }

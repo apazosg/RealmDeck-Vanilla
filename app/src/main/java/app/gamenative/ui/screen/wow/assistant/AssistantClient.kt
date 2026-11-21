@@ -85,6 +85,33 @@ internal class AssistantClient(context: Context) {
         val json = if (responseMode == AssistantResponseMode.VOICE && onAudioChunk != null) {
             streamRequest(body, current.accessToken, requestId, revision, onAudioChunk)
         } else post("requests", body, current.accessToken)
+        parseReply(json, requestId, current, revision)
+    }
+
+    suspend fun requestText(
+        text: String,
+        requestId: String,
+        context: String? = null,
+        characterContext: JSONObject? = null,
+    ): AssistantReply = withContext(Dispatchers.IO) {
+        if (text.isBlank()) throw ApiException("invalid-request")
+        val current = currentSession()
+        val revision = synchronized(sessionLock) { generation }
+        val body = JSONObject().put("requestId", requestId)
+            .put("responseMode", AssistantResponseMode.TEXT.value)
+            .put("text", text)
+            .apply { context?.let { put("context", it) } }
+            .apply { characterContext?.let { put("characterContext", it) } }
+        val json = post("requests", body, current.accessToken)
+        parseReply(json, requestId, current, revision)
+    }
+
+    private fun parseReply(
+        json: JSONObject,
+        requestId: String,
+        current: AssistantSession,
+        revision: Long,
+    ): AssistantReply {
         synchronized(sessionLock) { if (generation != revision || session?.accessToken != current.accessToken) throw ApiException("session-invalidated") }
         val result = json.getJSONObject("result")
         val action = when (result.getString("type")) {
@@ -113,7 +140,7 @@ internal class AssistantClient(context: Context) {
             }
             else -> throw ApiException("invalid-response")
         }
-        AssistantReply(json.getString("requestId"), json.getLong("balance"), action, json.optBoolean("audioStreamed"))
+        return AssistantReply(json.getString("requestId"), json.getLong("balance"), action, json.optBoolean("audioStreamed"))
     }
 
     private suspend fun streamRequest(

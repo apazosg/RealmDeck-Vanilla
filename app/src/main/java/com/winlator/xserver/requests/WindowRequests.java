@@ -449,12 +449,11 @@ public abstract class WindowRequests {
         Bitmask eventMask = new Bitmask(inputStream.readInt());
         byte[] data = new byte[32];
         inputStream.read(data);
-        if (windowId == 0 || windowId == 1) {
-            if (windowId == client.xServer.windowManager.rootWindow.id && (data[0] & 0x7f) == 31) {
-                client.xServer.selectionManager.onIncomingSelectionNotify(client, data);
-            }
+        if (windowId == client.xServer.windowManager.rootWindow.id && (data[0] & 0x7f) == 31) {
+            client.xServer.selectionManager.onIncomingSelectionNotify(client, data);
             return;
         }
+        if (windowId == 0 || windowId == 1) return;
 
         Window destination = client.xServer.windowManager.getWindow(windowId);
         if (destination == null) throw new BadWindow(windowId);

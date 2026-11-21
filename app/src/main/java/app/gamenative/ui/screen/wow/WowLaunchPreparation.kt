@@ -23,7 +23,7 @@ import java.io.File
 private const val CONTAINER_ID = "wow_forever"
 private const val PROTON_VERSION = "proton-11.0-90624-arm64ec"
 private const val PROTON_ASSET = "proton-11.0-90624-arm64ec.wcp"
-private const val DXVK_VERSION = "3.1.1-upstream-arm64-c6f453f"
+private const val DXVK_VERSION = "2.4.1-wow-aarch64-test"
 
 internal fun prefs(context: Context) = context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
 
