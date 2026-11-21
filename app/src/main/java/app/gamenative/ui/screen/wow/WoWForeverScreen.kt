@@ -160,7 +160,9 @@ fun WoWForeverScreen(
     var region by remember(gamePath, files) { mutableStateOf(GameRegion.current(context, gamePath)) }
     var resolution by remember { mutableStateOf(RenderResolution.current(context, gpu.screenSize)) }
     var graphicsQuality by remember { mutableStateOf(WowGraphicsQuality.saved(context)) }
-    var cameraZoom by remember { mutableFloatStateOf(prefs(context).getFloat("camera_zoom", 1f).coerceIn(1f, 3.34f)) }
+    var cameraZoom by remember {
+        mutableFloatStateOf(prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM).coerceIn(CAMERA_ZOOM_RANGE))
+    }
     var showLoginDialog by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf(READY_STATUS) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -834,7 +836,14 @@ fun WoWForeverScreen(
                     Text(stringResource(R.string.cf_launcher_camera_nearer), color = Color.White, fontSize = 12.sp)
                     Text(stringResource(R.string.cf_launcher_camera_farther), color = Color.White, fontSize = 12.sp)
                 }
-                Slider(value = cameraZoom, onValueChange = { cameraZoom = it; prefs(context).edit().putFloat("camera_zoom", it).apply() }, modifier = Modifier.focusHighlight(RoundedCornerShape(5.dp)), valueRange = 1f..3.34f, enabled = !isLaunching, colors = SliderDefaults.colors(thumbColor = WowGold, activeTrackColor = WowGold, inactiveTrackColor = WowBronze))
+                Slider(
+                    value = cameraZoom,
+                    onValueChange = { cameraZoom = it; prefs(context).edit().putFloat("camera_zoom", it).apply() },
+                    modifier = Modifier.focusHighlight(RoundedCornerShape(5.dp)),
+                    valueRange = CAMERA_ZOOM_RANGE,
+                    enabled = !isLaunching,
+                    colors = SliderDefaults.colors(thumbColor = WowGold, activeTrackColor = WowGold, inactiveTrackColor = WowBronze),
+                )
                 Text(stringResource(R.string.cf_launcher_camera_distance_value, String.format(java.util.Locale.ROOT, "%.2f", cameraZoom)), color = Color.White, fontSize = 12.sp)
             }
             val appSettings: @Composable ColumnScope.() -> Unit = {

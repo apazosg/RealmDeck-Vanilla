@@ -24,6 +24,8 @@ private const val CONTAINER_ID = "wow_forever"
 private const val PROTON_VERSION = "proton-11.0-90624-arm64ec"
 private const val PROTON_ASSET = "proton-11.0-90624-arm64ec.wcp"
 private const val DXVK_VERSION = "2.4.1-wow-aarch64-test"
+internal const val DEFAULT_CAMERA_ZOOM = 0.5f
+internal val CAMERA_ZOOM_RANGE = 0.25f..3.34f
 
 internal fun prefs(context: Context) = context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
 
@@ -39,7 +41,7 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
     check(File(gameRoot, BUILD_INFO).exists()) { context.getString(R.string.cf_launcher_missing_build_info, BUILD_INFO, gameRoot.absolutePath) }
     try {
         ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context), graphicsQuality)
-        installCameraZoomAddon(gameRoot, prefs(context).getFloat("camera_zoom", 1f))
+        installCameraZoomAddon(gameRoot, prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM))
         installAssistantBridgeAddon(context, gameRoot)
         if (classicForever) {
             val contract = File(context.filesDir, "forever/contract.json")
@@ -114,14 +116,27 @@ private fun installCameraZoomAddon(gameRoot: File, zoom: Float) {
     addon.mkdirs()
     File(addon, "WoWForeverCameraZoom.toc").writeText("## Title: WoW Forever Camera Zoom\n## Interface: 16001\nWoWForeverCameraZoom.lua\n")
     File(addon, "WoWForeverCameraZoom.lua").writeText(
-        "local frame = CreateFrame(\"Frame\")\n" +
-            "frame:RegisterEvent(\"PLAYER_ENTERING_WORLD\")\n" +
-            "frame:SetScript(\"OnEvent\", function()\n" +
-            "  C_Timer.After(1, function()\n" +
-            "    SetCVar(\"cameraDistanceMaxZoomFactor\", \"${zoom.coerceIn(1f, 3.34f)}\")\n" +
-            "    CameraZoomOut(50)\n" +
-            "  end)\n" +
-            "end)\n",
+        """
+        local zoom = ${zoom.coerceIn(CAMERA_ZOOM_RANGE)}
+        local frame = CreateFrame("Frame")
+        frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+        frame:SetScript("OnEvent", function()
+          SetCVar("cameraDistanceMaxZoomFactor", tostring(math.max(zoom, 1)))
+          C_Timer.After(1, function()
+            if zoom >= 1 then
+              CameraZoomOut(50)
+            else
+              -- 1x corresponds to 15 zoom units; closer starts don't lower the game's cap below 1x.
+              local delta = 15 * zoom - GetCameraZoom()
+              if delta > 0 then
+                CameraZoomOut(delta)
+              elseif delta < 0 then
+                CameraZoomIn(-delta)
+              end
+            end
+          end)
+        end)
+        """.trimIndent(),
     )
 }
 
