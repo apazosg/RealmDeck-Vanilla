@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,6 +95,7 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
     var hubSelected by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var operationError by remember { mutableStateOf<String?>(null) }
+    var updateResult by remember { mutableStateOf<ForeverAddonsService.UpdateResult?>(null) }
     var progress by remember { mutableStateOf("") }
 
     fun refresh() {
@@ -107,14 +109,14 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
     fun operate(action: suspend () -> Unit) {
         if (busy) return
         scope.launch {
-            busy = true; operationError = null; progress = ""
+            busy = true; operationError = null; updateResult = null; progress = ""
             try { action(); inventory = service.inventory(); inventoryError = null }
             catch (failure: CancellationException) { throw failure }
             catch (failure: Throwable) {
                 operationError = service.message(failure)
                 runCatching { inventory = service.inventory(); inventoryError = null }
                     .onFailure { inventoryError = service.message(it) }
-            } finally { busy = false }
+            } finally { progress = ""; busy = false }
         }
     }
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -187,7 +189,14 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                             )) { Text(stringResource(label), style = MaterialTheme.typography.labelLarge) }
                     }
                 }
-                if (tab == 1) {
+                if (tab == 0) {
+                    Button(
+                        enabled = !busy,
+                        onClick = { operate { updateResult = service.updateAll { progress = it } } },
+                        modifier = Modifier.heightIn(min = 40.dp).focusHighlight(ButtonDefaults.shape),
+                        colors = ButtonDefaults.buttonColors(containerColor = AddonsGold, contentColor = AddonsInk),
+                    ) { Text(stringResource(R.string.addons_update_all)) }
+                } else {
                     Row(Modifier.fillMaxWidth().padding(bottom = 7.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         listOf(R.string.addons_curseforge, R.string.addons_wowup).forEachIndexed { index, label ->
@@ -225,11 +234,31 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                             )) { Text(stringResource(R.string.addons_search_button), style = MaterialTheme.typography.labelLarge) }
                     }
                 }
+                if (busy) Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                        .background(AddonsCard, RoundedCornerShape(9.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(color = AddonsGold, trackColor = AddonsCard, modifier = Modifier.size(17.dp), strokeWidth = 2.dp)
+                    Text(progress.ifBlank { stringResource(R.string.addons_working) }, style = MaterialTheme.typography.bodySmall,
+                        color = AddonsGold)
+                }
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     operationError?.let { Notice(it, true) }
                     if (tab == 0) {
                         inventoryError?.let { Notice(it, true) }
+                        updateResult?.let { result ->
+                            if (result.updated > 0) {
+                                Notice(pluralStringResource(R.plurals.addons_updated_count, result.updated, result.updated))
+                            } else if (result.failures.isEmpty()) {
+                                Notice(stringResource(R.string.addons_up_to_date))
+                            }
+                            result.failures.forEach { failure ->
+                                Notice("${failure.addon.title}: ${failure.reason}", error = true)
+                            }
+                        }
                         inventory?.let { local ->
                             Text(stringResource(R.string.addons_destination, local.destination), color = AddonsMuted,
                                 style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -272,12 +301,6 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                             }
                         }
                     }
-                }
-                if (busy) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 5.dp).height(22.dp)) {
-                    CircularProgressIndicator(color = AddonsGold, trackColor = AddonsCard, modifier = Modifier.size(17.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text(progress.ifBlank { stringResource(R.string.addons_working) }, style = MaterialTheme.typography.labelSmall,
-                        color = AddonsMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 ControllerNavigationLegend()
             }

@@ -8,6 +8,16 @@
     <string name="addons_destination">Destino: %1$s</string>
     <string name="addons_empty_installed">No hay addons instalados. Búscalos en Buscar.</string>
     <string name="addons_refresh">Actualizar inventario</string>
+    <string name="addons_update_all">Actualizar addons</string>
+    <string name="addons_checking_updates">Buscando actualizaciones…</string>
+    <string name="addons_batch_progress">%1$d/%2$d · %3$s — %4$s</string>
+    <string name="addons_updating">Actualizando…</string>
+    <string name="addons_resolving_dependencies">Comprobando dependencias…</string>
+    <string name="addons_up_to_date">No hay actualizaciones disponibles.</string>
+    <plurals name="addons_updated_count">
+        <item quantity="one">%d addon actualizado.</item>
+        <item quantity="other">%d addons actualizados.</item>
+    </plurals>
     <string name="addons_source">Fuente</string>
     <string name="addons_curseforge">CurseForge</string>
     <string name="addons_wowup">WowUp Hub</string>

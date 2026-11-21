@@ -29,8 +29,12 @@ internal object ForeverWowUpApi {
         return parseSearch(json("https://hub.wowup.io/addons/search/forever?query=${URLEncoder.encode(query.trim(), "UTF-8")}&limit=10"))
     }
 
-    fun release(project: Project): Release = parseRelease(
-        json("https://hub.wowup.io/addons/${project.id}"), project.id)
+    fun release(project: Project): Release = release(project.id)
+
+    fun release(projectId: Long): Release {
+        require(projectId > 0)
+        return parseRelease(json("https://hub.wowup.io/addons/$projectId"), projectId)
+    }
 
     fun asset(release: Release): Asset {
         val repo = repositoryPattern.matchEntire(release.project.repository) ?: fail("unsupported-source")

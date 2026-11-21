@@ -68,6 +68,42 @@ internal object ForeverAddons {
             installArchive(zip, metadata, onProgress)
         }
 
+        fun update(zip: File, metadata: PackageMetadata, onProgress: (String) -> Unit = {}) = checked {
+            requireClean()
+            if (metadata.source !in setOf("curseforge", "wowup") || metadata.projectId <= 0 || metadata.fileId <= 0 ||
+                metadata.title.length > 200 || metadata.requiredProjectIds.any { it <= 0 }) fail("metadata")
+            val old = readState()
+            val current = inventory(old)
+            val previous = old.singleOrNull { it.source == metadata.source && it.projectId == metadata.projectId }
+                ?: fail("not-found")
+            if (metadata.fileId <= (previous.fileId ?: 0)) fail("version")
+            metadata.requiredProjectIds.forEach { id ->
+                val dependency = current.singleOrNull { it.source == metadata.source && it.projectId == id }
+                if (dependency == null || previous.enabled && !dependency.enabled) fail("dependency-missing")
+            }
+            deleteTree(stage)
+            mkdir(stage)
+            var published = false
+            try {
+                onProgress("validating")
+                val folders = extract(zip)
+                val previousFolders = previous.folders.map(::key).toSet()
+                val occupied = (children(addons) + children(disabled)).map { key(it.fileName.toString()) }
+                    .filterNot { it in previousFolders }.toSet()
+                if (folders.any { key(it) in occupied }) fail("conflict")
+                if (metadata.source == "wowup") {
+                    validateHubTocs(folders, current.filterNot { it.id == previous.id }, requireEnabled = previous.enabled)
+                }
+                val addon = previous.copy(title = metadata.title, version = metadata.version?.take(200),
+                    folders = folders, fileId = metadata.fileId)
+                onProgress("installing")
+                published = true
+                transact("update", addon, old)
+            } finally {
+                if (!published || !exists(journal)) deleteTree(stage)
+            }
+        }
+
         fun installLocal(zip: File, onProgress: (String) -> Unit = {}) = checked {
             installArchive(zip, null, onProgress)
         }
@@ -123,13 +159,19 @@ internal object ForeverAddons {
         }
 
         private fun transact(op: String, addon: Addon, old: List<Addon>) {
+            if (op == "update") {
+                val previous = old.singleOrNull { it.id == addon.id } ?: fail("unsafe-state")
+                previous.folders.forEach { folder ->
+                    validateTree((if (previous.enabled) addons else disabled).resolve(folder))
+                }
+            }
             addon.folders.forEach { folder ->
-                val source = if (op == "install") stage.resolve(folder)
+                val source = if (op in setOf("install", "update")) stage.resolve(folder)
                     else (if (addon.enabled) addons else disabled).resolve(folder)
                 validateTree(source)
             }
             val next = old.filterNot { it.id == addon.id && addon.isRecorded() }.toMutableList()
-            if (addon.isRecorded() && op != "uninstall") next += addon.copy(enabled = op != "disable")
+            if (addon.isRecorded() && op != "uninstall") next += addon.copy(enabled = if (op == "update") addon.enabled else op != "disable")
             val record = JSONObject().put("op", op).put("addon", encodeAddon(addon))
                 .put("old", encodeState(old)).put("next", encodeState(next))
             write(journal, record.toString().toByteArray())
@@ -138,24 +180,64 @@ internal object ForeverAddons {
 
         private fun finish(record: JSONObject) {
             val op = record.getString("op")
-            if (op !in setOf("install", "enable", "disable", "uninstall")) fail("unsafe-state")
+            if (op !in setOf("install", "update", "enable", "disable", "uninstall")) fail("unsafe-state")
             val addon = decodeAddon(record.getJSONObject("addon"))
             val old = decodeState(record.getJSONArray("old"))
             val next = decodeState(record.getJSONArray("next"))
             val expected = old.filterNot { it.id == addon.id && addon.isRecorded() }.toMutableList()
-            if (addon.isRecorded() && op != "uninstall") expected += addon.copy(enabled = op != "disable")
+            if (addon.isRecorded() && op != "uninstall") expected += addon.copy(enabled = if (op == "update") addon.enabled else op != "disable")
             if (next != expected || (op == "install" && !addon.isRecorded()) ||
                 (op == "enable" && addon.enabled) || (op == "disable" && !addon.enabled)) fail("unsafe-state")
-            if (addon.isRecorded() && op != "install" && old.singleOrNull { it.id == addon.id } != addon)
+            if (addon.isRecorded() && op !in setOf("install", "update") && old.singleOrNull { it.id == addon.id } != addon)
                 fail("unsafe-state")
             if (op == "install" && old.any { it.id == addon.id || it.folders.any { f -> addon.folders.any { key(f) == key(it) } } })
                 fail("unsafe-state")
+            val previous = if (op == "update") old.singleOrNull { it.id == addon.id } ?: fail("unsafe-state") else null
+            if (previous != null && (previous.source != addon.source || previous.projectId != addon.projectId ||
+                    addon.fileId!! <= previous.fileId!! || addon.enabled != previous.enabled ||
+                    old.any { it.id != addon.id && it.folders.any { f -> addon.folders.any { key(f) == key(it) } } })) fail("unsafe-state")
             val disk = readState()
             if (disk != old && disk != next) fail("unsafe-state")
             val temporaryState = home.resolve("state.json.tmp")
             if (exists(temporaryState)) {
                 if (!Files.isRegularFile(temporaryState, NOFOLLOW_LINKS)) fail("unsafe-state")
                 remove(temporaryState)
+            }
+            if (op == "update") {
+                val oldAddon = previous!!
+                val committed = disk == next
+                if (!committed) {
+                    for (folder in oldAddon.folders) {
+                        val live = (if (oldAddon.enabled) addons else disabled).resolve(folder)
+                        val backup = trash.resolve(folder)
+                        val hasLive = exists(live); val hasBackup = exists(backup)
+                        var alreadyReplaced = false
+                        if (hasLive && hasBackup) {
+                            val isReplacement = addon.folders.any { key(it) == key(folder) } &&
+                                !exists(stage.resolve(addon.folders.single { key(it) == key(folder) }))
+                            if (!isReplacement || toc(live) == null) fail("unsafe-state")
+                            validateTree(live)
+                            alreadyReplaced = true
+                        }
+                        if (hasLive && !alreadyReplaced) { validateTree(live); if (toc(live) == null) fail("unknown-folder"); move(live, backup) }
+                        else if (!hasBackup) fail("unsafe-state")
+                        validateTree(backup)
+                    }
+                    for (folder in addon.folders) {
+                        val staged = stage.resolve(folder)
+                        val live = (if (addon.enabled) addons else disabled).resolve(folder)
+                        if (exists(staged) && exists(live)) fail("unsafe-state")
+                        if (exists(staged)) { validateTree(staged); if (toc(staged) == null) fail("unknown-folder"); move(staged, live) }
+                        else if (!exists(live) || toc(live) == null) fail("unsafe-state")
+                        validateTree(live)
+                    }
+                    write(state, encodeState(next).toString().toByteArray())
+                }
+                // Cleanup is idempotent and follows durable state publication on both paths.
+                deleteTree(trash)
+                deleteTree(stage)
+                remove(journal)
+                return
             }
             for (folder in addon.folders) {
                 val from = if (op == "install") stage.resolve(folder)
@@ -332,7 +414,7 @@ internal object ForeverAddons {
         }
 
         /** Hub has no dependency list. Admit only a proven base TOC for every component. */
-        private fun validateHubTocs(folders: List<String>, current: List<Addon>) {
+        private fun validateHubTocs(folders: List<String>, current: List<Addon>, requireEnabled: Boolean = true) {
             val bundled = folders.map(::key).toSet()
             for (name in folders) {
                 val fields = hubToc(stage.resolve(name), name)
@@ -342,10 +424,11 @@ internal object ForeverAddons {
                 for (dependency in dependencies) {
                     folder(dependency)
                     if (key(dependency) in bundled) continue
-                    val installed = current.filter { it.enabled && it.projectId != null && it.source == "wowup" }
-                        .flatMap { it.folders }.singleOrNull { key(it) == key(dependency) }
+                    val installed = current.filter { (!requireEnabled || it.enabled) && it.projectId != null && it.source == "wowup" }
+                        .singleOrNull { addon -> addon.folders.any { key(it) == key(dependency) } }
                         ?: fail("dependency-missing")
-                    hubToc(addons.resolve(installed), installed)
+                    val installedFolder = installed.folders.single { key(it) == key(dependency) }
+                    hubToc((if (installed.enabled) addons else disabled).resolve(installedFolder), installedFolder)
                 }
             }
         }
