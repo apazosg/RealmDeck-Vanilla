@@ -96,7 +96,7 @@ import timber.log.Timber
 import java.io.File
 
 object WoWLauncherState {
-    var shouldAutoLaunch = true
+    var shouldAutoLaunch = false
 }
 
 private const val READY_STATUS = "Ready to launch"
