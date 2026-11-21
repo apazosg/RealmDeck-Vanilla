@@ -8,6 +8,7 @@ import app.gamenative.ui.screen.wow.WowClientDownloader.EXE_NAME
 import app.gamenative.ui.screen.wow.WowClientDownloader.FLAVOR_DIR
 import app.gamenative.ui.screen.wow.WowClientDownloader.LEGACY_FLAVOR_DIR
 import app.gamenative.ui.screen.wow.WowClientDownloader.TARGET_PRODUCT
+import app.gamenative.ui.screen.wow.addons.ForeverAddons
 import com.winlator.container.Container
 import com.winlator.container.ContainerManager
 import com.winlator.contents.ContentProfile
@@ -35,14 +36,15 @@ internal fun Throwable.isPermissionDenied() =
     message?.let { "EPERM" in it || "Operation not permitted" in it } == true
 
 internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsProfile, screenSize: String, classicForever: Boolean = false, graphicsQuality: WowGraphicsQuality = WowGraphicsQuality.saved(context), onStatus: (String) -> Unit): String {
+    val addonStore = ForeverAddons.Store(File(gameRoot, FLAVOR_DIR))
+    if (addonStore.hasPendingTransaction()) addonStore.recover()
     BattleNetSignIn.removeLoginFileOrThrow(gameRoot)
     installBundledComponents(context, gpu, onStatus)
 
     check(File(gameRoot, BUILD_INFO).exists()) { context.getString(R.string.cf_launcher_missing_build_info, BUILD_INFO, gameRoot.absolutePath) }
     try {
         ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context), graphicsQuality)
-        installCameraZoomAddon(gameRoot, prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM))
-        installAssistantBridgeAddon(context, gameRoot)
+        installRealmDeckBridgeAddon(context, gameRoot, prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM))
         if (classicForever) {
             val contract = File(context.filesDir, "forever/contract.json")
             contract.parentFile?.mkdirs()
@@ -100,44 +102,39 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
     return CONTAINER_ID
 }
 
-private fun installAssistantBridgeAddon(context: Context, gameRoot: File) {
-    val addon = File(gameRoot, "$FLAVOR_DIR/Interface/AddOns/WoWForeverAssistantBridge")
+private fun installRealmDeckBridgeAddon(context: Context, gameRoot: File, zoom: Float) {
+    val interfaceDir = File(gameRoot, "$FLAVOR_DIR/Interface")
+    val disabled = File(interfaceDir, ".forever-addons/disabled")
+    val disabledAddon = File(disabled, "RealmDeckBridge")
+    val addon = if (disabledAddon.exists()) disabledAddon else File(interfaceDir, "AddOns/RealmDeckBridge")
     addon.mkdirs()
-    context.assets.open("assistant/WoWForeverAssistantBridge.toc").use { input ->
-        File(addon, "WoWForeverAssistantBridge.toc").outputStream().use(input::copyTo)
-    }
     context.assets.open("assistant/WoWForeverAssistantBridge.lua").use { input ->
         File(addon, "WoWForeverAssistantBridge.lua").outputStream().use(input::copyTo)
     }
+    context.assets.open("assistant/CameraZoom.lua").use { input ->
+        File(addon, "CameraZoom.lua").outputStream().use(input::copyTo)
+    }
+    val configuredZoom = zoom.coerceIn(CAMERA_ZOOM_RANGE)
+    File(addon, "Config.lua").writeText("local _, addon = ...\naddon.cameraZoom = $configuredZoom\n")
+    context.assets.open("assistant/RealmDeckBridge.toc").use { input ->
+        File(addon, "RealmDeckBridge.toc").outputStream().use(input::copyTo)
+    }
+    retireLegacyAddon(File(interfaceDir, "AddOns/WoWForeverCameraZoom"), interfaceDir)
+    retireLegacyAddon(File(interfaceDir, "AddOns/WoWForeverAssistantBridge"), interfaceDir)
+    retireLegacyAddon(File(disabled, "WoWForeverCameraZoom"), interfaceDir)
+    retireLegacyAddon(File(disabled, "WoWForeverAssistantBridge"), interfaceDir)
 }
 
-private fun installCameraZoomAddon(gameRoot: File, zoom: Float) {
-    val addon = File(gameRoot, "$FLAVOR_DIR/Interface/AddOns/WoWForeverCameraZoom")
-    addon.mkdirs()
-    File(addon, "WoWForeverCameraZoom.toc").writeText("## Title: WoW Forever Camera Zoom\n## Interface: 16001\nWoWForeverCameraZoom.lua\n")
-    File(addon, "WoWForeverCameraZoom.lua").writeText(
-        """
-        local zoom = ${zoom.coerceIn(CAMERA_ZOOM_RANGE)}
-        local frame = CreateFrame("Frame")
-        frame:RegisterEvent("PLAYER_ENTERING_WORLD")
-        frame:SetScript("OnEvent", function()
-          SetCVar("cameraDistanceMaxZoomFactor", tostring(math.max(zoom, 1)))
-          C_Timer.After(1, function()
-            if zoom >= 1 then
-              CameraZoomOut(50)
-            else
-              -- 1x corresponds to 15 zoom units; closer starts don't lower the game's cap below 1x.
-              local delta = 15 * zoom - GetCameraZoom()
-              if delta > 0 then
-                CameraZoomOut(delta)
-              elseif delta < 0 then
-                CameraZoomIn(-delta)
-              end
-            end
-          end)
-        end)
-        """.trimIndent(),
-    )
+private fun retireLegacyAddon(addon: File, interfaceDir: File) {
+    if (!addon.exists()) return
+    val retired = File(interfaceDir, ".forever-addons/retired")
+    retired.mkdirs()
+    var destination = File(retired, addon.name)
+    var suffix = 1
+    while (java.nio.file.Files.exists(destination.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        destination = File(retired, "${addon.name}-$suffix").also { suffix++ }
+    }
+    java.nio.file.Files.move(addon.toPath(), destination.toPath())
 }
 
 private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsProfile, screenSize: String): JSONObject {

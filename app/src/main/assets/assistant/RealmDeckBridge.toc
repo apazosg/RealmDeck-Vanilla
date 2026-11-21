@@ -1,0 +1,7 @@
+## Title: RealmDeck Bridge
+## Interface: 16001
+## Notes: TomTom waypoint acknowledgement bridge
+## SavedVariables: WoWForeverAssistantBridgeDB
+Config.lua
+CameraZoom.lua
+WoWForeverAssistantBridge.lua
