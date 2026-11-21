@@ -170,12 +170,13 @@ fun WoWForeverScreen(
     val classicStatusStore = remember(context) { ClassicForeverStatusStore(context) }
     var classicStatus by remember { mutableStateOf<ClassicForeverStatusSnapshot?>(null) }
     var statusClock by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var classicLocalBuild by remember { mutableStateOf<String?>(null) }
+    var classicLocalBuild by remember(gamePath, classicForever) { mutableStateOf<String?>(null) }
     var classicBuildRevision by remember { mutableIntStateOf(0) }
     var isRefreshingClassicStatus by remember { mutableStateOf(false) }
     var classicStatusJob by remember { mutableStateOf<Job?>(null) }
     var isUpdating by remember { mutableStateOf(false) }
     var updateStatusText by remember { mutableStateOf("") }
+    var downgradeResult by remember(gamePath, classicForever) { mutableStateOf<String?>(null) }
     var appUpdate by remember { mutableStateOf<AppUpdater.Release?>(null) }
     var isCheckingAppUpdate by remember { mutableStateOf(false) }
     var appUpdateCheckFailed by remember { mutableStateOf(false) }
@@ -277,7 +278,6 @@ fun WoWForeverScreen(
 
     LaunchedEffect(classicForever, gamePath, classicBuildRevision) {
         // Installation changes must refresh the local version even during a network request.
-        classicLocalBuild = null
         if (classicForever) {
             classicLocalBuild = withContext(Dispatchers.IO) {
                 WowClientDownloader.readClassicForeverBuild(File(gamePath, BUILD_INFO))
@@ -341,7 +341,7 @@ fun WoWForeverScreen(
     }
 
     fun launchGame() {
-        if (isLaunching || files.isWrongGame) return
+        if (isLaunching || isUpdating || files.isWrongGame) return
         if (!files.hasStorageAccess) {
             showStoragePermissionDialog = true
             return
@@ -454,27 +454,32 @@ fun WoWForeverScreen(
         onDispose { view.keepScreenOn = false }
     }
 
-    fun downloadGameFiles(source: String, failure: String, work: (File, (String) -> Unit) -> Unit, onSuccess: () -> Unit) {
+    fun downloadGameFiles(source: String, failure: String, work: suspend (File, (String) -> Unit) -> Unit, onSuccess: () -> Unit) {
         if (isUpdating || isLaunching) return
         if (!files.hasStorageAccess) {
             showStoragePermissionDialog = true
             return
         }
+        val root = File(gamePath)
         isUpdating = true
         app.gamenative.Diagnostics.setGameContext(
-            context, File(gamePath), region.name, if (classicForever) "private" else "official",
+            context, root, region.name, if (classicForever) "private" else "official",
             GPUInformation.getRenderer(context), gpu.driver,
         )
         updateStatusText = context.getString(R.string.cf_launcher_connecting)
         errorMessage = null
+        downgradeResult = null
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    work(File(gamePath)) { msg -> scope.launch(Dispatchers.Main) { updateStatusText = msg } }
+                    work(root) { msg -> scope.launch(Dispatchers.Main) { updateStatusText = msg } }
                 }
                 isUpdating = false
                 gameFilesSizeRevision++
-                onSuccess()
+                if (File(gamePath) == root) onSuccess()
+            } catch (cancelled: CancellationException) {
+                isUpdating = false
+                throw cancelled
             } catch (e: Exception) {
                 Timber.e(e, failure)
                 if (e.isPermissionDenied()) denyStorageAccess()
@@ -506,6 +511,44 @@ fun WoWForeverScreen(
             val unsupportedClassicBuild = classicForever && classicStatus?.isCurrent() == true &&
                 classicStatus?.feed?.buildAdmission(target.remoteVersion) == BuildAdmission.NOT_ANNOUNCED
             if (!unsupportedClassicBuild) launchGame()
+        }
+    }
+
+    val canDowngrade = !isLaunching && !isUpdating && files.hasStorageAccess && files.hasForever
+    val availableGameUpdate = versionStatus?.takeIf { it.isOutdated && !files.needsInstall }
+
+    fun performClassicDowngrade() {
+        if (!classicForever || !canDowngrade) return
+        downloadGameFiles("downgrade", context.getString(R.string.cf_launcher_downgrade_failed), { root, onStatus ->
+            onStatus(context.getString(R.string.cf_launcher_downgrade_checking))
+            val snapshot = classicStatusStore.refresh()
+            withContext(Dispatchers.Main) {
+                if (classicForever && File(gamePath) == root) classicStatus = snapshot
+            }
+            check(snapshot?.isCurrent() == true && !snapshot.feed.clientBuilds.isNullOrEmpty()) {
+                context.getString(R.string.cf_launcher_downgrade_status_unavailable)
+            }
+            val installed = WowClientDownloader.readClassicForeverBuild(File(root, BUILD_INFO))
+            checkNotNull(installed) { context.getString(R.string.cf_launcher_downgrade_local_unknown) }
+            val target = classicForeverDowngradeTarget(installed, snapshot)
+            if (target != null) {
+                WowClientDownloader.downgradeClassicForever(root, target, onStatus)
+            }
+            withContext(Dispatchers.Main) {
+                if (classicForever && File(gamePath) == root) {
+                    if (target != null) versionStatus = null
+                    downgradeResult = when {
+                        target != null -> context.getString(R.string.cf_launcher_downgrade_restored, target)
+                        snapshot.feed.buildAdmission(installed) == BuildAdmission.ANNOUNCED ->
+                            context.getString(R.string.cf_launcher_downgrade_already_supported, installed)
+                        else -> context.getString(R.string.cf_launcher_downgrade_no_target)
+                    }
+                }
+            }
+        }) {
+            checkFiles()
+            classicBuildRevision++
+            checkVersionStatus()
         }
     }
 
@@ -624,32 +667,29 @@ fun WoWForeverScreen(
                                 Spacer(Modifier.width(8.dp))
                                 OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.width(122.dp).fillMaxHeight().focusHighlight(RoundedCornerShape(5.dp)), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), shape = RoundedCornerShape(5.dp)) { Text(stringResource(R.string.cf_launcher_game_files), color = WowGold, fontSize = 10.sp, maxLines = 1) }
                             }
-                            if (isUpdating || isLaunching || errorMessage != null) {
-                                Column(Modifier.fillMaxWidth().heightIn(max = 84.dp).verticalScroll(rememberScrollState())) {
-                                    when {
-                                        errorMessage != null -> Text(errorMessage!!, color = WowError, fontSize = 11.sp)
-                                        isUpdating -> Text(updateStatusText, color = WowGold, fontSize = 11.sp)
-                                        else -> Text(statusText, color = WowGold, fontSize = 11.sp)
-                                    }
-                                }
-                            }
-                            if (versionStatus?.isOutdated == true && !files.needsInstall) {
+                            if (classicForever) ClassicForeverRecoveryControls(classicLocalBuild, canDowngrade, ::performClassicDowngrade)
+                            if (availableGameUpdate != null) {
                                 TextButton(onClick = ::performUpdate, enabled = canPlay, modifier = Modifier.fillMaxWidth().height(30.dp).focusHighlight(ButtonDefaults.textShape), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                                     Text(stringResource(R.string.cf_launcher_update_game), color = WowGold, fontSize = 10.sp)
                                 }
                             }
-                            appUpdate?.let { update ->
-                                TextButton(onClick = { showAppUpdateDialog = true }, modifier = Modifier.fillMaxWidth().focusHighlight(ButtonDefaults.textShape)) {
-                                    Text(stringResource(R.string.cf_launcher_app_update_available, update.version) + " · " + stringResource(R.string.cf_launcher_app_update_whats_new), color = WowGold, fontSize = 10.sp)
+                            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                                when {
+                                    errorMessage != null -> Text(errorMessage!!, color = WowError, fontSize = 11.sp, lineHeight = 15.sp)
+                                    isUpdating -> Text(updateStatusText, color = WowGold, fontSize = 11.sp, lineHeight = 15.sp)
+                                    isLaunching -> Text(statusText, color = WowGold, fontSize = 11.sp, lineHeight = 15.sp)
+                                    else -> downgradeResult?.let { Text(it, color = WowGold, fontSize = 11.sp, lineHeight = 15.sp) }
+                                }
+                                if (classicForever) ClassicForeverBuildNotices(classicLocalBuild, availableGameUpdate?.remoteVersion, classicStatus, statusClock)
+                                appUpdate?.let { update ->
+                                    TextButton(onClick = { showAppUpdateDialog = true }, modifier = Modifier.fillMaxWidth().focusHighlight(ButtonDefaults.textShape)) {
+                                        Text(stringResource(R.string.cf_launcher_app_update_available, update.version) + " · " + stringResource(R.string.cf_launcher_app_update_whats_new), color = WowGold, fontSize = 10.sp)
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(stringResource(R.string.cf_launcher_server, serverMode.label), Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp, maxLines = 1)
                                 }
                             }
-                            if (classicForever && versionStatus?.isOutdated == true) {
-                                ClassicForeverRemoteBuildNotice(versionStatus?.remoteVersion, classicStatus, statusClock)
-                            }
-                            if (classicForever) ClassicForeverInstalledBuildNotice(classicLocalBuild, classicStatus, statusClock)
-                             Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
-                                 Text(stringResource(R.string.cf_launcher_server, serverMode.label), Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp, maxLines = 1)
-                             }
                             if (isUpdating) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = WowGold)
                         }
                         Column(Modifier.width(quickPanelWidth).align(Alignment.Bottom)) {
@@ -704,21 +744,20 @@ fun WoWForeverScreen(
                             Spacer(Modifier.width(8.dp))
                              OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.width(122.dp).height(40.dp).focusHighlight(RoundedCornerShape(5.dp)), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), shape = RoundedCornerShape(5.dp)) { Text(stringResource(R.string.cf_launcher_game_files), color = WowGold, fontSize = 10.sp) }
                         }
-                        if (versionStatus?.isOutdated == true && !files.needsInstall) {
+                        if (classicForever) ClassicForeverRecoveryControls(classicLocalBuild, canDowngrade, ::performClassicDowngrade)
+                        if (availableGameUpdate != null) {
                             TextButton(onClick = ::performUpdate, enabled = canPlay, modifier = Modifier.height(30.dp).focusHighlight(ButtonDefaults.textShape), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                                 Text(stringResource(R.string.cf_launcher_update_game), color = WowGold, fontSize = 10.sp)
                             }
                         }
-                        if (classicForever && versionStatus?.isOutdated == true) {
-                            ClassicForeverRemoteBuildNotice(versionStatus?.remoteVersion, classicStatus, statusClock)
+                        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                            if (!isUpdating && !isLaunching) downgradeResult?.let { Text(it, color = WowGold, fontSize = 11.sp, lineHeight = 15.sp) }
+                            if (classicForever) ClassicForeverBuildNotices(classicLocalBuild, availableGameUpdate?.remoteVersion, classicStatus, statusClock)
+                            Text(stringResource(R.string.cf_launcher_selected, serverMode.label), color = Color(0xFFE9DCC6), fontSize = 10.sp)
+                            if (isUpdating) Text(updateStatusText, color = WowGold, fontSize = 11.sp)
+                            errorMessage?.let { Text(it, color = WowError, fontSize = 11.sp) }
                         }
-                        if (classicForever) ClassicForeverInstalledBuildNotice(classicLocalBuild, classicStatus, statusClock)
-                         Row(verticalAlignment = Alignment.CenterVertically) {
-                             Text(stringResource(R.string.cf_launcher_selected, serverMode.label), color = Color(0xFFE9DCC6), fontSize = 10.sp)
-                         }
                         if (isLaunching || isUpdating) LinearProgressIndicator(Modifier.fillMaxWidth(0.8f), color = WowGold)
-                        if (isUpdating) Text(updateStatusText, color = WowGold, fontSize = 11.sp)
-                        errorMessage?.let { Text(it, color = WowError, fontSize = 11.sp) }
                     }
                         Column(Modifier.width(quickPanelWidth)) {
                               if (BuildConfig.ASSISTANT_ENABLED) {
@@ -897,7 +936,12 @@ fun WoWForeverScreen(
                     }
                 }
             }
-            if (classicForever) ClassicForeverStatusPanel(classicStatus, classicLocalBuild, isRefreshingClassicStatus, ::refreshClassicStatus)
+            if (classicForever) {
+                ClassicForeverDowngradeButton(canDowngrade, ::performClassicDowngrade)
+                if (isUpdating) Text(updateStatusText, color = WowGold, fontSize = 12.sp)
+                else downgradeResult?.let { Text(it, color = WowGold, fontSize = 12.sp) }
+                ClassicForeverStatusPanel(classicStatus, classicLocalBuild, isRefreshingClassicStatus, ::refreshClassicStatus)
+            }
         }
     }, confirmButton = {
         ControllerDialogActions(confirmButton = {
@@ -1709,16 +1753,54 @@ internal class ClassicForeverScanActivation {
 }
 
 @Composable
-private fun ClassicForeverInstalledBuildNotice(
+private fun ClassicForeverRecoveryControls(localBuild: String?, enabled: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        ClassicForeverDowngradeButton(enabled, onClick)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            stringResource(R.string.cf_launcher_installed_version, localBuild ?: stringResource(R.string.cf_wow_unknown)),
+            color = Color(0xFFE9DCC6),
+            fontSize = 11.sp,
+        )
+    }
+}
+
+@Composable
+private fun ClassicForeverDowngradeButton(enabled: Boolean, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.height(36.dp).focusHighlight(ButtonDefaults.textShape),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+        colors = ButtonDefaults.textButtonColors(contentColor = WowGold),
+    ) {
+        Text(stringResource(R.string.cf_launcher_downgrade), fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun ClassicForeverBuildNotices(
     localBuild: String?,
+    offeredUpdate: String?,
     snapshot: ClassicForeverStatusSnapshot?,
     now: Long,
 ) {
-    if (snapshot?.isCurrent(now) != true || snapshot.feed.buildAdmission(localBuild) != BuildAdmission.NOT_ANNOUNCED) return
+    val feed = snapshot?.takeIf { it.isCurrent(now) }?.feed
+    val installedNotAnnounced = feed?.buildAdmission(localBuild) == BuildAdmission.NOT_ANNOUNCED
+    val target = classicForeverDowngradeTarget(localBuild, snapshot, now)
+    val updateIsNextStep = installedNotAnnounced && target == null &&
+        feed?.buildAdmission(offeredUpdate) == BuildAdmission.ANNOUNCED
+    if (!updateIsNextStep) ClassicForeverRemoteBuildNotice(offeredUpdate, snapshot, now)
+    if (!installedNotAnnounced) return
     Row(Modifier.fillMaxWidth().border(1.dp, WowGold, RoundedCornerShape(5.dp)).background(Color(0xE8101215)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Default.Warning, contentDescription = null, tint = WowGold, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
-        Text(stringResource(R.string.cf_launcher_cf_installed_build_not_announced, localBuild.orEmpty()), color = WowGold, fontSize = 12.sp, lineHeight = 15.sp)
+        Column {
+            val notice = if (updateIsNextStep) stringResource(R.string.cf_launcher_cf_update_instead, offeredUpdate.orEmpty())
+            else stringResource(R.string.cf_launcher_cf_installed_build_not_announced, localBuild.orEmpty())
+            Text(notice, color = WowGold, fontSize = 12.sp, lineHeight = 15.sp)
+            if (target != null) Text(stringResource(R.string.cf_launcher_downgrade_to, target), color = WowGold, fontSize = 11.sp)
+        }
     }
 }
 

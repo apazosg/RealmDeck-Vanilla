@@ -70,7 +70,7 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
     BattleNetSignIn.removeLoginFile(gameRoot)
     if (!arm64Exe.exists()) {
         try {
-            WowClientDownloader.download(gameRoot, onStatus)
+            WowClientDownloader.download(gameRoot, useLatest = !classicForever, onStatus = onStatus)
         } catch (e: Exception) {
             if (!arm64Exe.exists()) throw IllegalStateException(context.getString(R.string.cf_launcher_download_client_failed, EXE_NAME, e.message ?: ""), e)
             Timber.w(e, "Client update check failed, launching the existing $EXE_NAME")

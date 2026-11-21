@@ -47,7 +47,7 @@
     <string name="cf_launcher_storage_permission">All Files Access Permission</string>
     <string name="cf_launcher_login">%1$s Login</string>
     <string name="cf_launcher_build_gpu">Path: %1$s\nApp build: %2$s\nGPU: %3$s</string>
-    <string name="cf_launcher_client_versions">Installed client: %1$s\nAvailable client: %2$s%3$s</string>
+    <string name="cf_launcher_client_versions">Installed client: %1$s\nLatest Blizzard client: %2$s%3$s</string>
     <string name="cf_launcher_update_available_suffix"> (update available)</string>
     <string name="cf_launcher_cf_build_announced">Blizzard version %1$s is announced by Classic Forever; actual compatibility is not verified.</string>
     <string name="cf_launcher_cf_build_not_announced">Blizzard version %1$s is not announced by Classic Forever; possible compatibility problems.</string>
@@ -96,6 +96,17 @@
     <string name="cf_launcher_graphics_medium">Medium</string>
     <string name="cf_launcher_graphics_high">High</string>
     <string name="cf_launcher_cf_installed_build_not_announced">Warning: installed version %1$s is not listed as supported by Classic Forever. Playing may fail.</string>
+    <string name="cf_launcher_installed_version">Installed: %1$s</string>
+    <string name="cf_launcher_downgrade">Restore version</string>
+    <string name="cf_launcher_downgrade_to">Version to restore: %1$s</string>
+    <string name="cf_launcher_downgrade_checking">Checking versions supported by Classic Forever…</string>
+    <string name="cf_launcher_downgrade_failed">Could not restore the client</string>
+    <string name="cf_launcher_downgrade_status_unavailable">No current list of versions supported by Classic Forever is available.</string>
+    <string name="cf_launcher_downgrade_local_unknown">The installed client version could not be identified.</string>
+    <string name="cf_launcher_downgrade_no_target">Classic Forever has not announced any older version to restore.</string>
+    <string name="cf_launcher_cf_update_instead">The installed version is not announced. Select Update Game to install %1$s, which Classic Forever has announced.</string>
+    <string name="cf_launcher_downgrade_restored">Version %1$s restored.</string>
+    <string name="cf_launcher_downgrade_already_supported">The installed version %1$s is already supported.</string>
     <string name="cf_launcher_panvk_version">PanVK version: %1$s</string>
     <string name="cf_launcher_panvk_details">%1$s · %2$s\nMesa %3$s</string>
     <string name="cf_launcher_panvk_order">Newest publication first; newer does not mean more compatible.</string>

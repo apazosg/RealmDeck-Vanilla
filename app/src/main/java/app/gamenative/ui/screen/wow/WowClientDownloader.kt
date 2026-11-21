@@ -7,6 +7,11 @@ import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.Locale
@@ -17,6 +22,36 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.Inflater
 import timber.log.Timber
 import app.gamenative.utils.LocaleHelper
+import org.json.JSONObject
+
+internal fun classicForeverDowngradeTarget(
+    localBuild: String?,
+    snapshot: ClassicForeverStatusSnapshot?,
+    now: Long = System.currentTimeMillis(),
+): String? {
+    val local = localBuild?.let(::normalizeClassicBuild) ?: return null
+    if (snapshot?.isCurrent(now) != true || snapshot.feed.buildAdmission(local) != BuildAdmission.NOT_ANNOUNCED) return null
+    return snapshot.feed.clientBuilds.orEmpty()
+        .mapNotNull { raw -> raw.let(::normalizeClassicBuild) }
+        .distinct()
+        .filter { compareClassicBuilds(it, local) < 0 }
+        .maxWithOrNull(Comparator(::compareClassicBuilds))
+}
+
+private fun compareClassicBuilds(left: String, right: String): Int {
+    val a = normalizeClassicBuild(left)!!.split('.')
+    val b = normalizeClassicBuild(right)!!.split('.')
+    for (i in 0..3) {
+        val aa = a[i]
+        val bb = b[i]
+        val comparison = when {
+            aa.length != bb.length -> aa.length.compareTo(bb.length)
+            else -> aa.compareTo(bb)
+        }
+        if (comparison != 0) return comparison
+    }
+    return 0
+}
 
 object WowClientDownloader {
     const val FLAVOR_DIR = "_forever_"
@@ -32,6 +67,9 @@ object WowClientDownloader {
     private const val PATCH_URL = "http://us.patch.battle.net:1119/$TARGET_PRODUCT"
     private const val DEFAULT_CDN_PATH = "tpr/wow"
     private val DEFAULT_CDN_HOSTS = listOf("level3.blizzard.com", "us.cdn.blizzard.com")
+    private val SECURE_CDN_HOSTS = listOf("level3.ssl.blizzard.com", "us.cdn.blizzard.com")
+    private const val HISTORY_URL = "https://blizztrack.com/api/manifest/wowf"
+    private const val HISTORY_SEARCH_TIMEOUT_MS = 45_000L
     private const val INDEX_DOWNLOAD_THREADS = 8
     private val BUILD_INFO_HEADER = listOf(
         "Branch!STRING:0", "Active!DEC:1", "Build Key!HEX:16", "CDN Key!HEX:16", "Install Key!HEX:16", "IM Size!DEC:4",
@@ -60,6 +98,8 @@ object WowClientDownloader {
         val remoteCdnHosts: List<String> = emptyList(),
         val remoteCdnPath: String = DEFAULT_CDN_PATH,
         val remoteCdnServers: List<String> = emptyList(),
+        val remoteInstallKey: String = "",
+        val remoteInstallSize: String = "",
     )
 
     fun readBuildInfo(buildInfo: File): Map<String, String>? =
@@ -67,17 +107,19 @@ object WowClientDownloader {
 
     /** Reads only an unambiguous local wowf version; unlike [checkVersion], this never contacts Blizzard. */
     fun readClassicForeverBuild(buildInfo: File): String? = runCatching {
-        val allRows = parsePsv(buildInfo.readText())
-        val rows = allRows.filter { it["Product"] == TARGET_PRODUCT }
-        val active = rows.filter { it["Active"] == "1" }
-        val selected = when {
+        val rows = parsePsv(buildInfo.readText())
+        classicForeverBuildRow(rows)?.let { rows[it]["Version"]?.let(::normalizeClassicBuild) }
+    }.getOrNull()
+
+    private fun classicForeverBuildRow(rows: List<Map<String, String>>): Int? {
+        val wowf = rows.indices.filter { rows[it]["Product"] == TARGET_PRODUCT }
+        val active = wowf.filter { rows[it]["Active"] == "1" }
+        return when {
             active.size == 1 -> active.single()
-            active.size > 1 -> null
-            rows.size == 1 && allRows.size == 1 && rows.single()["Active"] != "0" -> rows.single()
+            wowf.size == 1 && rows.size == 1 && rows.single()["Active"] != "0" -> wowf.single()
             else -> null
         }
-        selected?.get("Version")?.let(::normalizeClassicBuild)
-    }.getOrNull()
+    }
 
     fun installedProducts(buildInfo: File): Set<String> =
         runCatching { parsePsv(buildInfo.readText()).mapNotNull { it["Product"] }.toSet() }.getOrDefault(emptySet())
@@ -157,6 +199,178 @@ object WowClientDownloader {
         updateGame(gameRoot, target, onStatus)
     }
 
+    /** Restores an exact historical wowf build while leaving game data and unrelated files untouched. */
+    fun downgradeClassicForever(gameRoot: File, targetVersion: String, onStatus: (String) -> Unit) {
+        val buildInfo = File(gameRoot, BUILD_INFO)
+        val originalBuildInfo = buildInfo.readText()
+        val lines = originalBuildInfo.lines().toMutableList()
+        val records = lines.indices.filter { lines[it].isNotBlank() && !lines[it].startsWith("#") }
+        val unreadable = localize("The installed Classic Forever build is ambiguous or unreadable", "La build instalada de Classic Forever es ambigua o no se puede leer")
+        val headerIndex = records.firstOrNull() ?: throw IOException(unreadable)
+        val header = psvHeader(lines[headerIndex])
+        val rows = records.drop(1).map { index -> header.zip(lines[index].split("|")).toMap() }
+        val selectedIndex = classicForeverBuildRow(rows) ?: throw IOException(unreadable)
+        val originalRow = rows[selectedIndex]
+        val localVersion = originalRow["Version"]?.let(::normalizeClassicBuild) ?: throw IOException(unreadable)
+        val version = requireNotNull(normalizeClassicBuild(targetVersion))
+        check(compareClassicBuilds(version, localVersion) < 0) {
+            localize("The downgrade target must be older than the installed build", "La versión de destino debe ser anterior a la build instalada")
+        }
+        val requiredColumns = setOf("Product", "Active", "Version", "Build Key", "CDN Key", "Install Key", "IM Size", "CDN Path", "CDN Hosts", "CDN Servers")
+        check(requiredColumns.all { it in header } && header.size == header.distinct().size &&
+            lines[records[selectedIndex + 1]].split("|").size == header.size) { "Invalid columns in $BUILD_INFO" }
+        val row = historyBuild(version, originalRow["Branch"].orEmpty())
+        val cdn = Cdn(SECURE_CDN_HOSTS, DEFAULT_CDN_PATH, httpsOnly = true)
+        onStatus(localize("Fetching build $targetVersion manifest...", "Obteniendo el manifiesto de la build $targetVersion..."))
+        val buildRaw = cdn.require("config", row.buildConfig)
+        val cdnRaw = cdn.require("config", row.cdnConfig)
+        check(md5Hex(buildRaw) == row.buildConfig && md5Hex(cdnRaw) == row.cdnConfig) {
+            localize("Historical build configuration checksum mismatch", "La suma de comprobación de la configuración histórica no coincide")
+        }
+        val buildConfig = parseConfig(String(buildRaw))
+        val cdnConfig = parseConfig(String(cdnRaw))
+        val versionParts = version.split('.')
+        val expectedBuildName = "WOW-${versionParts[3]}patch${versionParts.take(3).joinToString(".")}_Retail"
+        check(buildConfig["build-uid"]?.singleOrNull() == TARGET_PRODUCT &&
+            buildConfig["build-name"]?.singleOrNull() == expectedBuildName) {
+            localize("Historical build manifest does not match $targetVersion", "El manifiesto histórico no corresponde a $targetVersion")
+        }
+        val install = buildConfig["install"] ?: throw IOException("Historical build has no install manifest")
+        check(install.size == 2 && install.all { it.matches(Regex("[0-9a-fA-F]{32}")) }) {
+            "Historical install manifest metadata is invalid"
+        }
+        val installSize = buildConfig["install-size"]?.firstOrNull()?.takeIf { it.toLongOrNull() != null }
+            ?: throw IOException("Historical install size is invalid")
+        val encodingKey = buildConfig["encoding"]?.getOrNull(1)
+        check(encodingKey?.matches(Regex("[0-9a-fA-F]{32}")) == true) { "Historical encoding key is invalid" }
+        val archiveKeys = cdnConfig["archives"].orEmpty()
+        check(archiveKeys.isNotEmpty() && (archiveKeys + cdnConfig["file-index"].orEmpty()).all { it.matches(Regex("[0-9a-fA-F]{32}")) }) {
+            "Historical archive keys are invalid"
+        }
+        val targetRow = originalRow + mapOf(
+            "Active" to "1", "Version" to version, "Build Key" to row.buildConfig, "CDN Key" to row.cdnConfig,
+            "Install Key" to install[0], "IM Size" to installSize,
+            "CDN Path" to DEFAULT_CDN_PATH,
+            "CDN Hosts" to SECURE_CDN_HOSTS.joinToString(" "),
+            "CDN Servers" to (originalRow["CDN Servers"]?.takeIf { it.isNotBlank() }
+                ?: SECURE_CDN_HOSTS.joinToString(" ") { "https://$it" }),
+        )
+        lines[records[selectedIndex + 1]] = header.joinToString("|") { targetRow[it].orEmpty() }
+        val rootPath = gameRoot.toPath().toRealPath()
+        val stagePath = Files.createTempDirectory(rootPath, ".classic-forever-downgrade-")
+        val stage = stagePath.toFile()
+        val liveClient = rootPath.resolve(FLAVOR_DIR)
+        val stageClient = stagePath.resolve(FLAVOR_DIR)
+        val published = mutableListOf<Pair<Path, Path?>>()
+        try {
+            val installManifest = blteDecode(cdn.require("data", install[1]))
+            check(md5Hex(installManifest) == install[0].lowercase(Locale.ROOT)) {
+                localize("Historical install manifest checksum mismatch", "La suma de comprobación del manifiesto histórico no coincide")
+            }
+            val manifestEntries = parseInstall(installManifest).filter { it.isClientBinary() }
+            validateClientEntries(liveClient, manifestEntries)
+            check(manifestEntries.any { it.name == EXE_NAME }) {
+                localize("Historical manifest does not contain $EXE_NAME", "El manifiesto histórico no contiene $EXE_NAME")
+            }
+            val stagedBuildInfo = stagePath.resolve(BUILD_INFO)
+            Files.write(stagedBuildInfo, lines.joinToString("\n").toByteArray())
+            syncClient(gameRoot, cdn, buildConfig, lazy { ArchiveLocator(cdn, gameRoot, archiveKeys) }, onStatus,
+                destinationDir = stageClient.toFile(), compareDir = liveClient.toFile(), parsedEntries = manifestEntries)
+            saveConfig(gameRoot, row.buildConfig, buildRaw)
+            saveConfig(gameRoot, row.cdnConfig, cdnRaw)
+            syncIndices(gameRoot, cdn, cdnConfig, onStatus)
+            onStatus(localize("Applying Classic Forever downgrade...", "Aplicando el downgrade de Classic Forever..."))
+            check(buildInfo.readText() == originalBuildInfo) {
+                localize("The installed build changed during the download", "La build instalada cambió durante la descarga")
+            }
+            val changed = manifestEntries.filter { Files.isRegularFile(stageClient.resolve(it.relativePath)) }
+                .sortedBy { it.name == EXE_NAME }
+            changed.forEach { entry ->
+                val relative = Paths.get(entry.relativePath)
+                val source = stageClient.resolve(relative)
+                val dest = liveClient.resolve(relative)
+                val backup = if (Files.exists(dest)) stagePath.resolve("backup").resolve(relative).also { backupPath ->
+                    Files.createDirectories(backupPath.parent)
+                    Files.copy(dest, backupPath, REPLACE_EXISTING)
+                } else null
+                Files.createDirectories(dest.parent)
+                Files.move(source, dest, ATOMIC_MOVE, REPLACE_EXISTING)
+                published += dest to backup
+            }
+            check(Files.isRegularFile(liveClient.resolve(EXE_NAME))) { "Historical downgrade did not publish $EXE_NAME" }
+            Files.move(stagedBuildInfo, rootPath.resolve(BUILD_INFO), ATOMIC_MOVE, REPLACE_EXISTING)
+        } catch (e: Exception) {
+            val rollbackFailures = mutableListOf<Exception>()
+            published.asReversed().forEach { (dest, backup) ->
+                try {
+                    if (backup != null) Files.move(backup, dest, ATOMIC_MOVE, REPLACE_EXISTING) else Files.deleteIfExists(dest)
+                } catch (rollback: Exception) {
+                    rollbackFailures += rollback
+                }
+            }
+            if (rollbackFailures.isNotEmpty()) {
+                rollbackFailures.forEach(e::addSuppressed)
+                throw IOException("Downgrade failed; rollback was incomplete. Recovery files remain at ${stagePath.toAbsolutePath()}", e)
+            }
+            stage.deleteRecursively()
+            throw e
+        }
+        stage.deleteRecursively()
+    }
+
+    private data class HistoryBuild(val buildConfig: String, val cdnConfig: String, val region: String)
+
+    private fun historyBuild(version: String, branch: String): HistoryBuild {
+        val client = patchHttp.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HISTORY_SEARCH_TIMEOUT_MS)
+        fun request(url: String) = client.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
+            check(System.nanoTime() < deadline) { "Historical manifest search timed out" }
+            if (!response.isSuccessful || response.request.url.scheme != "https") throw IOException("Historical manifest HTTP ${response.code}")
+            JSONObject(response.body?.string() ?: throw IOException("Empty historical manifest")).also {
+                check(System.nanoTime() < deadline) { "Historical manifest search timed out" }
+                check(it.optBoolean("success")) { "Historical manifest request was unsuccessful" }
+            }
+        }
+        var page = 1
+        var pages: Int? = null
+        while (pages == null || page <= pages) {
+            val result = request("$HISTORY_URL/seqn?file=versions&page=$page").getJSONObject("result")
+            check(result.optInt("page") == page) { "Historical manifest returned the wrong page" }
+            val pageCount = result.optInt("total_pages")
+            check(pageCount in 1..10000 && (pages == null || pageCount == pages)) { "Historical manifest pagination is invalid" }
+            pages = pageCount
+            val list = result.getJSONArray("results")
+            val seqns = mutableListOf<Int>()
+            for (i in 0 until list.length()) {
+                val item = list.getJSONObject(i)
+                if (item.optString("tact") == TARGET_PRODUCT && item.optString("type") == "versions") {
+                    val seqn = item.optInt("seqn")
+                    check(seqn > 0) { "Historical manifest contains an invalid seqn" }
+                    seqns += seqn
+                }
+            }
+            for (seqn in seqns.distinct().sortedDescending()) {
+                val response = request("$HISTORY_URL/versions?seqn=$seqn")
+                val record = response.getJSONObject("result")
+                check(record.optString("tact") == TARGET_PRODUCT && record.optString("type") == "versions" && record.optInt("seqn") == seqn) {
+                    "Historical manifest response identity mismatch"
+                }
+                val data = record.getJSONArray("data")
+                val candidates = (0 until data.length()).mapNotNull { index ->
+                    val item = data.getJSONObject(index)
+                    val v = item.optString("version_name")
+                    val build = item.optString("build_config")
+                    val cdn = item.optString("cdn_config")
+                    if (normalizeClassicBuild(v) == version && build.matches(Regex("[0-9a-fA-F]{32}")) && cdn.matches(Regex("[0-9a-fA-F]{32}")))
+                        HistoryBuild(build.lowercase(Locale.ROOT), cdn.lowercase(Locale.ROOT), item.optString("region")) else null
+                }
+                if (candidates.isNotEmpty()) return candidates.firstOrNull { it.region.equals(branch, true) } ?: candidates.first()
+            }
+            page++
+        }
+        throw IOException("Exact historical build $version was not found")
+    }
+
     // The Battle.net app tracks which shared archives each product uses in Data/<product>/. A beta install has the same
     // archives as the full release, so its record is a better starting point than none.
     private fun seedResidency(gameRoot: File) {
@@ -192,13 +406,14 @@ object WowClientDownloader {
         upsertBuildInfo(File(gameRoot, BUILD_INFO), target)
     }
 
-    fun download(gameRoot: File, onStatus: (String) -> Unit) {
+    fun download(gameRoot: File, onStatus: (String) -> Unit, useLatest: Boolean = true) {
         val row = activeBuild(File(gameRoot, BUILD_INFO))
         check(row["Product"] == TARGET_PRODUCT) { localize("Incompatible game product: ${row["Product"]}. Expected $TARGET_PRODUCT.", "Producto de juego incompatible: ${row["Product"]}. Se esperaba $TARGET_PRODUCT.") }
-        val latest = checkVersion(gameRoot)
+        val latest = if (useLatest) checkVersion(gameRoot) else null
         if (latest != null && latest.remoteBuildConfig.isNotBlank()) return updateGame(gameRoot, latest, onStatus)
 
-        val cdn = Cdn(hosts = splitHosts(row.getValue("CDN Hosts")), path = row.getValue("CDN Path"))
+        val cdn = if (useLatest) Cdn(hosts = splitHosts(row.getValue("CDN Hosts")), path = row.getValue("CDN Path"))
+            else Cdn(hosts = SECURE_CDN_HOSTS, path = DEFAULT_CDN_PATH, httpsOnly = true)
         onStatus(localize("Reading build ${row["Version"].orEmpty()} manifest...", "Leyendo el manifiesto de la build ${row["Version"].orEmpty()}..."))
         syncClient(
             gameRoot = gameRoot,
@@ -217,12 +432,16 @@ object WowClientDownloader {
         buildConfig: Map<String, List<String>>,
         archives: Lazy<ArchiveLocator?>,
         onStatus: (String) -> Unit,
+        destinationDir: File = File(gameRoot, FLAVOR_DIR),
+        compareDir: File = destinationDir,
+        parsedEntries: List<InstallEntry>? = null,
     ) {
-        val files = parseInstall(blteDecode(cdn.require("data", buildConfig.getValue("install")[1]))).filter { it.isClientBinary() }
+        val files = parsedEntries ?: parseInstall(blteDecode(cdn.require("data", buildConfig.getValue("install")[1])))
+            .filter { it.isClientBinary() }
         check(files.isNotEmpty()) { localize("No Windows ARM64 client files in this build", "Esta build no contiene archivos de cliente Windows ARM64") }
 
-        val clientDir = File(gameRoot, FLAVOR_DIR)
-        val pending = files.filter { md5Hex(File(clientDir, it.relativePath)) != it.ckey }
+        val clientDir = destinationDir
+        val pending = files.filter { md5Hex(File(compareDir, it.relativePath)) != it.ckey }
         if (pending.isEmpty()) return
 
         onStatus(localize("Looking up client files...", "Buscando archivos del cliente..."))
@@ -281,6 +500,23 @@ object WowClientDownloader {
         check(temp.renameTo(dest)) { localize("Could not write ${dest.path}", "No se pudo escribir ${dest.path}") }
     }
 
+    private fun validateClientEntries(liveClient: Path, entries: List<InstallEntry>) {
+        check(!Files.isSymbolicLink(liveClient)) { "Client root must not be a symbolic link" }
+        val names = HashSet<String>()
+        entries.forEach { entry ->
+            val relative = entry.relativePath
+            check(relative.split('/').none { it.isEmpty() || it == "." || it == ".." } && ':' !in relative) {
+                "Unsafe install path in historical manifest"
+            }
+            check(names.add(relative.lowercase(Locale.ROOT))) { "Case-insensitive path collision in historical manifest: $relative" }
+            var current = liveClient
+            for (part in Paths.get(relative)) {
+                current = current.resolve(part)
+                check(!Files.isSymbolicLink(current)) { "Symbolic link in client path: $current" }
+            }
+        }
+    }
+
     /**
      * Points the [TARGET_PRODUCT] row of [buildInfo] at [target], adding the row (and the file) when it's missing.
      * A new row copies the region of an existing beta row so an upgraded install keeps its region. The game streams
@@ -297,6 +533,8 @@ object WowClientDownloader {
             "CDN Hosts" to target.remoteCdnHosts.joinToString(" "),
             "CDN Path" to target.remoteCdnPath,
             "CDN Servers" to target.remoteCdnServers.joinToString(" "),
+            "Install Key" to target.remoteInstallKey,
+            "IM Size" to target.remoteInstallSize,
             "Product" to TARGET_PRODUCT,
         ).filterValues { it.isNotBlank() }
 
@@ -332,7 +570,9 @@ object WowClientDownloader {
         }
     }
 
-    private class Cdn(val hosts: List<String>, val path: String) {
+    private class Cdn(val hosts: List<String>, val path: String, private val httpsOnly: Boolean = false) {
+        private val http = if (httpsOnly) Net.http.newBuilder().followRedirects(false).followSslRedirects(false).build() else Net.http
+
         fun require(kind: String, key: String) = fetch(kind, key) ?: throw IOException(localize("CDN is missing $kind/$key", "Falta $kind/$key en la CDN"))
 
         fun fetch(kind: String, key: String, range: LongRange? = null): ByteArray? {
@@ -340,11 +580,11 @@ object WowClientDownloader {
             var missing = false
             for (host in hosts) {
                 val request = Request.Builder()
-                    .url("http://$host/$path/$kind/${key.substring(0, 2)}/${key.substring(2, 4)}/$key")
+                    .url("${if (httpsOnly) "https" else "http"}://$host/$path/$kind/${key.substring(0, 2)}/${key.substring(2, 4)}/$key")
                     .apply { if (range != null) header("Range", "bytes=${range.first}-${range.last}") }
                     .build()
                 try {
-                    Net.http.newCall(request).execute().use { response ->
+                    http.newCall(request).execute().use { response ->
                         when {
                             response.isSuccessful -> return response.body!!.bytes()
                             response.code == 403 || response.code == 404 -> missing = true
@@ -587,6 +827,8 @@ object WowClientDownloader {
         }
         return hex(digest.digest(), 0, 16)
     }
+
+    private fun md5Hex(bytes: ByteArray): String = hex(MessageDigest.getInstance("MD5").digest(bytes), 0, 16)
 
     private fun hex(data: ByteArray, offset: Int, size: Int): String {
         val chars = CharArray(size * 2)
