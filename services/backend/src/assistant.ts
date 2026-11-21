@@ -237,7 +237,8 @@ async function classify(transcript: string, detectedLanguage: string | undefined
     onStep?.("extraction");
     const extractStart = monotonic(); let extraction: Awaited<ReturnType<typeof responses>>;
     try {
-      extraction = await responses([{ role: "system", content: `${SYSTEM}\nThe request has already been classified as ${intent}. Extract only the fields needed for this intent, preserving dictated text, names, recipients, and arguments exactly. Do not reclassify, answer, or research.` }, ...input.slice(1)], false);
+      const commandFields = intent === "game_command" ? " The slash command itself is not its argument: omit argument for ‘Ejecuta /PvP’; for ‘Ejecuta /roll 1-100’, return command roll and argument 1-100." : "";
+      extraction = await responses([{ role: "system", content: `${SYSTEM}\nThe request has already been classified as ${intent}. Extract only the fields needed for this intent, preserving dictated text, names, recipients, and arguments exactly.${commandFields} Do not reclassify, answer, or research.` }, ...input.slice(1)], false);
       onStep?.("extraction", extraction.text);
     } finally { if (durations) durations.extractionMs = monotonic() - extractStart; }
     let extracted: unknown; try { extracted = JSON.parse(extraction.text); } catch { throw new AssistantError(503, "assistant-unavailable"); }
@@ -372,7 +373,8 @@ function parseIntent(output: ClassifiedResponse, transcript: string): { result: 
   if (x.type === "game_command") {
     if (typeof x.command !== "string" || !GAME_COMMANDS.has(x.command)) throw new AssistantError(503, "assistant-unavailable");
     if (x.argument !== undefined && x.argument !== null && typeof x.argument !== "string") throw new AssistantError(503, "assistant-unavailable");
-    const argument = typeof x.argument === "string" ? x.argument : undefined;
+    let argument = typeof x.argument === "string" ? x.argument : undefined;
+    if (x.command === "pvp" && argument?.trim().toLowerCase() === "/pvp") argument = undefined;
     if (x.command === "duel" || x.command === "invite") {
       if (argument?.trim()) return { result: guidanceAnswer(output.guidance) };
       return { result: { type: "game_command", command: x.command } };

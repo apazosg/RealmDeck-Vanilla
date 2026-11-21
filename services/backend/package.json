@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "assistant:lab": "npm run build && node ../../tools/assistant-lab/run.mjs",
     "assistant:credit": "node scripts/assistant-credit.mjs",
     "typecheck": "tsc --noEmit",
     "build": "tsc",

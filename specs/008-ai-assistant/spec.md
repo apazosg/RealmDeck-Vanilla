@@ -6,6 +6,24 @@
 
 Desde el launcher y durante una sesión WoW Forever, permitir consultar información con voz, dictar mensajes o acciones estructuradas y, en modo voz, escuchar respuestas. Incluye cuenta y saldo independientes de las credenciales del juego, backend OpenAI/Supabase, acciones limitadas, navegación TomTom y streaming de voz. La ampliación FR-15 autoriza contexto del personaje. Stripe permanece aplazado; TomTom está integrado localmente, no validado en juego.
 
+## Probar el asistente y el puente sin abrir WoW
+
+Desde la raíz (Node 26, `lua` o `texlua` en PATH y las dependencias de `services/backend` instaladas con `npm ci` en ese directorio):
+
+```bash
+npm --prefix services/backend run assistant:lab -- 'Haz el gesto de saludar con la mano'
+```
+
+Con una consulta se ejecuta el backend local contra los proveedores **reales**, usando la configuración del backend en el entorno o en `services/backend/.env.local`. Consume crédito del proveedor, no saldo de una cuenta del launcher. Sin consulta, el mismo comando comprueba un envío al clan con un modelo simulado y sin red. No se necesita cuenta de prueba, APK ni cliente de juego.
+
+La salida distingue la captura de contexto, la respuesta del asistente, el acuse Lua y el efecto observado. El personaje es ficticio. Se carga el `.lua` distribuido por el launcher; el laboratorio sustituye el teclado/portapapeles, las APIs de WoW y Supabase. Los dobles de comandos y mapas son parciales: se puede probar, por ejemplo, `/wave` y un waypoint en el mapa 1429, no toda la API del juego. Una respuesta de tipo `answer` se muestra sin enviarla al puente. No prueba voz, Wine ni el foco en un dispositivo real.
+
+**Verificado en ejecución (21-11-2026):** la consulta del ejemplo devolvió `game_command: wave` con el modelo real; el addon respondió `ok` y el cliente simulado registró `WAVE`. Sin consulta, el backend devolvió `send_chat` con `¡Hola, clan!` y el addon confirmó el eco de `GUILD`. No se abrió WoW ni se cambió el addon o el asistente desplegado.
+
+Para comprobar por separado el transporte Android: `./gradlew :app:testModernDebugUnitTest --tests '*AssistantBridgeLabTest'`. La prueba pasó: `AssistantGameInput` leyó la zona `Elwynn Forest` desde el addon y recibió confirmación al enviar `hola` al chat de hermandad, con teclado y portapapeles X11 simulados.
+
+**Comandos y argumentos:** «Ejecuta /PvP» debe despachar exactamente `/pvp`, incluso si el modelo repite `/PvP` como argumento; «Ejecuta /roll 1-100» debe conservar el rango. Una pregunta como «¿Qué hace /pvp?» debe producir una respuesta, no una acción. Las tres consultas se verificaron contra el backend local con modelo real; esto no verifica el estado JcJ del personaje en partida.
+
 ## Requisitos confirmados y comportamiento
 
 ### Acceso, cuenta y créditos
