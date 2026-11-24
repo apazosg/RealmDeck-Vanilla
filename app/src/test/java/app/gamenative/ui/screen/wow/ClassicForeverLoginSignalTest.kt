@@ -30,6 +30,8 @@ class ClassicForeverLoginSignalTest {
         assertFalse(signal.poll(localTime("11/7", "14:14:00.999")))
         log.appendText(freshLogin.drop(52) + "\n")
         assertTrue(signal.poll(localTime("11/7", "14:14:01.000")))
+        log.appendText(freshLogin + "\n")
+        assertFalse(signal.poll(localTime("11/7", "14:14:01.500")))
     }
 
     @Test

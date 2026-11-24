@@ -38,7 +38,7 @@
     <string name="cf_wow_update_status">Actualizar estado</string>
     <string name="cf_wow_current">Actual</string>
     <string name="cf_wow_not_current">No actual</string>
-    <string name="cf_wow_send_login_scan">Enviar inicio y escanear</string>
+    <string name="cf_wow_send_login_scan">Enviar inicio</string>
     <string name="cf_wow_diagnostic_title">Diagnóstico del parche Classic Forever</string>
     <string name="cf_wow_no_session">No hay una sesión activa de Classic Forever</string>
     <string name="cf_wow_observable_auth">Autenticación observable; lista de reinos / conexión: NO_OBSERVABLE (formato sin evidencia)</string>

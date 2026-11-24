@@ -23,7 +23,7 @@ class ClassicForeverLoginFlowTest {
     }
 
     @Test
-    fun realSequenceSendsEnterBeforeRequestingScan() {
+    fun credentialSequenceSendsEnterWithoutRequestingScan() {
         ClassicForeverPatchDebug.reset()
         val id = ClassicForeverPatchDebug.begin(nowNanos = 1L)
         val server = Any()
@@ -41,13 +41,6 @@ class ClassicForeverLoginFlowTest {
                 }
                 true
             },
-            armScan = {
-                assertEquals("Enter", order.last())
-                assertEquals(3L, ClassicForeverPatchDebug.snapshots.value.loginEnterMark?.monotonicNanos)
-                order += "scan"
-                ClassicForeverPatchDebug.recordScanRequested(id, nowNanos = 4L)
-                true
-            },
             sendEnter = {
                 assertTrue(it())
                 ClassicForeverPatchDebug.recordLoginEnter(id, "accepted", nowNanos = 3L)
@@ -57,23 +50,22 @@ class ClassicForeverLoginFlowTest {
         )
 
         assertEquals(ClassicForeverSequenceResult.SENT, result)
-        assertEquals(ClassicForeverPatchDebug.Phase.SEARCHING, ClassicForeverPatchDebug.snapshots.value.phase)
-        assertEquals(listOf("account", "Tab", "password", "Enter", "scan"), order)
+        assertEquals(ClassicForeverPatchDebug.Phase.WAITING_FOR_LOGIN, ClassicForeverPatchDebug.snapshots.value.phase)
+        assertEquals(listOf("account", "Tab", "password", "Enter"), order)
         ClassicForeverPatchDebug.reset()
     }
 
     @Test
-    fun partialInputOrFocusLossNeverReachEnterOrScanAndScanFailureFollowsEnter() {
+    fun partialInputOrFocusLossDoesNotSubmit() {
         val server = Any()
         val window = Any()
-        var armCalls = 0
+        var keyCalls = 0
         var enterCalls = 0
         ClassicForeverLoginFlow.reset()
         val partial = runClassicForeverLoginSequence(
             51L, server, window, listOf(1 to 0, 2 to 0), listOf(3 to 0),
             targetIsSafe = { true },
-            sendKey = { _, _, guard -> guard() && ++armCalls < 2 },
-            armScan = { armCalls++; true },
+            sendKey = { _, _, guard -> guard() && ++keyCalls < 2 },
             sendEnter = { enterCalls++; true },
         )
         assertEquals(ClassicForeverSequenceResult.ABORTED_BEFORE_ENTER, partial)
@@ -85,35 +77,22 @@ class ClassicForeverLoginFlowTest {
             52L, server, window, listOf(1 to 0), listOf(2 to 0),
             targetIsSafe = { focused },
             sendKey = { _, _, guard -> guard().also { focused = false } },
-            armScan = { armCalls++; true },
             sendEnter = { enterCalls++; true },
         )
         assertEquals(ClassicForeverSequenceResult.ABORTED_BEFORE_ENTER, focusLost)
         assertEquals(0, enterCalls)
 
-        ClassicForeverLoginFlow.reset()
-        val scanRejected = runClassicForeverLoginSequence(
-            53L, server, window, listOf(1 to 0), listOf(2 to 0),
-            targetIsSafe = { true }, sendKey = { _, _, guard -> guard() },
-            armScan = { false }, sendEnter = { enterCalls++; true },
-        )
-        assertEquals(ClassicForeverSequenceResult.SCAN_REJECTED_AFTER_ENTER, scanRejected)
-        assertEquals(1, enterCalls)
-        ClassicForeverLoginFlow.reset()
-
-        var scanCalls = 0
         val enterRejected = runClassicForeverLoginSequence(
             54L, server, window, listOf(1 to 0), listOf(2 to 0),
             targetIsSafe = { true }, sendKey = { _, _, guard -> guard() },
-            armScan = { scanCalls++; true }, sendEnter = { false },
+            sendEnter = { false },
         )
         assertEquals(ClassicForeverSequenceResult.ENTER_REJECTED, enterRejected)
-        assertEquals(0, scanCalls)
         ClassicForeverLoginFlow.reset()
     }
 
     @Test
-    fun rejectedNestedInvocationCannotConsumeOwnersAttemptAndActivationWakeIsLatched() {
+    fun rejectedNestedInvocationCannotConsumeOwnersAttempt() {
         val server = Any()
         val window = Any()
         var nested: ClassicForeverSequenceResult? = null
@@ -125,34 +104,15 @@ class ClassicForeverLoginFlowTest {
                 if (!attemptedNested) {
                     attemptedNested = true
                     nested = runClassicForeverLoginSequence(
-                        61L, server, window, emptyList(), emptyList(), { true }, { _, _, _ -> true }, { true }, { true },
+                        61L, server, window, emptyList(), emptyList(), { true }, { _, _, _ -> true }, { true },
                     )
                 }
                 guard()
             },
-            armScan = { true }, sendEnter = { it(); true },
+            sendEnter = { it(); true },
         )
         assertEquals(ClassicForeverSequenceResult.BEGIN_REJECTED, nested)
         assertEquals(ClassicForeverSequenceResult.SENT, result)
-
-        ClassicForeverPatchDebug.reset()
-        val id = ClassicForeverPatchDebug.begin(nowNanos = 1L)
-        val activation = ClassicForeverScanActivation()
-        assertTrue(activation.arm {
-            assertFalse(activation.isRequested)
-            assertFalse(activation.awaitWake(0L))
-            ClassicForeverPatchDebug.recordScanRequested(id, nowNanos = 2L)
-        })
-        assertTrue(activation.isRequested)
-        assertTrue(activation.awaitWake(0L)) // Arm occurred before the worker reached await.
-        assertFalse(activation.arm { error("single-use activation") })
-        assertEquals(ClassicForeverPatchDebug.Phase.SEARCHING, ClassicForeverPatchDebug.snapshots.value.phase)
-
-        val failedActivation = ClassicForeverScanActivation()
-        assertTrue(runCatching { failedActivation.arm { error("initialization failed") } }.isFailure)
-        assertFalse(failedActivation.isRequested)
-        assertFalse(failedActivation.awaitWake(0L))
-        ClassicForeverPatchDebug.reset()
     }
 
     @Test

@@ -38,7 +38,7 @@
     <string name="cf_wow_update_status">Update status</string>
     <string name="cf_wow_current">Current</string>
     <string name="cf_wow_not_current">Not current</string>
-    <string name="cf_wow_send_login_scan">Send login and scan</string>
+    <string name="cf_wow_send_login_scan">Send login</string>
     <string name="cf_wow_diagnostic_title">Classic Forever patch diagnostics</string>
     <string name="cf_wow_no_session">No active Classic Forever session</string>
     <string name="cf_wow_observable_auth">Observable authentication; realm-list / connection: NO_OBSERVABLE (no evidence format)</string>

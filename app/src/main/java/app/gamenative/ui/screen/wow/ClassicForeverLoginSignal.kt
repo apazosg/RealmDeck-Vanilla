@@ -35,6 +35,7 @@ internal class ClassicForeverLoginSignal(
     private var attempt = 0
     private var activePrivateAttempt = false
     private var lastGlueEventMillis: Long? = null
+    private var newestPrivateGlueMillis = Long.MIN_VALUE
 
     /** Returns true only after a complete, newly appended private-server login line is observed. */
     fun poll(
@@ -92,11 +93,12 @@ internal class ClassicForeverLoginSignal(
                 if (!discardingLongLine) {
                     val line = String(partialLine.toByteArray(), Charsets.UTF_8).removeSuffix("\r")
                     val glue = parseGlue(line, nowMillis)
-                    if (glue != null) {
+                    if (glue != null && (!glue.first || glue.second > newestPrivateGlueMillis)) {
                         attempt++
                         activePrivateAttempt = glue.first
                         lastGlueEventMillis = glue.second
                         if (activePrivateAttempt) {
+                            newestPrivateGlueMillis = glue.second
                             detected = true
                             emit(Kind.PRIVATE_GLUE, glue.second, nowMillis, readMonotonicNanos)
                         }

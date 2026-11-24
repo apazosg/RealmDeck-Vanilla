@@ -96,10 +96,10 @@ internal object ClassicForeverLoginFlow {
 }
 
 internal enum class ClassicForeverSequenceResult {
-    SENT, BEGIN_REJECTED, ABORTED_BEFORE_ENTER, SCAN_REJECTED_AFTER_ENTER, ENTER_NOT_ATTEMPTED, ENTER_REJECTED,
+    SENT, BEGIN_REJECTED, ABORTED_BEFORE_ENTER, ENTER_REJECTED,
 }
 
-/** The actual ordered credential flow; callbacks are narrow seams for guarded XServer dispatch and scan activation. */
+/** Sends credentials and Enter. Only the client's log can trigger patching. */
 internal fun runClassicForeverLoginSequence(
     sessionId: Long,
     server: Any,
@@ -108,23 +108,19 @@ internal fun runClassicForeverLoginSequence(
     passwordKeys: List<Pair<Int, Int>>,
     targetIsSafe: () -> Boolean,
     sendKey: (code: Int, meta: Int, stillSafe: () -> Boolean) -> Boolean,
-    armScan: () -> Boolean,
     sendEnter: (stillSafe: () -> Boolean) -> Boolean,
+    replaceFields: Boolean = false,
 ): ClassicForeverSequenceResult {
     if (!ClassicForeverLoginFlow.begin(sessionId, server, window)) return ClassicForeverSequenceResult.BEGIN_REJECTED
     try {
-        fun type(keys: List<Pair<Int, Int>>): Boolean = keys.all { (code, meta) ->
-            targetIsSafe() && sendKey(code, meta) { targetIsSafe() }
-        }
-        if (!type(accountKeys) || !targetIsSafe() || !sendKey(KeyEvent.KEYCODE_TAB, 0) { targetIsSafe() } ||
+        fun key(code: Int, meta: Int = 0) = targetIsSafe() && sendKey(code, meta, targetIsSafe)
+        fun type(keys: List<Pair<Int, Int>>) =
+            (!replaceFields || (key(KeyEvent.KEYCODE_MOVE_HOME) &&
+                key(KeyEvent.KEYCODE_MOVE_END, KeyEvent.META_SHIFT_ON) && key(KeyEvent.KEYCODE_DEL))) &&
+                keys.all { (code, meta) -> key(code, meta) }
+        if (!type(accountKeys) || !key(KeyEvent.KEYCODE_TAB) ||
             !type(passwordKeys) || !targetIsSafe()) return ClassicForeverSequenceResult.ABORTED_BEFORE_ENTER
-        if (!targetIsSafe()) return ClassicForeverSequenceResult.ENTER_NOT_ATTEMPTED
-        if (!sendEnter { targetIsSafe() }) return ClassicForeverSequenceResult.ENTER_REJECTED
-        return if (runCatching(armScan).getOrDefault(false)) {
-            ClassicForeverSequenceResult.SENT
-        } else {
-            ClassicForeverSequenceResult.SCAN_REJECTED_AFTER_ENTER
-        }
+        return if (sendEnter(targetIsSafe)) ClassicForeverSequenceResult.SENT else ClassicForeverSequenceResult.ENTER_REJECTED
     } finally {
         // Only this invocation, which acquired begin(), may consume its stage.
         ClassicForeverLoginFlow.finish(sessionId)
@@ -160,24 +156,28 @@ internal fun ClassicForeverLoginFlowPanel(snapshot: ClassicForeverPatchDebug.Sna
     }
 }
 
-private fun startSavedLogin(context: Context, snapshot: ClassicForeverPatchDebug.Snapshot): String {
-    val id = snapshot.sessionId ?: return localize("Session unavailable.", "Sesión no disponible.")
+private fun startSavedLogin(context: Context, snapshot: ClassicForeverPatchDebug.Snapshot) {
+    snapshot.sessionId?.let { sendClassicForeverSavedLogin(context, it) }
+}
+
+internal fun sendClassicForeverSavedLogin(context: Context, id: Long, form: ClassicForeverLoginForm.Match? = null): Boolean {
     var accountStrokes: MutableList<Pair<Int, Int>>? = null
     var passwordStrokes: MutableList<Pair<Int, Int>>? = null
     try {
-        val login = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.CLASSIC_FOREVER)
-            ?: return localize("No saved Classic Forever credentials.", "No hay credenciales Classic Forever guardadas.")
+        val login = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.CLASSIC_FOREVER) ?: return false
         val account = login.email.toCharArray()
         val password = login.password.toCharArray()
         try {
             accountStrokes = encode(account)
             passwordStrokes = encode(password)
         } finally { account.fill('\u0000'); password.fill('\u0000') }
-        val accountKeys = accountStrokes ?: return localize("Credentials missing or contain unsupported characters; no keys were sent.", "Credenciales ausentes o caracteres no admitidos; no se envió ninguna tecla.")
-        val passwordKeys = passwordStrokes ?: return localize("Credentials missing or contain unsupported characters; no keys were sent.", "Credenciales ausentes o caracteres no admitidos; no se envió ninguna tecla.")
-        if (accountKeys.isEmpty() || passwordKeys.isEmpty()) return localize("Credentials missing; no keys were sent.", "Credenciales ausentes; no se envió ninguna tecla.")
-        val target = activeTarget(context) ?: return localize("Game window is not safely focused.", "Ventana de juego no enfocada con seguridad.")
-        if (!currentSession(id)) return localize("Session changed; no keys were sent.", "La sesión cambió; no se envió ninguna tecla.")
+        val accountKeys = accountStrokes ?: return false
+        val passwordKeys = passwordStrokes ?: return false
+        if (accountKeys.isEmpty() || passwordKeys.isEmpty()) return false
+        val target = activeTarget(context) ?: return false
+        fun targetIsSafe() = sameTargetAndSession(target, id) &&
+            (form == null || (PluviaApp.xServerView === form.surface && target.window === form.window))
+        if (!targetIsSafe()) return false
         var enterRecorded = false
         val result = runClassicForeverLoginSequence(
             sessionId = id,
@@ -185,9 +185,9 @@ private fun startSavedLogin(context: Context, snapshot: ClassicForeverPatchDebug
             window = target.window,
             accountKeys = accountKeys,
             passwordKeys = passwordKeys,
-            targetIsSafe = { sameTargetAndSession(target, id) },
+            targetIsSafe = ::targetIsSafe,
             sendKey = { code, meta, stillSafe -> dispatch(target.server, code, meta, stillSafe) },
-            armScan = { requestClassicForeverScan(id) },
+            replaceFields = form != null,
             sendEnter = { stillSafe ->
                 val accepted = dispatch(target.server, KeyEvent.KEYCODE_ENTER, guard = stillSafe)
                 ClassicForeverPatchDebug.recordLoginEnter(id, if (accepted) "accepted" else "not accepted")
@@ -198,15 +198,9 @@ private fun startSavedLogin(context: Context, snapshot: ClassicForeverPatchDebug
         if (result != ClassicForeverSequenceResult.BEGIN_REJECTED && !enterRecorded) {
             ClassicForeverPatchDebug.recordLoginEnter(id, "not attempted")
         }
-        return when (result) {
-            ClassicForeverSequenceResult.SENT -> localize("Login sent; patching requested.", "Login enviado; parcheo solicitado.")
-            ClassicForeverSequenceResult.BEGIN_REJECTED -> localize("A login sequence is already in progress.", "Ya hay una secuencia de login en curso.")
-            ClassicForeverSequenceResult.ENTER_REJECTED -> localize("Enter was not accepted; patching was not requested.", "Enter no fue aceptado; el parcheo no se solicitó.")
-            ClassicForeverSequenceResult.SCAN_REJECTED_AFTER_ENTER -> localize("Login sent, but patching could not be started.", "Login enviado, pero no se pudo iniciar el parcheo.")
-            else -> localize("Sequence stopped before sending Login; patching was not requested.", "Secuencia detenida antes de enviar Login; el parcheo no se solicitó.")
-        }
-    } catch (error: Exception) {
-        return localize("Could not complete sequence: ${error.javaClass.simpleName}.", "No se pudo completar la secuencia: ${error.javaClass.simpleName}.")
+        return result == ClassicForeverSequenceResult.SENT
+    } catch (_: Exception) {
+        return false
     } finally {
         accountStrokes?.fill(0 to 0)
         passwordStrokes?.fill(0 to 0)

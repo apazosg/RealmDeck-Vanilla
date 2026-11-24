@@ -99,6 +99,7 @@ class GameConfigTest {
         assertEquals(false, classicForeverMayApply("VALIDATED", sessionActive = false, processAlive = true))
         assertEquals(false, classicForeverMayApply("VALIDATED", sessionActive = true, processAlive = false))
         assertEquals(false, classicForeverMayApply("INCOMPLETE", sessionActive = true, processAlive = true))
+        assertEquals(false, classicForeverMayApply("ALREADY_PATCHED", sessionActive = true, processAlive = true))
     }
 
     @Test

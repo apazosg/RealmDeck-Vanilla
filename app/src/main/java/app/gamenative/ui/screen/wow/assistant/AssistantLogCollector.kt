@@ -210,6 +210,9 @@ internal object AssistantLogCollector {
             }
             characterContext = snapshot
             contextOwner = "$session|$contextRevision|$name"
+            if (event == "PLAYER_ENTERING_WORLD") {
+                logsDirectory?.let(app.gamenative.ui.screen.wow.ClassicForeverReconnect::onWorldEntered)
+            }
         }
         return true
     }

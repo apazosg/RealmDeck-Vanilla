@@ -366,7 +366,7 @@ fun WoWForeverScreen(
                         scope.launch(Dispatchers.Main) { statusText = msg }
                     }
                 }
-                // Start patching before the client can submit its saved login automatically.
+                // Watch for login before Wine can submit the saved credentials.
                 if (classicForever) ForeverPatchWorker.start(context, File(gamePath))
                 statusText = context.getString(R.string.cf_launcher_booting)
                 onLaunch(containerId)
@@ -1483,7 +1483,7 @@ internal fun fitScreenSize(baseSize: String, windowWidth: Int, windowHeight: Int
 }
 
 internal fun classicForeverMayApply(inspectionStatus: String, sessionActive: Boolean, processAlive: Boolean) =
-    sessionActive && processAlive && inspectionStatus in setOf("VALIDATED", "ALREADY_PATCHED")
+    sessionActive && processAlive && inspectionStatus == "VALIDATED"
 internal fun classicForeverStartupBudgetExpired(startedAtNanos: Long, nowNanos: Long) =
     nowNanos - startedAtNanos >= CLASSIC_FOREVER_STARTUP_BUDGET_NANOS
 
@@ -1492,37 +1492,19 @@ internal const val CLASSIC_FOREVER_STARTUP_BUDGET_NANOS = 10 * 60_000_000_000L
 private object ForeverPatchWorker {
     private class Session {
         val cancelled = java.util.concurrent.atomic.AtomicBoolean()
-        val scanActivation = ClassicForeverScanActivation()
-        val scanRequestedAtNanos = java.util.concurrent.atomic.AtomicLong()
-        @Volatile var processReady = false
-        @Volatile var processIdentity: Pair<Int, Long>? = null
+        val loginEvents = java.util.concurrent.LinkedBlockingQueue<ClassicForeverLoginSignal.Event>()
         var debugId: Long = 0L
         var eventHandler: ((Any) -> Unit)? = null
     }
     @Volatile private var active: Session? = null
     @Volatile private var worker: Thread? = null
 
-    @Synchronized fun requestScan(debugId: Long): Boolean {
-        val session = active ?: return false
-        if (session.debugId != debugId || session.cancelled.get()) return false
-        if (worker?.isAlive != true) return false
-        if (session.scanActivation.isRequested) return true
-        session.scanRequestedAtNanos.set(System.nanoTime())
-        return session.scanActivation.arm { ClassicForeverPatchDebug.recordScanRequested(debugId, session.scanRequestedAtNanos.get()) }
-    }
-
-    @Synchronized fun scanIsActive(debugId: Long): Boolean {
-        val session = active ?: return false
-        val phase = ClassicForeverPatchDebug.snapshots.value.phase
-        return session.debugId == debugId && session.scanActivation.isRequested && !session.cancelled.get() && worker?.isAlive == true &&
-            phase in setOf(ClassicForeverPatchDebug.Phase.SEARCHING, ClassicForeverPatchDebug.Phase.STORE_FOUND, ClassicForeverPatchDebug.Phase.APPLYING, ClassicForeverPatchDebug.Phase.PATCHED)
-    }
-
     @Synchronized fun stop() {
         val session = active
         if (session != null) {
             session.cancelled.set(true)
             unregisterEvents(session)
+            ClassicForeverReconnect.stop(session.debugId)
             ClassicForeverPatchDebug.end(session.debugId)
         } else {
             ClassicForeverPatchDebug.reset()
@@ -1537,11 +1519,14 @@ private object ForeverPatchWorker {
         val session = Session()
         session.debugId = ClassicForeverPatchDebug.begin()
         active = session
+        ClassicForeverReconnect.start(context, root, session.debugId)
         val loginSignal = ClassicForeverLoginSignal(
             File(root, "$FLAVOR_DIR/Logs/Connection.log"),
             onEvent = { event ->
                 if (active === session && !session.cancelled.get()) {
                     ClassicForeverPatchDebug.recordConnectionEvent(session.debugId, event)
+                    ClassicForeverReconnect.onLoginEvent(session.debugId, event)
+                    if (event.kind == ClassicForeverLoginSignal.Kind.PRIVATE_GLUE) session.loginEvents.offer(event)
                     Timber.i(
                         "ClassicForever login event=%s attempt=%d code=%s eventMillis=%d readMillis=%d readNanos=%d",
                         event.kind.name, event.attempt, event.code?.toString() ?: "none",
@@ -1566,13 +1551,10 @@ private object ForeverPatchWorker {
             val loginObserver = Thread({
                 while (active === session && !session.cancelled.get()) {
                     loginSignal.poll()
-                    try { Thread.sleep(1_000) } catch (_: InterruptedException) { return@Thread }
+                    try { Thread.sleep(200) } catch (_: InterruptedException) { return@Thread }
                 }
             }, "ClassicForeverLoginDiagnostics").apply { isDaemon = true; start() }
-            var target: Pair<Int, Long>? = null
-            var patched = false
             var lastNativeState: String? = null
-            var scanAttempt = 0
             fun report(message: String, phase: ClassicForeverPatchDebug.Phase = ClassicForeverPatchDebug.Phase.ERROR) {
                 if (session.cancelled.get() || active !== session) return
                 ClassicForeverPatchDebug.setPhase(session.debugId, phase)
@@ -1622,22 +1604,30 @@ private object ForeverPatchWorker {
                     )
                 }
             }
-            try {
-                session.scanActivation.awaitWake(Long.MAX_VALUE)
-                if (active === session && !session.cancelled.get()) Timber.i("ClassicForever process discovery and memory scanning started")
-                while (active === session && !session.cancelled.get()) {
-                    if (target != null && !isSameProcessAlive(target!!.first, target!!.second)) {
-                        if (!patched) report(context.getString(R.string.cf_launcher_patch_process_exit))
-                        return@Thread
+            val blockedProcesses = mutableSetOf<Pair<Int, Long>>()
+            var lastPatchVerificationNanos: Long? = null
+            fun sessionRunning() = active === session && !session.cancelled.get()
+            fun attemptRunning() = sessionRunning() && session.loginEvents.isEmpty()
+            fun patchVerified(status: String) {
+                lastPatchVerificationNanos = System.nanoTime()
+                report(context.getString(R.string.cf_launcher_patch_verified, status), ClassicForeverPatchDebug.Phase.PATCHED)
+            }
+            fun checkAttempt(started: Long) {
+                var target: Pair<Int, Long>? = null
+                var scanAttempt = 0
+                while (attemptRunning()) {
+                    if (target != null && !isSameProcessAlive(target.first, target.second)) {
+                        report(context.getString(R.string.cf_launcher_patch_process_exit))
+                        return
                     }
-                    if (!patched && classicForeverStartupBudgetExpired(session.scanRequestedAtNanos.get(), System.nanoTime())) {
+                    if (classicForeverStartupBudgetExpired(started, System.nanoTime())) {
                         report(context.getString(R.string.cf_launcher_patch_timeout))
-                        return@Thread
+                        return
                     }
                     val identity = target
                     if (identity == null) {
                         val attempt = ++scanAttempt
-                        val elapsed = (System.nanoTime() - session.scanRequestedAtNanos.get()).coerceAtLeast(0L) / 1_000_000L
+                        val elapsed = (System.nanoTime() - started).coerceAtLeast(0L) / 1_000_000L
                         val scanText = context.getString(R.string.cf_launcher_scan_start, attempt, elapsed)
                         ClassicForeverPatchDebug.add(session.debugId, scanText)
                         Timber.i("ClassicForever %s", scanText)
@@ -1649,79 +1639,119 @@ private object ForeverPatchWorker {
                             "INCOMPLETE" -> Unit
                             "NOT_FOUND" -> {
                                 if (found.has("errorKind")) {
-                                    report(context.getString(R.string.cf_launcher_patch_discovery_rejected)); return@Thread
+                                    report(context.getString(R.string.cf_launcher_patch_discovery_rejected))
+                                    return
                                 }
                             }
                             "VALIDATED" -> {
                                 val candidates = found.optJSONArray("candidates")
                                 if (candidates?.length() == 1) {
                                     val c = candidates.getJSONObject(0)
-                                    val pid = c.optInt("pid"); val ticks = c.optLong("startTicks")
+                                    val pid = c.optInt("pid")
+                                    val ticks = c.optLong("startTicks")
                                     if (pid > 0 && ticks > 0) {
-                                         target = pid to ticks
-                                         session.processIdentity = target
-                                          session.processReady = true
-                                          ClassicForeverPatchDebug.setScanReady(session.debugId)
-                                          ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.SEARCHING)
-                                          ClassicForeverPatchDebug.add(session.debugId, context.getString(R.string.cf_launcher_process_found))
-                                         continue
-                                     }
+                                        target = pid to ticks
+                                        ClassicForeverPatchDebug.setScanReady(session.debugId)
+                                        ClassicForeverPatchDebug.add(session.debugId, context.getString(R.string.cf_launcher_process_found))
+                                        continue
+                                    }
                                 }
                             }
-                            else -> { report(context.getString(R.string.cf_launcher_patch_discovery_failed)); return@Thread }
+                            else -> { report(context.getString(R.string.cf_launcher_patch_discovery_failed)); return }
                         }
                     } else {
                         val (pid, ticks) = identity
                         val applyAttempt = ++scanAttempt
-                        val applyElapsed = (System.nanoTime() - session.scanRequestedAtNanos.get()).coerceAtLeast(0L) / 1_000_000L
+                        val applyElapsed = (System.nanoTime() - started).coerceAtLeast(0L) / 1_000_000L
                         val applyStart = context.getString(R.string.cf_launcher_apply_start, applyAttempt, applyElapsed)
                         ClassicForeverPatchDebug.add(session.debugId, applyStart)
                         Timber.i("Classic Forever %s", applyStart)
-                        if (!patched && classicForeverStartupBudgetExpired(session.scanRequestedAtNanos.get(), System.nanoTime())) {
-                            report(context.getString(R.string.cf_launcher_patch_inspect_timeout))
-                            return@Thread
+                        if (!attemptRunning() || !isSameProcessAlive(pid, ticks)) return
+                        val inspected = nativeOperation(ClassicForeverPatchDebug.Operation.INSPECT) {
+                            com.wowforever.launcher.ForeverPatchBridge.inspectOwnedGame(pid, ticks, exe, contract, false)
                         }
-                        if (!patched) ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.APPLYING)
-                        if (active !== session || session.cancelled.get() || !isSameProcessAlive(pid, ticks)) return@Thread
-                        val applied = nativeOperation(ClassicForeverPatchDebug.Operation.APPLY) {
-                            com.wowforever.launcher.ForeverPatchBridge.inspectOwnedGame(pid, ticks, exe, contract, true)
-                        }
-                        logNativeResult("apply", applied)
-                        val appliedStatus = applied.optString("status", "ERROR").takeIf { it in setOf("PATCHED", "ALREADY_PATCHED", "NOT_FOUND", "INCOMPLETE", "REJECTED", "ERROR") } ?: "UNKNOWN"
-                        val writeAttempted = applied.optInt("writeAttempts", 0) > 0 ||
-                            applied.optLong("bytesWritten", 0L) > 0L ||
-                            applied.optInt("possiblePartialWrites", 0) > 0 ||
-                            applied.optBoolean("mutationUnknown", false)
-                        if (appliedStatus in setOf("NOT_FOUND", "INCOMPLETE") && !writeAttempted) {
-                            // Read-only misses and incomplete scans are retried on the next cycle.
-                            if (patched) {
-                                report(context.getString(R.string.cf_launcher_patch_not_verified, appliedStatus), ClassicForeverPatchDebug.Phase.SEARCHING)
-                            } else {
-                                ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.SEARCHING)
+                        logNativeResult("inspect", inspected)
+                        val inspectedStatus = inspected.optString("status", "ERROR").takeIf { it in setOf("VALIDATED", "PATCHED", "ALREADY_PATCHED", "NOT_FOUND", "INCOMPLETE", "REJECTED", "ERROR") } ?: "UNKNOWN"
+                        if (inspectedStatus in setOf("PATCHED", "ALREADY_PATCHED")) {
+                            if (sessionRunning() && isSameProcessAlive(pid, ticks)) {
+                                patchVerified(inspectedStatus)
                             }
-                        } else if (appliedStatus !in setOf("PATCHED", "ALREADY_PATCHED")) {
-                            report(context.getString(R.string.cf_launcher_patch_failed, appliedStatus)); return@Thread
-                        } else {
-                            if (active !== session || session.cancelled.get() || !isSameProcessAlive(pid, ticks)) return@Thread
-                            val firstVerifiedPatch = !patched
-                            patched = true
-                            if (firstVerifiedPatch) report(context.getString(R.string.cf_launcher_patch_verified, appliedStatus), ClassicForeverPatchDebug.Phase.PATCHED)
-                            else ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.PATCHED)
+                            return
+                        } else if (inspectedStatus in setOf("NOT_FOUND", "INCOMPLETE")) {
+                            ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.SEARCHING)
+                        } else if (inspectedStatus != "VALIDATED") {
+                            report(context.getString(R.string.cf_launcher_patch_failed, inspectedStatus))
+                            return
+                        }
+                        if (inspectedStatus == "VALIDATED") {
+                            if (identity in blockedProcesses) {
+                                report(context.getString(R.string.cf_launcher_patch_failed, "PREVIOUS_APPLY_FAILED"))
+                                return
+                            }
+                            if (classicForeverStartupBudgetExpired(started, System.nanoTime())) {
+                                report(context.getString(R.string.cf_launcher_patch_inspect_timeout))
+                                return
+                            }
+                            if (!classicForeverMayApply(inspectedStatus, attemptRunning(), isSameProcessAlive(pid, ticks))) return
+                            ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.APPLYING)
+                            val applied = try {
+                                nativeOperation(ClassicForeverPatchDebug.Operation.APPLY) {
+                                    com.wowforever.launcher.ForeverPatchBridge.inspectOwnedGame(pid, ticks, exe, contract, true)
+                                }
+                            } catch (e: Exception) {
+                                blockedProcesses.add(identity)
+                                throw e
+                            }
+                            logNativeResult("apply", applied)
+                            val appliedStatus = applied.optString("status", "ERROR").takeIf { it in setOf("PATCHED", "ALREADY_PATCHED", "NOT_FOUND", "INCOMPLETE", "REJECTED", "ERROR") } ?: "UNKNOWN"
+                            val writeAttempted = applied.optInt("writeAttempts", 0) > 0 || applied.optLong("bytesWritten", 0L) > 0L ||
+                                applied.optInt("possiblePartialWrites", 0) > 0 || applied.optBoolean("mutationUnknown", false)
+                            if (appliedStatus in setOf("PATCHED", "ALREADY_PATCHED")) {
+                                if (sessionRunning() && isSameProcessAlive(pid, ticks)) {
+                                    patchVerified(appliedStatus)
+                                }
+                                return
+                            }
+                            if (appliedStatus !in setOf("NOT_FOUND", "INCOMPLETE") || writeAttempted) {
+                                blockedProcesses.add(identity)
+                                report(context.getString(R.string.cf_launcher_patch_failed, appliedStatus))
+                                return
+                            }
+                            ClassicForeverPatchDebug.setPhase(session.debugId, ClassicForeverPatchDebug.Phase.SEARCHING)
                         }
                     }
-                    if (patched) Thread.sleep(5_000L)
-                    else Thread.sleep(500L)
+                    Thread.sleep(500L)
+                }
+            }
+            try {
+                var lastAttempt = 0
+                while (sessionRunning()) {
+                    var loginEvent = session.loginEvents.take()
+                    // A newer submission supersedes unresolved scans for an older login.
+                    while (true) loginEvent = session.loginEvents.poll() ?: break
+                    if (!sessionRunning()) break
+                    if (loginEvent.attempt <= lastAttempt) continue
+                    lastAttempt = loginEvent.attempt
+                    if (lastPatchVerificationNanos?.let { loginEvent.readMonotonicNanos - it <= 0L } == true) continue
+                    ClassicForeverPatchDebug.recordScanRequested(session.debugId, loginEvent.readMonotonicNanos)
+                    Timber.i("ClassicForever attempt=%d process discovery and memory scan started", loginEvent.attempt)
+                    try {
+                        checkAttempt(loginEvent.readMonotonicNanos)
+                    } catch (e: InterruptedException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.e("Classic Forever patch worker failed (%s)", e.javaClass.simpleName)
+                        ClassicForeverPatchDebug.add(session.debugId, context.getString(R.string.cf_launcher_patch_worker_error, e.javaClass.simpleName))
+                        report(context.getString(R.string.cf_launcher_patch_worker_failed))
+                    }
                 }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-            } catch (e: Exception) {
-                if (active === session && !session.cancelled.get()) { Timber.e("Classic Forever patch worker failed (%s)", e.javaClass.simpleName); ClassicForeverPatchDebug.add(session.debugId, context.getString(R.string.cf_launcher_patch_worker_error, e.javaClass.simpleName)); report(context.getString(R.string.cf_launcher_patch_worker_failed)) }
             } finally {
                 loginObserver.interrupt()
                 if (active === session && session.cancelled.get()) unregisterEvents(session)
             }
         }, "classic-forever-patch").also { it.isDaemon = true; it.start() }
-        requestScan(session.debugId)
     }
 
     @Synchronized private fun stopSession(session: Session) {
@@ -1740,25 +1770,6 @@ private object ForeverPatchWorker {
         val fields = stat.substring(stat.lastIndexOf(')') + 1).trim().split(Regex("\\s+"))
         fields.size > 19 && fields[19].toLongOrNull() == startTicks
     } catch (_: Exception) { false }
-}
-
-internal fun requestClassicForeverScan(sessionId: Long): Boolean = ForeverPatchWorker.requestScan(sessionId)
-internal fun classicForeverScanActive(sessionId: Long): Boolean = ForeverPatchWorker.scanIsActive(sessionId)
-
-/** One-shot scan request with a latched wake, so arming before or during worker wait cannot lose a notification. */
-internal class ClassicForeverScanActivation {
-    private val claimed = java.util.concurrent.atomic.AtomicBoolean()
-    private val wake = java.util.concurrent.CountDownLatch(1)
-    val isRequested: Boolean get() = wake.count == 0L
-
-    fun arm(onArmed: () -> Unit): Boolean {
-        if (!claimed.compareAndSet(false, true)) return false
-        onArmed()
-        wake.countDown()
-        return true
-    }
-
-    fun awaitWake(timeoutMillis: Long): Boolean = wake.await(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
 }
 
 @Composable
