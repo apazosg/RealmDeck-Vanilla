@@ -8,6 +8,7 @@ import app.gamenative.ui.screen.wow.WowClientDownloader.EXE_NAME
 import app.gamenative.ui.screen.wow.WowClientDownloader.FLAVOR_DIR
 import app.gamenative.ui.screen.wow.WowClientDownloader.LEGACY_FLAVOR_DIR
 import app.gamenative.ui.screen.wow.WowClientDownloader.TARGET_PRODUCT
+import app.gamenative.ui.screen.wow.assistant.AssistantSavedVariables
 import app.gamenative.ui.screen.wow.addons.ForeverAddons
 import com.winlator.container.Container
 import com.winlator.container.ContainerManager
@@ -38,6 +39,7 @@ internal fun Throwable.isPermissionDenied() =
 internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsProfile, screenSize: String, classicForever: Boolean = false, graphicsQuality: WowGraphicsQuality = WowGraphicsQuality.saved(context), onStatus: (String) -> Unit): String {
     val addonStore = ForeverAddons.Store(File(gameRoot, FLAVOR_DIR))
     if (addonStore.hasPendingTransaction()) addonStore.recover()
+    AssistantSavedVariables.recover(context, gameRoot, forceSnapshotCheck = true)
     BattleNetSignIn.removeLoginFileOrThrow(gameRoot)
     installBundledComponents(context, gpu, onStatus)
 

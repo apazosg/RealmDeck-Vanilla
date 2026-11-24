@@ -24,6 +24,9 @@ printf '\n%s\n' '=== JVM unit tests ==='
   --tests 'app.gamenative.ui.screen.wow.BattleNetSignInTest' \
   --tests 'app.gamenative.ui.screen.wow.WowClientDownloaderTest' \
   --tests 'app.gamenative.ui.screen.wow.WowGraphicsProfileTest' \
+  --tests 'app.gamenative.ui.screen.wow.assistant.AssistantBridgeLabTest' \
+  --tests 'app.gamenative.ui.screen.wow.assistant.AssistantActionMemoryTest' \
+  --tests 'app.gamenative.ui.screen.wow.assistant.AssistantActionContinuationTest' \
   --tests 'app.gamenative.utils.AppUpdaterTest'
 
 printf '\n%s\n' '=== Rust core tests ==='
@@ -31,3 +34,4 @@ cargo test --manifest-path native/forever-patcher/core/Cargo.toml --locked -- --
 
 printf '\n%s\n' '=== Backend typecheck and contract tests ==='
 (cd services/backend && npm run typecheck && npm test)
+node tools/assistant-lab/run.mjs --regression

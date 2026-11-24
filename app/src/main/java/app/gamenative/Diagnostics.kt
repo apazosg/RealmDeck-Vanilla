@@ -12,6 +12,8 @@ import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import app.gamenative.ui.screen.wow.WowClientDownloader
+import app.gamenative.ui.screen.wow.assistant.AssistantLogCollector
+import app.gamenative.ui.screen.wow.assistant.AssistantSavedVariables
 import java.io.File
 import java.time.Instant
 import java.util.UUID
@@ -96,6 +98,8 @@ internal object Diagnostics {
     private var nextSampleNs = 0L // guarded by idLock
     private var closeSampleTask: ScheduledFuture<*>? = null
     private var startSampleTask: ScheduledFuture<*>? = null
+    private var assistantSavedVariablesTask: ScheduledFuture<*>? = null
+    private var assistantLogTask: ScheduledFuture<*>? = null
     private val lastPerformanceSummary = AtomicReference(JSONObject())
 
     const val X11_PRESENT = 1
@@ -131,6 +135,18 @@ internal object Diagnostics {
             samplingForeground = PluviaApp.isActivityInForeground
             nextSampleNs = 0L
             performanceEnabled.set(false)
+            AssistantLogCollector.start(root)
+            assistantLogTask = performanceTimer.scheduleWithFixedDelay({
+                if (gameSessionId == session) {
+                    AssistantLogCollector.poll(context.applicationContext)
+                }
+            }, 1, 1, TimeUnit.SECONDS)
+            assistantSavedVariablesTask = performanceTimer.scheduleWithFixedDelay({
+                if (gameSessionId == session) {
+                    runCatching { AssistantSavedVariables.recover(context.applicationContext, root) }
+                    runCatching { AssistantLogCollector.inventory(context.applicationContext, root) }
+                }
+            }, 5, 5, TimeUnit.SECONDS)
         }
         hashDriverIdentity(context.applicationContext, driver, session)
     }
@@ -205,6 +221,18 @@ internal object Diagnostics {
     fun endGameSession() {
         synchronized(idLock) {
             val id = gameSessionId ?: return
+            assistantSavedVariablesTask?.cancel(false)
+            assistantSavedVariablesTask = null
+            val root = activeGameRoot
+            assistantLogTask?.cancel(false)
+            assistantLogTask = null
+            if (root != null) appContext?.let { context ->
+                runCatching { AssistantLogCollector.stop(context) }
+            }
+            if (root != null) appContext?.let { context ->
+                runCatching { AssistantSavedVariables.recover(context, File(root), forceSnapshotCheck = true) }
+                runCatching { AssistantLogCollector.inventory(context, File(root), force = true) }
+            }
             samplingForeground = false
             closePerformanceSampleLocked(upload = true)
             cancelPerformanceTasksLocked()
@@ -516,6 +544,69 @@ internal object Diagnostics {
         }
     }
 
+    internal fun queueRealmDeckSavedVariables(context: Context, content: ByteArray, sha256: String): Boolean = runCatching {
+        val app = context.applicationContext
+        val chunkSize = 512 * 1024
+        val chunkCount = ((content.size + chunkSize - 1) / chunkSize).coerceAtLeast(1)
+        val installationId = synchronized(idLock) {
+            val prefs = app.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
+            prefs.getString("installationId", null) ?: UUID.randomUUID().toString().also {
+                check(prefs.edit().putString("installationId", it).commit())
+            }
+        }
+        val packageInfo = app.packageManager.getPackageInfo(app.packageName, 0)
+        val session = sessionId()
+        val directory = File(app.filesDir, "diagnostics").apply { mkdirs() }
+        val reports = (0 until chunkCount).map { part ->
+            val start = part * chunkSize
+            val end = minOf(content.size, start + chunkSize)
+            val reportId = UUID.randomUUID().toString()
+            val data = JSONObject()
+                .put("file", "RealmDeckBridge.lua")
+                .put("encoding", "base64")
+                .put("sha256", sha256)
+                .put("part", part + 1)
+                .put("parts", chunkCount)
+                .put("content", android.util.Base64.encodeToString(content.copyOfRange(start, end), android.util.Base64.NO_WRAP))
+            val body = JSONObject()
+                .put("schemaVersion", 1)
+                .put("reportId", reportId)
+                .put("installationId", installationId)
+                .put("sessionId", session)
+                .put("occurredAt", Instant.now().toString())
+                .put("source", "assistant")
+                .put("error", JSONObject().put("code", "assistant.trace").put("message", "RealmDeckBridge SavedVariables snapshot"))
+                .put("context", JSONObject().put("app", app.packageName).put("build", packageInfo.versionName ?: "unknown")
+                    .put("device", JSONObject().put("manufacturer", Build.MANUFACTURER).put("brand", Build.BRAND)
+                        .put("model", Build.MODEL).put("device", Build.DEVICE).put("androidVersion", Build.VERSION.RELEASE)
+                        .put("sdkInt", Build.VERSION.SDK_INT)).put("game", JSONObject()))
+                .put("events", JSONArray())
+                .put("performanceSummary", performanceSummary())
+                .put("attachments", JSONObject())
+                .put("assistant", JSONObject().put("v", 1).put("requestId", UUID.randomUUID().toString())
+                    .put("attemptId", UUID.randomUUID().toString()).put("events", JSONArray().put(JSONObject()
+                        .put("seq", 1).put("elapsedMs", 0).put("origin", "android").put("stage", "saved_variables")
+                        .put("status", "snapshot").put("data", data))))
+            val bytes = body.toString().toByteArray(Charsets.UTF_8)
+            check(bytes.size <= MAX_REPORT_BYTES)
+            reportId to bytes
+        }
+        synchronized(queueLock) {
+            val queuedBytes = directory.listFiles()?.filter { it.isFile && it.extension == "json" }?.sumOf { it.length() } ?: 0L
+            check(queuedBytes + reports.sumOf { it.second.size.toLong() } <= MAX_QUEUE_BYTES)
+            val temporaries = reports.map { (id, bytes) -> File(directory, "$id.tmp").apply { writeBytes(bytes) } }
+            val destinations = reports.map { (id, _) -> File(directory, "$id.json") }
+            if (!temporaries.indices.all { temporaries[it].renameTo(destinations[it]) }) {
+                temporaries.forEach(File::delete)
+                destinations.forEach(File::delete)
+                error("Unable to queue SavedVariables snapshot")
+            }
+            pruneLocked(directory, System.currentTimeMillis(), MAX_QUEUE_BYTES)
+        }
+        schedule(app)
+        true
+    }.getOrDefault(false)
+
     @JvmStatic fun captureGraphicsLog(line: String) {
         val trimmed = line.trim().take(MAX_GRAPHICS_MESSAGE_CHARS)
         val lower = trimmed.lowercase()
@@ -627,7 +718,32 @@ internal object Diagnostics {
             .put("events", JSONArray(if (source == "assistant") emptyList<String>() else events.take(32).map { redact(it).take(500) }))
             .put("performanceSummary", performanceSummary())
             .put("attachments", attachments)
-        assistant?.let { body.put("assistant", it) }
+        assistant?.let {
+            body.put("assistant", it)
+            val metadata = body.getJSONObject("context")
+            // Runs on the diagnostic writer. Hash the installed APK once per update, not per event.
+            runCatching {
+                val prefs = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
+                val key = "${packageInfo.lastUpdateTime}:${context.applicationInfo.sourceDir}"
+                val sha = prefs.getString("apkSha256", null)?.takeIf { prefs.getString("apkKey", null) == key }
+                    ?: fileSha256(File(context.applicationInfo.sourceDir)).also { hash ->
+                        prefs.edit().putString("apkKey", key).putString("apkSha256", hash).apply()
+                    }
+                metadata.put("apkSha256", sha)
+            }
+            if (it.optJSONArray("events")?.optJSONObject(0)?.optString("stage") == "attempt") {
+                snapshot.gameRoot?.let { root -> runCatching {
+                    val flavor = File(root, WowClientDownloader.FLAVOR_DIR)
+                    val lua = File(flavor, "Interface/AddOns/RealmDeckBridge/WoWForeverAssistantBridge.lua")
+                    metadata.put("realmDeckBridgeOnDisk", lua.isFile)
+                    if (lua.isFile) metadata.put("realmDeckBridgeLuaSha256", fileSha256(lua))
+                    val lastSave = File(flavor, "WTF/Account").listFiles()?.maxOfOrNull { account ->
+                        File(account, "SavedVariables/RealmDeckBridge.lua").lastModified()
+                    } ?: 0L
+                    metadata.put("realmDeckBridgeLastSaveMs", lastSave)
+                } }
+            }
+        }
         var bytes = body.toString().toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_REPORT_BYTES) {
             for (key in listOf("appLog", "wineLog", "connectionLog", "stackTrace", "graphicsLog")) {
@@ -650,6 +766,19 @@ internal object Diagnostics {
             pruneLocked(directory, System.currentTimeMillis(), MAX_QUEUE_BYTES)
         }
         schedule(context)
+    }
+
+    private fun fileSha256(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered(65536).use { input ->
+            val chunk = ByteArray(65536)
+            while (true) {
+                val count = input.read(chunk)
+                if (count < 0) break
+                digest.update(chunk, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun addAttachment(target: JSONObject, name: String, value: String?) {

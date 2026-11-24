@@ -15,10 +15,7 @@ local function decodeHex(value)
   return table.concat(bytes)
 end
 
-local JSON_NULL = {}
-
 local function json(value)
-  if value == JSON_NULL then return "null" end
   local kind = type(value)
   if value == nil then return "null" end
   if kind == "boolean" then return value and "true" or "false" end
@@ -64,362 +61,6 @@ local function append(target, value)
   metadata.__jsonArrayLength = index
 end
 
-local function finite(value)
-  return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-end
-
-local function row(length, ...)
-  local values = { ... }
-  local result = array(length)
-  for index = 1, length do
-    local value = values[index]
-    if value == nil or type(value) == "number" and not finite(value) then result[index] = JSON_NULL
-    else result[index] = value end
-  end
-  return result
-end
-
-local recipeCache = {}
-
-local function characterContext()
-  local result = { v = 1, player = {}, location = {}, state = {}, unavailable = array(0) }
-  setmetatable(result, { __jsonObject = true })
-  setmetatable(result.player, { __jsonObject = true })
-  setmetatable(result.location, { __jsonObject = true })
-  setmetatable(result.state, { __jsonObject = true })
-  local unavailable = result.unavailable
-  local unavailableSet = {}
-  local function missing(name)
-    if not unavailableSet[name] then
-      unavailableSet[name] = true
-      append(unavailable, name)
-    end
-  end
-  local function pair(first, second) return row(2, first, second) end
-  local player = result.player
-  if UnitClass then
-    local name, file, id = UnitClass("player")
-    if name ~= nil or id ~= nil then player.class = pair(id, name) end
-  end
-  if not player.class or player.class[1] == JSON_NULL or player.class[2] == JSON_NULL then missing("player.class") end
-  if UnitRace then
-    local name, file, id = UnitRace("player")
-    if name ~= nil or id ~= nil then player.race = pair(id, name) end
-  end
-  if not player.race or player.race[1] == JSON_NULL or player.race[2] == JSON_NULL then missing("player.race") end
-  if UnitLevel then player.level = UnitLevel("player") end
-  if not finite(player.level) then player.level = nil; missing("player.level") end
-  if GetSpecialization and GetSpecializationInfo then
-    local spec = GetSpecialization()
-    if spec then
-      local id, name = GetSpecializationInfo(spec)
-      if name ~= nil or id ~= nil then player.spec = pair(id, name) end
-    end
-  elseif GetPrimaryTalentTree and GetTalentTreeInfo then
-    local tree = GetPrimaryTalentTree()
-    if tree then
-      local name, _, _, _, _, id = GetTalentTreeInfo(tree)
-      if name ~= nil or id ~= nil then player.spec = pair(id, name) end
-    end
-  end
-  if not player.spec or player.spec[1] == JSON_NULL or player.spec[2] == JSON_NULL then missing("player.spec") end
-
-  local location = result.location
-  local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-  if finite(map) then location.map = map else missing("location.map") end
-  if GetZoneText then location.zone = GetZoneText() end
-  if type(location.zone) ~= "string" then missing("location.zone") end
-  if GetSubZoneText then location.subzone = GetSubZoneText() end
-  if type(location.subzone) ~= "string" then missing("location.subzone") end
-  local position = map and C_Map and C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(map, "player")
-  if position and position.GetXY then
-    local x, y = position:GetXY()
-    if finite(x) and finite(y) then location.x, location.y = x * 100, y * 100 end
-  elseif GetPlayerMapPosition then
-    local x, y = GetPlayerMapPosition("player")
-    if finite(x) and finite(y) then location.x, location.y = x * 100, y * 100 end
-  end
-  if not finite(location.x) then missing("location.x") end
-  if not finite(location.y) then missing("location.y") end
-
-  local state = result.state
-  if UnitHealth or UnitHealthMax then state.health = pair(UnitHealth and UnitHealth("player"), UnitHealthMax and UnitHealthMax("player")) end
-  if not state.health or state.health[1] == JSON_NULL or state.health[2] == JSON_NULL then missing("state.health") end
-  if UnitPower or UnitPowerMax or UnitPowerType then
-    local powerType = UnitPowerType and UnitPowerType("player")
-    state.power = row(3, powerType, UnitPower and UnitPower("player", powerType), UnitPowerMax and UnitPowerMax("player", powerType))
-  end
-  if not state.power or state.power[1] == JSON_NULL or state.power[2] == JSON_NULL or state.power[3] == JSON_NULL then missing("state.power") end
-  if UnitAffectingCombat then state.combat = not not UnitAffectingCombat("player") end
-  if state.combat == nil then missing("state.combat") end
-  if IsInRaid and IsInGroup then
-    local inRaid, inGroup = IsInRaid(), IsInGroup()
-    if type(inRaid) == "boolean" and type(inGroup) == "boolean" then
-      local group = inRaid and "raid" or (inGroup and "party" or "solo")
-      local count
-      if group == "raid" then count = GetNumGroupMembers and GetNumGroupMembers()
-      elseif group == "party" then
-        local subgroup = GetNumSubgroupMembers and GetNumSubgroupMembers()
-        if finite(subgroup) then count = subgroup + 1 end
-      else count = 1 end
-      state.group = pair(group, count)
-      if not finite(count) then missing("state.group.count") end
-    else
-      state.group = row(2, nil, nil)
-      missing("state.group")
-    end
-  elseif GetNumRaidMembers and GetNumPartyMembers then
-    local raid, party = GetNumRaidMembers(), GetNumPartyMembers()
-    if finite(raid) and finite(party) then
-      state.group = row(2, raid > 0 and "raid" or (party > 0 and "party" or "solo"), raid > 0 and raid or (party > 0 and party + 1 or 1))
-    else
-      state.group = row(2, nil, nil)
-      missing("state.group")
-    end
-  end
-  if not state.group then missing("state.group") end
-
-  local professions, professionIds, professionNameIds = {}, {}, {}
-  setmetatable(professions, { __jsonArrayLength = 0 })
-  if GetProfessions and GetProfessionInfo then
-    local p1, p2, p3, p4, p5, p6 = GetProfessions()
-    for position = 1, 6 do
-      local index = ({ p1, p2, p3, p4, p5, p6 })[position]
-      if index then
-        local name, _, rank, maxRank, _, _, skillLineId = GetProfessionInfo(index)
-        local validId = finite(skillLineId) and skillLineId > 0
-        append(professions, row(4, validId and skillLineId or nil, name, rank, maxRank))
-        if validId then
-          professionIds[skillLineId] = true
-          if type(name) == "string" and name ~= "" then professionNameIds[name] = skillLineId end
-        else missing("professions.id:" .. tostring(index)) end
-        if type(name) ~= "string" or name == "" then missing("professions.name:" .. tostring(index)) end
-        if not finite(rank) or not finite(maxRank) then missing("professions.rank:" .. tostring(validId and skillLineId or index)) end
-      end
-    end
-    result.professions = professions
-  elseif GetNumSkillLines and GetSkillLineInfo then
-    local classified = false
-    for index = 1, GetNumSkillLines() do
-      local name, isHeader, _, rank, _, _, maxRank, abandonable, _, _, _, _, skillLineId = GetSkillLineInfo(index)
-      if not isHeader and (type(abandonable) == "boolean" or abandonable == 1) then
-        classified = true
-      end
-      if not isHeader and (abandonable == true or abandonable == 1) then
-        local validId = finite(skillLineId) and skillLineId > 0
-        append(professions, row(4, validId and skillLineId or nil, name, rank, maxRank))
-        if validId then
-          professionIds[skillLineId] = true
-          if type(name) == "string" and name ~= "" then professionNameIds[name] = skillLineId end
-        else missing("professions.id:" .. tostring(index)) end
-        if type(name) ~= "string" or name == "" then missing("professions.name:" .. tostring(index)) end
-        if not finite(rank) or not finite(maxRank) then missing("professions.rank:" .. tostring(validId and skillLineId or index)) end
-      end
-    end
-    result.professions = professions
-    if classified then missing("professions.partial") else result.professions = nil; missing("professions") end
-  else missing("professions") end
-  local function ownTradeWindow(skillLineId, isGuild, isNpc)
-    local linked
-    if C_TradeSkillUI and C_TradeSkillUI.IsTradeSkillLinked then linked = C_TradeSkillUI.IsTradeSkillLinked()
-    elseif IsTradeSkillLinked then linked = IsTradeSkillLinked() end
-    return linked == false and professionIds[skillLineId] and isGuild == false and isNpc == false
-  end
-  local completeRecipeLists = {}
-  local function recordRecipes(skillLineId, entries, partial)
-    recipeCache[skillLineId] = entries
-    completeRecipeLists[skillLineId] = not partial
-  end
-  local function readModernRecipes()
-    if not C_TradeSkillUI or not C_TradeSkillUI.GetTradeSkillLine or
-        not C_TradeSkillUI.GetAllRecipeIDs or not C_TradeSkillUI.GetRecipeInfo then return false end
-    local skillLineId = C_TradeSkillUI.GetTradeSkillLine()
-    if not skillLineId then return false end
-    local isGuild = C_TradeSkillUI.IsTradeSkillGuild and C_TradeSkillUI.IsTradeSkillGuild()
-    local isNpc = C_TradeSkillUI.IsNPCCrafting and C_TradeSkillUI.IsNPCCrafting()
-    if not ownTradeWindow(skillLineId, isGuild, isNpc) then
-      if professionIds[skillLineId] then missing("recipes.profession:" .. tostring(skillLineId)) end
-      return true
-    end
-    local entries = array(0)
-    local ids = C_TradeSkillUI.GetAllRecipeIDs()
-    if ids == nil then missing("recipes.profession:" .. tostring(skillLineId)); return true end
-    local partial = false
-    for _, recipeId in ipairs(ids) do
-      local info = C_TradeSkillUI.GetRecipeInfo(recipeId)
-      if info and info.learned == true then
-        append(entries, row(2, info.recipeID or recipeId, info.name))
-        if info.name == nil then missing("recipes.name:" .. tostring(recipeId)) end
-      elseif not info or info.learned == nil then
-        partial = true
-        missing("recipes.learned-status:" .. tostring(recipeId))
-      end
-    end
-    recordRecipes(skillLineId, entries, partial)
-    return true
-  end
-  local function readLegacyRecipes()
-    if not GetTradeSkillLine or not GetNumTradeSkills or not GetTradeSkillInfo then return false end
-    local professionName = GetTradeSkillLine()
-    local skillLineId = professionNameIds[professionName]
-    if not skillLineId then return false end
-    if not ownTradeWindow(skillLineId, false, false) then
-      if professionIds[skillLineId] then missing("recipes.profession:" .. tostring(skillLineId)) end
-      return true
-    end
-    local entries = array(0)
-    for index = 1, GetNumTradeSkills() do
-      local name, kind = GetTradeSkillInfo(index)
-      if name and kind ~= "header" and kind ~= "subheader" and kind ~= "not learned" and kind ~= "unlearned" then
-        local link = GetTradeSkillRecipeLink and GetTradeSkillRecipeLink(index)
-        local recipeId = link and tonumber(link:match("spell:(%d+)") or link:match("enchant:(%d+)"))
-        append(entries, row(2, recipeId, name))
-        if not recipeId then missing("recipes.id:" .. tostring(name)) end
-      end
-    end
-    recordRecipes(skillLineId, entries, true)
-    return true
-  end
-  local recipeApiAvailable = readModernRecipes() or readLegacyRecipes()
-  local recipes = array(0)
-  local knownRecipeLists = 0
-  for skillLineId in pairs(professionIds) do
-    local learned = recipeCache[skillLineId]
-    if learned then
-      append(recipes, row(2, skillLineId, learned))
-      if not completeRecipeLists[skillLineId] then missing("recipes.profession:" .. tostring(skillLineId)) end
-      knownRecipeLists = knownRecipeLists + 1
-    else
-      missing("recipes.profession:" .. tostring(skillLineId))
-    end
-  end
-  if knownRecipeLists > 0 then result.recipes = recipes end
-  if not recipeApiAvailable and next(professionIds) == nil then missing("recipes") end
-
-  local quests = array(0)
-  if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
-    for index = 1, C_QuestLog.GetNumQuestLogEntries() do
-      local info = C_QuestLog.GetInfo(index)
-      if info and info.questID and not info.isHeader then
-        if info.title == nil then missing("quests.title:" .. tostring(info.questID)) end
-        if info.level == nil then missing("quests.level:" .. tostring(info.questID)) end
-        local objectives = JSON_NULL
-        if C_QuestLog.GetQuestObjectives then
-          local objectiveList = C_QuestLog.GetQuestObjectives(info.questID)
-          if objectiveList ~= nil then
-            objectives = array(0)
-            for _, objective in ipairs(objectiveList) do
-              append(objectives, row(4, objective.text, objective.numFulfilled, objective.numRequired, objective.finished))
-            end
-          else missing("quests.objectives:" .. tostring(info.questID)) end
-        else missing("quests.objectives") end
-        append(quests, row(4, info.questID, info.title, info.level, objectives))
-      elseif info == nil or not info.isHeader then missing("quests.entry:" .. tostring(index)) end
-    end
-    result.quests = quests
-  elseif GetNumQuestLogEntries and GetQuestLogTitle then
-    for index = 1, GetNumQuestLogEntries() do
-      local title, level, _, isHeader, _, _, _, questId = GetQuestLogTitle(index)
-      if title and not isHeader then
-        if level == nil then missing("quests.level:" .. tostring(questId or index)) end
-        local objectives = JSON_NULL
-        if GetNumQuestLeaderBoards and GetQuestLogLeaderBoard then
-          local objectiveCount = GetNumQuestLeaderBoards(index)
-          if finite(objectiveCount) then
-            objectives = array(0)
-            for objective = 1, objectiveCount do
-              local text, _, finished = GetQuestLogLeaderBoard(objective, index)
-              append(objectives, row(4, text, nil, nil, finished))
-              if text == nil then missing("quests.objectives:" .. tostring(questId or index)) end
-            end
-          else missing("quests.objectives:" .. tostring(questId or index)) end
-        else missing("quests.objectives") end
-        append(quests, row(4, questId, title, level, objectives))
-      elseif not isHeader then missing("quests.entry:" .. tostring(index)) end
-    end
-    result.quests = quests
-  else missing("quests") end
-
-  local equipment, itemNames, itemIds = array(0), array(0), {}
-  local function addItem(id)
-    if id and not itemIds[id] then
-      itemIds[id] = true
-      local name = GetItemInfo and GetItemInfo(id)
-      if name then append(itemNames, row(2, id, name)) else missing("items.name:" .. tostring(id)) end
-    end
-  end
-  if GetInventoryItemID then
-    for slot = 1, 19 do
-      local id = GetInventoryItemID("player", slot)
-      if id then
-        local link = GetInventoryItemLink and GetInventoryItemLink("player", slot)
-        local itemLevel = GetDetailedItemLevelInfo and link and GetDetailedItemLevelInfo(link)
-        if not finite(itemLevel) and GetItemInfo then local _, _, _, level = GetItemInfo(id); itemLevel = level end
-        append(equipment, row(3, slot, id, finite(itemLevel) and itemLevel or nil))
-        if not finite(itemLevel) then missing("equipment.itemLevel:" .. tostring(slot)) end
-        addItem(id)
-      end
-    end
-    result.equipment = equipment
-  else missing("equipment") end
-  local bags, totals, unknownCounts = array(0), {}, {}
-  local maxBag = NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS
-  local getBagSlots = C_Container and C_Container.GetContainerNumSlots or GetContainerNumSlots
-  local getBagInfo = C_Container and C_Container.GetContainerItemInfo
-  local getBagId = GetContainerItemID
-  if maxBag ~= nil and getBagSlots and (getBagInfo or getBagId) then
-    local completeBags = true
-    for bag = 0, maxBag do
-      local slots = getBagSlots(bag)
-      if not finite(slots) then
-        completeBags = false
-        missing("bags.slots:" .. tostring(bag))
-      else
-      for slot = 1, slots do
-        local id, count
-        if C_Container and C_Container.GetContainerItemInfo then
-          local info = C_Container.GetContainerItemInfo(bag, slot)
-          if info then id, count = info.itemID, info.stackCount end
-        elseif GetContainerItemID then
-          id = GetContainerItemID(bag, slot)
-          if id and GetContainerItemInfo then local _, itemCount = GetContainerItemInfo(bag, slot); count = itemCount end
-        end
-        if id then
-          if finite(count) then totals[id] = (totals[id] or 0) + count
-          else unknownCounts[id] = true; missing("bags.count:" .. tostring(id)) end
-        end
-      end
-      end
-    end
-    for id, count in pairs(totals) do
-      local total = count
-      if unknownCounts[id] then total = nil end
-      append(bags, row(2, id, total))
-      addItem(id)
-    end
-    for id in pairs(unknownCounts) do
-      if totals[id] == nil then append(bags, row(2, id, nil)); addItem(id) end
-    end
-    table.sort(bags, function(a, b) return a[1] < b[1] end)
-    if completeBags then result.bags = bags else missing("bags") end
-  else missing("bags") end
-  table.sort(itemNames, function(a, b) return a[1] < b[1] end)
-  result.items = itemNames
-  return json(result)
-end
-
-local function splitContext(value)
-  local fields = {}
-  for index = 1, 4 do
-    local separator = value:find("|", 1, true)
-    if not separator then fields[#fields + 1] = value; return fields end
-    fields[#fields + 1] = value:sub(1, separator - 1)
-    value = value:sub(separator + 1)
-  end
-  fields[#fields + 1] = value
-  return fields
-end
-
 local frame = CreateFrame("Frame")
 local edit = CreateFrame("EditBox", "WoWForeverAssistantBridgeEditBox", UIParent, "ChatFrameEditBoxTemplate")
 edit:SetSize(1, 1)
@@ -433,6 +74,17 @@ edit:EnableKeyboard(true)
 edit:SetAttribute("chatType", "SAY")
 edit:SetAttribute("stickyType", "SAY")
 edit:Hide()
+local hexEdit = CreateFrame("EditBox", "WoWForeverAssistantBridgeHexEditBox", UIParent, "ChatFrameEditBoxTemplate")
+hexEdit:SetSize(1, 1)
+hexEdit:SetPoint("CENTER")
+hexEdit:SetAutoFocus(false)
+hexEdit:SetMultiLine(false)
+hexEdit:SetMaxLetters(0)
+hexEdit:SetMaxBytes(0)
+hexEdit:SetAlpha(0)
+hexEdit:EnableKeyboard(true)
+hexEdit:Hide()
+local hexInput, hexActive, hexRequest = "", false, false
 local focusSerial = 0
 local trace
 local function safeTrace(stage, status, data)
@@ -444,6 +96,9 @@ local function releaseFocus()
   safeTrace("focus", "cleared")
 end
 local function focusTransport()
+  hexActive, hexRequest = false, false
+  hexEdit:ClearFocus()
+  hexEdit:Hide()
   safeTrace("focus", "binding_activated")
   edit:Show()
   edit:SetFocus()
@@ -456,26 +111,167 @@ local function focusTransport()
     end
   end)
 end
+local function focusHexTransport()
+  hexInput, hexActive, hexRequest = "", true, false
+  edit:ClearFocus()
+  edit:Hide()
+  hexEdit:SetText("")
+  hexEdit:Show()
+  hexEdit:SetFocus()
+end
 local focusButton = CreateFrame("Button", "WoWForeverAssistantBridgeFocusButton", UIParent, "SecureActionButtonTemplate")
 focusButton:RegisterForClicks("AnyDown")
 focusButton:SetScript("OnClick", focusTransport)
 if SetOverrideBindingClick then
   SetOverrideBindingClick(frame, true, "CTRL-F12", "WoWForeverAssistantBridgeFocusButton")
 end
+local hexFocusButton = CreateFrame("Button", "WoWForeverAssistantBridgeHexFocusButton", UIParent, "SecureActionButtonTemplate")
+hexFocusButton:RegisterForClicks("AnyDown")
+hexFocusButton:SetScript("OnClick", focusHexTransport)
+if SetOverrideBindingClick then
+  SetOverrideBindingClick(frame, true, "CTRL-F11", "WoWForeverAssistantBridgeHexFocusButton")
+end
 
-local requestId, nonce, phase
+local latencySession = string.format("%08x-%08x", math.floor((GetTime and GetTime() or 0) * 1000), math.random(0, 0x7fffffff))
+if C_Log and C_Log.LogMessage then
+  pcall(C_Log.LogMessage, "REALMDECK_LATENCY_V1 boot|" .. latencySession)
+end
+
+WoWForeverAssistantBridgeDB = WoWForeverAssistantBridgeDB or {}
+
+local requestId, nonce, phase, acknowledgedStatus
 local generation = 0
 local results = {}
 local pending
 local processingCommand = false
 local traceEvents, traceSequence, traceStarted = array(0), 0, 0
 
+-- Transient UI texture marker: nonce prefix plus cumulative protocol-stage bits.
+local markerStages, markerNonce, markerCells = 0, nil, {}
+local terminalCodes = { ok = 1, tomtom_missing = 2, invalid_waypoint = 3, api_error = 4,
+  invalid_chat = 5, chat_error = 6, chat_uncertain = 7, chat_timeout = 8,
+  command_error = 9, command_uncertain = 10, duplicate_mismatch = 11,
+  dispatch_error = 12, invalid_command = 13 }
+local marker = CreateFrame("Frame", nil, UIParent)
+marker:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+marker:SetSize(UIParent:GetWidth() * 0.42, UIParent:GetHeight() * 0.025)
+for i = 1, 56 do
+  local cell = marker:CreateTexture(nil, "OVERLAY")
+  cell:SetPoint("LEFT", marker, "LEFT", (i - 1) * marker:GetWidth() / 56, 0)
+  cell:SetSize(marker:GetWidth() / 56, marker:GetHeight())
+  markerCells[i] = cell
+end
+marker:Hide()
+
+local function publishMarker(stage)
+  if stage then markerStages = markerStages + (markerStages % (stage * 2) < stage and stage or 0) end
+  if not markerNonce then return end
+  local bytes = { 0xD3 }
+  for shift = 3, 0, -1 do bytes[#bytes + 1] = math.floor(markerNonce / (256 ^ shift)) % 256 end
+  bytes[#bytes + 1] = markerStages
+  local checksum = 0x5A
+  for i = 1, #bytes do
+    local a, b, xor = checksum, bytes[i], 0
+    for j = 0, 7 do
+      if a % 2 ~= b % 2 then xor = xor + 2 ^ j end
+      a, b = math.floor(a / 2), math.floor(b / 2)
+    end
+    checksum = xor
+  end
+  bytes[#bytes + 1] = checksum
+  local index = 1
+  for i = 1, #bytes do
+    for shift = 7, 0, -1 do
+      local on = math.floor(bytes[i] / (2 ^ shift)) % 2 == 1
+      markerCells[index]:SetColorTexture(on and 1 or 0, on and 1 or 0, on and 1 or 0, 1)
+      index = index + 1
+    end
+  end
+  marker:Show()
+end
+
+local function publishTerminal(status)
+  local code = terminalCodes[status] or terminalCodes.dispatch_error
+  markerStages = math.floor(markerStages / 16) * 16 + markerStages % 16
+  local bytes = { 0xD3 }
+  for shift = 3, 0, -1 do bytes[#bytes + 1] = math.floor(markerNonce / (256 ^ shift)) % 256 end
+  bytes[#bytes + 1] = code * 16 + markerStages % 16
+  local checksum = 0x5A
+  for i = 1, #bytes do
+    local a, b, xor = checksum, bytes[i], 0
+    for j = 0, 7 do
+      if a % 2 ~= b % 2 then xor = xor + 2 ^ j end
+      a, b = math.floor(a / 2), math.floor(b / 2)
+    end
+    checksum = xor
+  end
+  bytes[#bytes + 1] = checksum
+  local index = 1
+  for i = 1, #bytes do
+    for shift = 7, 0, -1 do
+      local on = math.floor(bytes[i] / (2 ^ shift)) % 2 == 1
+      markerCells[index]:SetColorTexture(on and 1 or 0, on and 1 or 0, on and 1 or 0, 1)
+      index = index + 1
+    end
+  end
+  marker:Show()
+end
+
+local function markerForAttempt(value)
+  local prefix = value and value:match("^([%x][%x][%x][%x][%x][%x][%x][%x])")
+  markerNonce = prefix and tonumber(prefix, 16) or nil
+  markerStages = 0
+  publishMarker(1)
+  local shown = markerNonce
+  C_Timer.After(8, function() if markerNonce == shown then marker:Hide() end end)
+end
+
+local function emitTrace(targetId, targetNonce, event)
+  if not targetId or not targetNonce or not C_Log or not C_Log.LogMessage then return end
+  local ok, line = pcall(json, { v = 1, requestId = targetId, nonce = targetNonce, event = event })
+  if ok and type(line) == "string" then
+    pcall(C_Log.LogMessage, "REALMDECK_TRACE_V1 " .. line)
+  end
+end
+
+local function uuidTokens(text)
+  local tokens = {}
+  for value in text:gmatch("[%x][%x][%x][%x][%x][%x][%x][%x]%-[%x][%x][%x][%x]%-[%x][%x][%x][%x]%-[%x][%x][%x][%x]%-[%x][%x][%x][%x][%x][%x][%x][%x][%x][%x][%x][%x]") do
+    tokens[#tokens + 1] = value
+  end
+  return tokens
+end
+
+local function traceStartInput(text, status, reason)
+  local ids = uuidTokens(text)
+  if #ids < 2 then return end
+  traceSequence = traceSequence + 1
+  emitTrace(ids[1], ids[2], {
+    seq = traceSequence, elapsedMs = 0, stage = "transport_parse", status = status,
+    data = { phase = "start", reason = reason, byteCount = #text,
+      separatorCount = select(2, text:gsub("|", "")), uuidCount = #ids },
+  })
+end
+
+local function recordReceipt(field)
+  if not requestId or not nonce then return end
+  local key = requestId .. "|" .. nonce
+  local receipt = WoWForeverAssistantBridgeDB[key]
+  if type(receipt) ~= "table" then
+    receipt = { requestId = requestId, nonce = nonce }
+    WoWForeverAssistantBridgeDB[key] = receipt
+  end
+  receipt[field] = true
+end
+
 trace = function(stage, status, data)
   pcall(function()
     traceSequence = traceSequence + 1
-    append(traceEvents, { seq = traceSequence,
+    local event = { seq = traceSequence,
       elapsedMs = math.max(0, math.floor(((GetTime and GetTime() or traceStarted) - traceStarted) * 1000)),
-      stage = stage, status = status, data = data })
+      stage = stage, status = status, data = data }
+    append(traceEvents, event)
+    emitTrace(requestId, nonce, event)
   end)
 end
 
@@ -513,6 +309,13 @@ end
 local function closeTransport()
   generation = generation + 1
   requestId, nonce, phase = nil, nil, nil
+  acknowledgedStatus = nil
+  hexActive, hexRequest = false, false
+  hexEdit:ClearFocus()
+  hexEdit:Hide()
+  marker:Hide()
+  markerNonce = nil
+  markerStages = 0
   edit:SetText("")
   releaseFocus()
   edit:Hide()
@@ -521,22 +324,21 @@ end
 local function acknowledge(status)
   if not requestId or not nonce then return end
   phase = "ack"
+  acknowledgedStatus = status
+  if status ~= "ready" and status ~= "ok" then publishMarker(2) end
+  if status == "ready" then publishMarker(4) end
   safeTrace("acknowledgement", status)
+  if hexRequest then
+    publishTerminal(status)
+    hexRequest = false
+    hexEdit:ClearFocus()
+    hexEdit:Hide()
+    return
+  end
   local response = "WFBRIDGE:1:" .. requestId .. ":" .. nonce .. ":" .. status
+  if status == "ready" then recordReceipt("readyGenerated") end
   local metadata = traceMetadata()
   if metadata then response = response .. "|trace:" .. metadata end
-  edit:SetText(response)
-  edit:HighlightText()
-  edit:Show()
-  releaseFocus()
-end
-
-local function acknowledgeContext(payload)
-  phase = "ack"
-  safeTrace("context", "captured")
-  local response = "WFBRIDGE:1:" .. requestId .. ":" .. nonce .. ":context:" .. payload
-  local metadata = traceMetadata()
-  if metadata then response = "WFBRIDGE:1:" .. requestId .. ":" .. nonce .. ":context:" .. payload:sub(1, -2) .. ',"_trace":' .. metadata .. "}" end
   edit:SetText(response)
   edit:HighlightText()
   edit:Show()
@@ -594,6 +396,12 @@ local function dispatchCommand(command, argument)
   if not allowedCommands[command] or (command == "duel" or command == "invite") and argument ~= "" then
     return false, "command_error"
   end
+  if command == "sit" and argument == "" and C_ChatInfo and C_ChatInfo.PerformEmote then
+    local ok, accepted = pcall(C_ChatInfo.PerformEmote, "SIT")
+    trace("sit_emote", not ok and "exception" or accepted == true and "accepted" or accepted == false and "rejected" or "unconfirmed")
+    if not ok then trace("sit_emote", "error", luaError(accepted)) end
+    return true, not ok and "command_uncertain" or accepted == true and "ok" or accepted == false and "command_error" or "command_uncertain"
+  end
   if not ChatEdit_ParseText or not ChatFrame_ImportAllListsToHash then return false, "command_error" end
   local slash = "/" .. command
   local slashKey = string.upper(slash)
@@ -613,17 +421,6 @@ end
 
 local function dispatch(fields)
   local kind, id, attempt = fields[1], fields[3], fields[4]
-  if kind == "context" then
-    if #fields ~= 4 or fields[2] ~= "1" or id ~= requestId or attempt ~= nonce then
-      acknowledge("context_error")
-      return
-    end
-    trace("context", "requested")
-    local ok, payload = pcall(characterContext)
-    if ok and type(payload) == "string" then acknowledgeContext(payload)
-    else trace("context", "error", luaError(payload)); acknowledge("context_error") end
-    return
-  end
   if kind == "payload" then
     local mapId = tonumber(fields[5])
     local x, y = tonumber(fields[6]), tonumber(fields[7])
@@ -662,7 +459,7 @@ local function dispatch(fields)
   if not content then acknowledge("dispatch_error"); return end
   local action = fields[5]
   if kind == "command" and not allowedCommands[action] then
-    acknowledge("command_error")
+    acknowledge(hexRequest and "invalid_command" or "command_error")
     return
   end
   local fingerprint = kind .. "|" .. action .. "|" .. content
@@ -762,25 +559,259 @@ local function dispatch(fields)
   acknowledge(entry.result)
 end
 
-frame:SetScript("OnEvent", chatResult)
+local function receiveHexCharacter(char)
+  if not hexActive then return end
+  if char == "z" then
+    local encoded = hexInput
+    hexActive = false
+    hexEdit:ClearFocus()
+    hexEdit:Hide()
+    local wire = decodeHex(encoded)
+    local fields = wire and split(wire) or {}
+    local id, attempt = fields[3], fields[4]
+    if id and attempt and id ~= "" and attempt ~= "" then
+      requestId, nonce, phase = id, attempt, "payload"
+      hexRequest = true
+      traceEvents = array(0)
+      traceStarted = GetTime and GetTime() or 0
+      markerForAttempt(attempt)
+      trace("hex_transport", "payload_received", { characterCount = #encoded, byteCount = wire and #wire or 0 })
+      trace("hex_transport", "terminator_received", { characterCount = #encoded, byteCount = wire and #wire or 0 })
+      trace("transport_parse", wire and "decoded" or "invalid_hex", { kind = fields[1], fieldCount = #fields })
+      trace("dispatch", "started", { kind = fields[1] })
+      local ok, err = pcall(dispatch, fields)
+      if not ok then trace("dispatch", "error", luaError(err)); acknowledge("dispatch_error") end
+    else
+      safeTrace("hex_transport", "invalid_payload", { characterCount = #encoded, reason = wire and "missing_identity" or "invalid_hex" })
+    end
+    return
+  end
+  if not char:match("^[%x]$") then
+    safeTrace("hex_transport", "invalid_character", { character = char, characterCount = #hexInput })
+    return
+  end
+  hexInput = hexInput .. string.lower(char)
+  hexEdit:SetText(hexInput)
+end
+
+do
+  local contextEvents = {
+    PLAYER_ENTERING_WORLD = true, PLAYER_LEVEL_UP = true,
+    ZONE_CHANGED = true, ZONE_CHANGED_INDOORS = true, ZONE_CHANGED_NEW_AREA = true,
+  }
+  local raster = CreateFrame("Frame", nil, UIParent)
+  raster:SetFrameStrata("TOOLTIP")
+  local rasterWidth, rasterHeight = 72, 24
+  local rasterCells, rendered = {}, {}
+  local rasterSession, heartbeat, elapsed = 0, 0, 0
+  local inWorld = false
+  local function resizeRaster()
+    local width, height = UIParent:GetWidth(), UIParent:GetHeight()
+    raster:SetSize(width * 0.36, height * 0.105)
+    raster:ClearAllPoints()
+    raster:SetPoint("TOPLEFT", UIParent, "TOPLEFT", width * 0.32, -height * 0.034)
+    local cellWidth, cellHeight = width * 0.36 / rasterWidth, height * 0.105 / rasterHeight
+    for row = 1, rasterHeight do
+      for column = 1, rasterWidth do
+        local index = (row - 1) * rasterWidth + column
+        local cell = rasterCells[index]
+        cell:ClearAllPoints()
+        cell:SetPoint("TOPLEFT", raster, "TOPLEFT", (column - 1) * cellWidth, -(row - 1) * cellHeight)
+        cell:SetSize(cellWidth, cellHeight)
+      end
+    end
+  end
+  for row = 1, rasterHeight do
+    for column = 1, rasterWidth do
+      local index = (row - 1) * rasterWidth + column
+      local cell = raster:CreateTexture(nil, "OVERLAY")
+      rasterCells[index] = cell
+      rendered[index] = -1
+    end
+  end
+  resizeRaster()
+  raster:Hide()
+
+  local pulseUntil = 0
+  local captureContext, publishRaster
+  local function startRasterPulse()
+    if not inWorld then return end
+    rasterSession = rasterSession >= 0xffffffff and 1 or rasterSession + 1
+    heartbeat, elapsed = 0, 0
+    pulseUntil = (GetTime and GetTime() or 0) + 0.5
+    local context = captureContext(nil, nil, true)
+    publishRaster(context and json(context))
+  end
+  local function putByte(bytes, value)
+    bytes[#bytes + 1] = string.char(value % 256)
+  end
+  publishRaster = function(encoded)
+    if not encoded or #encoded > 563 then raster:Hide(); return end
+    local packet = { "RDC", string.char(1) }
+    for shift = 3, 0, -1 do putByte(packet, math.floor(rasterSession / (256 ^ shift))) end
+    putByte(packet, math.floor(heartbeat / 256))
+    putByte(packet, heartbeat)
+    putByte(packet, math.floor(#encoded / 256))
+    putByte(packet, #encoded)
+    packet[#packet + 1] = encoded
+    local body = table.concat(packet)
+    local sum1, sum2 = 0, 0
+    for index = 1, #body do
+      sum1 = (sum1 + string.byte(body, index)) % 255
+      sum2 = (sum2 + sum1) % 255
+    end
+    local bytes = body .. string.char(sum2, sum1)
+    local byteIndex, bitOffset = 1, 7
+    for row = 1, rasterHeight do
+      for column = 1, rasterWidth do
+        local symbol
+        if row == 1 or row == rasterHeight or column == 1 or column == rasterWidth then
+          if row == 1 and column == 1 then symbol = 1
+          elseif row == 1 and column == rasterWidth then symbol = 2
+          elseif row == rasterHeight and column == 1 then symbol = 4
+          elseif row == rasterHeight and column == rasterWidth then symbol = 6
+          else symbol = 7 end
+        else
+          symbol = 0
+          if byteIndex <= #bytes then
+            for _ = 1, 3 do
+              local value = string.byte(bytes, byteIndex) or 0
+              symbol = symbol * 2 + (math.floor(value / (2 ^ bitOffset)) % 2)
+              bitOffset = bitOffset - 1
+              if bitOffset < 0 then bitOffset, byteIndex = 7, byteIndex + 1 end
+            end
+          end
+        end
+        local index = (row - 1) * rasterWidth + column
+        if rendered[index] ~= symbol then
+          rasterCells[index]:SetColorTexture(math.floor(symbol / 4), math.floor(symbol / 2) % 2, symbol % 2, 1)
+          rendered[index] = symbol
+        end
+      end
+    end
+    raster:Show()
+  end
+  captureContext = function(event, eventLevel, includeMap)
+    local name = UnitName and UnitName("player")
+    if not name or name == "" or name == UNKNOWNOBJECT then return end
+    local specialization
+    if GetSpecialization and GetSpecializationInfo then
+      local index = GetSpecialization()
+      if index then local _, label = GetSpecializationInfo(index); specialization = label end
+    elseif GetPrimaryTalentTree and GetTalentTreeInfo then
+      local index = GetPrimaryTalentTree()
+      if index then specialization = GetTalentTreeInfo(index) end
+    end
+    local context = {
+      name = name,
+      class = UnitClass and UnitClass("player"),
+      race = UnitRace and UnitRace("player"),
+      specialization = specialization,
+      level = event == "PLAYER_LEVEL_UP" and eventLevel or UnitLevel and UnitLevel("player"),
+      zone = GetZoneText and GetZoneText(),
+      subzone = GetSubZoneText and GetSubZoneText(),
+    }
+    if includeMap and C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition then
+      local ok, mapId, x, y = pcall(function()
+        local currentMap = C_Map.GetBestMapForUnit("player")
+        local position = currentMap and C_Map.GetPlayerMapPosition(currentMap, "player")
+        if not position or not position.GetXY then return end
+        local px, py = position:GetXY()
+        return currentMap, px and px * 100, py and py * 100
+      end)
+      if ok and type(mapId) == "number" and mapId > 0 and mapId % 1 == 0 and
+          type(x) == "number" and x == x and x ~= math.huge and x ~= -math.huge and x >= 0 and x <= 100 and
+          type(y) == "number" and y == y and y ~= math.huge and y ~= -math.huge and y >= 0 and y <= 100 then
+        context.mapId, context.x, context.y = mapId, x, y
+      end
+    end
+    return context
+  end
+  local lastContext
+  for event in pairs(contextEvents) do frame:RegisterEvent(event) end
+  frame:RegisterEvent("PLAYER_LEAVING_WORLD")
+  frame:RegisterEvent("PLAYER_LOGOUT")
+  raster:RegisterEvent("UI_SCALE_CHANGED")
+  raster:RegisterEvent("DISPLAY_SIZE_CHANGED")
+  raster:SetScript("OnEvent", function(_, event)
+    if event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then resizeRaster() end
+  end)
+  local rasterButton = CreateFrame("Button", "WoWForeverAssistantBridgeRasterButton", UIParent, "SecureActionButtonTemplate")
+  rasterButton:RegisterForClicks("AnyDown")
+  rasterButton:SetScript("OnClick", startRasterPulse)
+  if SetOverrideBindingClick then
+    SetOverrideBindingClick(frame, true, "CTRL-F10", "WoWForeverAssistantBridgeRasterButton")
+  end
+  frame:SetScript("OnUpdate", function(_, delta)
+    if pulseUntil == 0 or not inWorld then return end
+    local now = GetTime and GetTime() or 0
+    if now >= pulseUntil then pulseUntil = 0; raster:Hide(); return end
+    elapsed = elapsed + delta
+    if elapsed < 0.1 then return end
+    elapsed = elapsed % 0.1
+    heartbeat = (heartbeat + 1) % 65536
+    local context = captureContext(nil, nil, true)
+    publishRaster(context and json(context))
+  end)
+  frame:SetScript("OnEvent", function(self, event, ...)
+    if event == "PLAYER_LEAVING_WORLD" or event == "PLAYER_LOGOUT" then
+      inWorld, lastContext = false, nil
+      pulseUntil = 0
+      raster:Hide()
+      return
+    end
+    if not contextEvents[event] then return chatResult(self, event, ...) end
+    if event == "PLAYER_ENTERING_WORLD" then
+      inWorld = true
+    end
+    if not inWorld then return end
+    local context = captureContext(event, ...)
+    local encoded = context and json(context)
+    if encoded and C_Log and C_Log.LogMessage and (event == "PLAYER_ENTERING_WORLD" or encoded ~= lastContext) then
+      local written = pcall(C_Log.LogMessage, "REALMDECK_CONTEXT_V1 " .. json({
+        session = latencySession, event = event, context = context,
+      }))
+      if written then lastContext = encoded end
+    end
+  end)
+end
+hexEdit:SetScript("OnChar", function(_, char) receiveHexCharacter(char) end)
 edit:SetScript("OnTextChanged", function(self, userInput)
   if userInput then
     local text = self:GetText()
+    local protocolKind = text:match("^([^|]+)")
+    if protocolKind == "start" then
+      traceStartInput(text, "started", "parse_pending")
+      local normalized = text:gsub("|+", "|")
+      local fields = split(normalized)
+      if #fields ~= 4 or fields[2] ~= "1" or fields[3] == "" or fields[4] == "" then
+        markerForAttempt(uuidTokens(text)[2])
+        publishMarker(2)
+        traceStartInput(text, "rejected", "invalid_start_fields")
+      end
+      text = normalized
+    elseif protocolKind == "chat" or protocolKind == "command" or protocolKind == "payload" then
+      text = text:gsub("|+", "|")
+    end
     local kind = text:match("^([^|]+)|")
     if kind == "start" then
       local fields = split(text)
       if #fields == 4 and fields[2] == "1" and fields[3] ~= "" and fields[4] ~= "" then
         closeTransport()
+        markerForAttempt(fields[4])
         generation = generation + 1
         requestId, nonce, phase = fields[3], fields[4], "payload"
-        traceEvents, traceSequence = array(0), 0
+        recordReceipt("startReceived")
+        traceEvents = array(0)
         traceStarted = GetTime and GetTime() or 0
+        local ids = uuidTokens(text)
+        if #ids >= 2 then trace("transport_parse", "accepted", { phase = "start", byteCount = #text, separatorCount = select(2, text:gsub("|", "")), uuidCount = #ids }) end
         trace("transport", "started")
         acknowledge("ready")
         phase = "payload"
       end
     elseif phase == "payload" then
-      local ok, err = pcall(dispatch, kind == "context" and splitContext(text) or split(text))
+      local ok, err = pcall(dispatch, split(text))
       if not ok then trace("dispatch", "error", luaError(err)); acknowledge("dispatch_error") end
     end
     releaseFocus()
@@ -791,6 +822,11 @@ edit:SetScript("OnEscapePressed", closeTransport)
 edit:SetScript("OnEditFocusLost", function() end)
 edit:SetScript("OnKeyUp", function(_, key)
   if key == "C" then
+    if acknowledgedStatus == "ready" and IsControlKeyDown and IsControlKeyDown() then
+      publishMarker(8)
+      recordReceipt("readyCopyAttempted")
+      safeTrace("ready_copy", "attempted")
+    end
     local current = generation
     C_Timer.After(0, function() if generation == current then releaseFocus() end end)
   end

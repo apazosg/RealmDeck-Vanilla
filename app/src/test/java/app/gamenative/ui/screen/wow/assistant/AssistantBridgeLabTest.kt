@@ -12,10 +12,8 @@ import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.async
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,7 +30,7 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(RobolectricTestRunner::class)
 class AssistantBridgeLabTest {
     @Test
-    fun luaBridgeReturnsCharacterContextAndDispatchesChat() = runBlocking {
+    fun luaBridgeDispatchesChatAndPreservesVisualAck() = runBlocking {
         val lua = System.getenv("LUA") ?: listOf("lua", "texlua").firstOrNull { executable(it) }
             ?: error("Assistant bridge lab requires lua or texlua on PATH")
         val root = generateSequence(File(System.getProperty("user.dir")).absoluteFile) { it.parentFile }
@@ -58,6 +56,9 @@ class AssistantBridgeLabTest {
         val commands = mutableListOf<String>()
         val status = AtomicReference<Pair<Boolean, String>?>(null)
         var ctrl = false
+        var hexTyping = false
+        val hexInput = StringBuilder()
+        val keyEvents = mutableListOf<KeyEvent>()
         every { selection.setClipboardData(any(), any(), any()) } answers {
             clipboard = firstArg()
             onTargets.set(secondArg())
@@ -74,8 +75,21 @@ class AssistantBridgeLabTest {
         every { selection.cancelIncomingClipboardText(any()) } returns Unit
         every { keyboard.onKeyEvent(any()) } answers {
             val event = firstArg<KeyEvent>()
+            keyEvents += event
             if (event.keyCode == KeyEvent.KEYCODE_CTRL_LEFT) ctrl = event.action == KeyEvent.ACTION_DOWN
-            if (event.action == KeyEvent.ACTION_UP && ctrl && event.keyCode == KeyEvent.KEYCODE_F12) {
+            if (event.action == KeyEvent.ACTION_UP && ctrl && event.keyCode == KeyEvent.KEYCODE_F11) {
+                clientCommand(input, output, "focushex", commands)
+                hexTyping = true
+                hexInput.setLength(0)
+            } else if (event.action == KeyEvent.ACTION_UP && hexTyping && !ctrl && event.keyCode != KeyEvent.KEYCODE_CTRL_LEFT) {
+                val character = keyCharacter(event.keyCode)
+                hexInput.append(character)
+                if (character == 'z') {
+                    clientCommand(input, output, "type $hexInput", commands)
+                    clientCommand(input, output, "tick 0.3", commands)
+                    hexTyping = false
+                }
+            } else if (event.action == KeyEvent.ACTION_UP && ctrl && event.keyCode == KeyEvent.KEYCODE_F12) {
                 clientCommand(input, output, "focus", commands)
             } else if (event.action == KeyEvent.ACTION_UP && ctrl && event.keyCode == KeyEvent.KEYCODE_V) {
                 if (awaitingTargetRead) {
@@ -92,32 +106,51 @@ class AssistantBridgeLabTest {
             true
         }
         mockkObject(Diagnostics)
+        mockkObject(AssistantTextureTraceSampler)
+        every { AssistantTextureTraceSampler.sample(any(), any()) } answers {
+            val nonce = firstArg<String>()
+            val marker = decodePaintedMarker(clientCommand(input, output, "pixels"))
+            val callback = secondArg<(Set<String>, Int?, String?) -> Unit>()
+            if (marker == null) callback(emptySet(), null, "marker_not_decoded")
+            else if (marker.first != nonce.take(8)) callback(emptySet(), null, "nonce_mismatch")
+            else callback(buildSet {
+                if (marker.second and 1 != 0) add("start_detected")
+                if (marker.second and 2 != 0) add("validation_or_rejection")
+                if (marker.second and 4 != 0) add("ready_generated")
+                if (marker.second and 8 != 0) add("copy_attempted")
+            }, marker.second ushr 4, null)
+        }
         every { Diagnostics.report(any(), any(), any(), any(), assistant = any()) } returns Unit
         try {
             val trace = AssistantTrace(RuntimeEnvironment.getApplication(), "bridge-lab")
-            val context = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                AssistantGameInput.requestCharacterContext(xServer, "context-lab", trace) { true }
-            }
-            shadowOf(Looper.getMainLooper()).idleFor(5, java.util.concurrent.TimeUnit.SECONDS)
-            val result = context.await()
-            assertNotNull("Context response was absent; Lua commands: $commands", result)
-            assertEquals("Elwynn Forest", result?.getJSONObject("location")?.optString("zone"))
-
+            val clipboardCalls = clipboardGeneration
+            keyEvents.clear()
             AssistantGameInput.send(
                 xServer,
                 AssistantAction.SendChat("guild", null, "hola"),
                 "chat-lab", trace, { true },
             ) { delivered, _ -> status.set(delivered to "") }
             shadowOf(Looper.getMainLooper()).idleFor(8, java.util.concurrent.TimeUnit.SECONDS)
-            assertEquals(true, status.get()?.first)
-            assertEquals("GUILD hola", clientCommand(input, output, "effect"))
-            verify(atLeast = 1) {
-                selection.setClipboardData(match { it.startsWith("chat|1|chat-lab|") && it.contains("|guild|686f6c61") }, any(), any())
-            }
+            assertEquals("Lua bridge commands: $commands", true, status.get()?.first)
+            assertEquals(clipboardCalls, clipboardGeneration)
+            val typed = keyEvents.filter { it.action == KeyEvent.ACTION_UP && it.keyCode != KeyEvent.KEYCODE_CTRL_LEFT }
+                .drop(1).joinToString("") { keyCharacter(it.keyCode).toString() }
+            val chatPayload = String(hexToBytes(typed.dropLast(1)))
+            assertTrue(chatPayload.startsWith("chat|1|chat-lab|"))
+            assertTrue(chatPayload.endsWith("|guild|686f6c61"))
+            assertEquals('z', typed.last())
+            verify(exactly = 0) { selection.setClipboardData(any(), any(), any()) }
         } finally {
-            input.close()
-            process.destroyForcibly()
-            unmockkObject(Diagnostics)
+            try {
+                input.close()
+            } finally {
+                try {
+                    process.destroyForcibly()
+                } finally {
+                    unmockkObject(AssistantTextureTraceSampler)
+                    unmockkObject(Diagnostics)
+                }
+            }
         }
     }
 
@@ -133,6 +166,23 @@ class AssistantBridgeLabTest {
     private fun executable(name: String) = runCatching {
         ProcessBuilder("sh", "-c", "command -v $name").start().waitFor() == 0
     }.getOrDefault(false)
+
+    private fun keyCharacter(keyCode: Int): Char = when (keyCode) {
+        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> '0' + keyCode - KeyEvent.KEYCODE_0
+        in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_F -> 'a' + keyCode - KeyEvent.KEYCODE_A
+        KeyEvent.KEYCODE_Z -> 'z'
+        else -> error("Unexpected transport keycode $keyCode")
+    }
+
+    private fun hexToBytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    private fun decodePaintedMarker(pixels: String): Pair<String, Int>? {
+        if (pixels.length < 56) return null
+        val bytes = pixels.take(56).chunked(8).map { it.toInt(2) }
+        if (bytes.first() != 0xD3 || bytes.take(6).fold(0x5A) { checksum, byte -> checksum xor byte } != bytes[6]) return null
+        val nonce = bytes.slice(1..4).joinToString("") { it.toString(16).padStart(2, '0') }
+        return nonce to bytes[5]
+    }
 
     private var clipboardGeneration = 0L
     private var incomingToken = 0L

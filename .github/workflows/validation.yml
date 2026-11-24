@@ -22,6 +22,10 @@ jobs:
       - name: Configure Android SDK location
         run: printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
       - uses: dtolnay/rust-toolchain@stable
+      - name: Install Lua interpreter for assistant bridge tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes texlive-luatex
       - name: Install backend dependencies
         working-directory: services/backend
         run: npm ci

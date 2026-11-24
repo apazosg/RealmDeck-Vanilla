@@ -15,7 +15,6 @@ internal class AssistantTrace(
 ) {
     private val startedAt = SystemClock.elapsedRealtime()
     private var sequence = 0
-    private val luaSequences = mutableSetOf<String>()
 
     @Synchronized
     fun event(stage: String, status: String, data: JSONObject? = null) {
@@ -39,11 +38,12 @@ internal class AssistantTrace(
             if (metadata.optInt("v") != 1) return
             val events = metadata.optJSONArray("events") ?: return
             val imported = JSONArray()
+            var observedReceiptBits = 0
             for (index in 0 until events.length()) {
                 val source = events.optJSONObject(index) ?: continue
                 val luaSeq = source.optInt("seq", -1)
-                val eventKey = "$bridgeNonce:$luaSeq"
-                if (luaSeq < 1 || !luaSequences.add(eventKey)) continue
+                if (luaSeq < 1 || bridgeNonce.isNullOrBlank() ||
+                    !markLuaEvent(context, requestId, bridgeNonce, luaSeq)) continue
                 val event = JSONObject()
                     .put("seq", ++sequence)
                     .put("elapsedMs", (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0))
@@ -57,9 +57,27 @@ internal class AssistantTrace(
                 if (source.has("elapsedMs")) data.put("luaElapsedMs", source.opt("elapsedMs"))
                 event.put("data", data)
                 imported.put(event)
+                if (source.optString("stage") == "transport" && source.optString("status") == "started") {
+                    observedReceiptBits = observedReceiptBits or 1
+                }
+                if (source.optString("stage") == "acknowledgement" && source.optString("status") == "ready") {
+                    observedReceiptBits = observedReceiptBits or 2
+                }
             }
-            if (imported.length() > 0) report(imported)
+            if (imported.length() > 0) {
+                if (!bridgeNonce.isNullOrBlank()) {
+                    AssistantSavedVariables.markObserved(context, requestId, bridgeNonce, observedReceiptBits)
+                }
+                report(imported)
+            }
         }
+    }
+
+    @Synchronized
+    fun visualMarker(nonce: String, stages: Set<String>) {
+        report(JSONObject().put("seq", ++sequence).put("elapsedMs", SystemClock.elapsedRealtime() - startedAt)
+            .put("origin", "lua").put("bridgeNonce", nonce).put("stage", "assistant_texture_trace").put("status", "decoded")
+            .put("data", JSONObject().put("stages", JSONArray(stages.toList()))))
     }
 
     private fun report(event: JSONObject) = report(JSONArray().put(event))
@@ -71,5 +89,17 @@ internal class AssistantTrace(
             context, "assistant", "assistant.trace", "Trazado de ejecución del asistente",
             assistant = metadata,
         )
+    }
+
+    private fun markLuaEvent(context: Context, requestId: String, nonce: String, luaSeq: Int): Boolean =
+        synchronized(luaEventLock) {
+            val preferences = context.applicationContext.getSharedPreferences("assistant_lua_log_events", Context.MODE_PRIVATE)
+            val key = "event_${requestId}_${nonce}_$luaSeq"
+            if (preferences.getBoolean(key, false)) false
+            else preferences.edit().putBoolean(key, true).commit()
+        }
+
+    private companion object {
+        val luaEventLock = Any()
     }
 }

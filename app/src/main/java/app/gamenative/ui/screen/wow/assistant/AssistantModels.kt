@@ -72,7 +72,74 @@ internal fun AssistantAction.followUpContext(): String = when (this) {
     is AssistantAction.Answer -> "answer text=$text sources=${sources.joinToString { "${it.title} (${it.url})" }}"
 }
 
-internal data class AssistantReply(val requestId: String, val balance: Long, val result: AssistantAction, val audioStreamed: Boolean = false)
+internal enum class AssistantActionOutcome(val value: String) {
+    CONFIRMED("confirmed"),
+    FAILED("failed"),
+    UNCONFIRMED("unconfirmed"),
+}
+
+internal fun assistantDeliveryOutcome(delivered: Boolean, bridgeStatus: String): AssistantActionOutcome = when {
+    delivered -> AssistantActionOutcome.CONFIRMED
+    bridgeStatus == "no_ack" || bridgeStatus == "timeout" || bridgeStatus.endsWith("_timeout") || bridgeStatus.endsWith("_uncertain") ->
+        AssistantActionOutcome.UNCONFIRMED
+    else -> AssistantActionOutcome.FAILED
+}
+
+internal data class AssistantContinuationRetry(
+    val parentRequestId: String,
+    val continuation: AssistantContinuation,
+    val responseMode: AssistantResponseMode,
+    val outcome: AssistantActionOutcome,
+    val bridgeStatus: String,
+)
+
+/** Keeps action intent out of follow-up memory until its delivery callback resolves. */
+internal class AssistantActionMemory {
+    private var latestTurn = 0L
+    private var completedTurn: Long? = null
+    var context: String? = null
+        private set
+
+    fun beginTurn() {
+        latestTurn++
+    }
+
+    fun beginAction(): Long = ++latestTurn
+
+    fun rememberOrdinary(action: AssistantAction) {
+        latestTurn++
+        context = action.followUpContext()
+    }
+
+    fun completeAction(
+        turn: Long,
+        action: AssistantAction,
+        outcome: AssistantActionOutcome,
+        reason: String,
+    ): String? {
+        if (turn != latestTurn || completedTurn == turn) return null
+        completedTurn = turn
+        context = "${action.followUpContext()} outcome=${outcome.value} reason=$reason"
+        return context
+    }
+}
+
+internal data class AssistantContinuation(val requestId: String, val callId: String)
+
+internal data class AssistantActionReceipt(
+    val continuation: AssistantContinuation?,
+    val outcome: AssistantActionOutcome?,
+    val bridgeStatus: String?,
+    val dispatched: Boolean = false,
+)
+
+internal data class AssistantReply(
+    val requestId: String,
+    val balance: Long,
+    val result: AssistantAction,
+    val audioStreamed: Boolean = false,
+    val continuation: AssistantContinuation? = null,
+)
 
 /** Assistant preferences and delivery receipts are independent of both game accounts. */
 internal class AssistantSettings(context: Context) {
@@ -96,6 +163,58 @@ internal class AssistantSettings(context: Context) {
         val key = "handled_$requestId"
         if (preferences.getBoolean(key, false)) false else preferences.edit().putBoolean(key, true).commit()
     }
+
+    fun saveActionContinuation(userId: String, requestId: String, continuation: AssistantContinuation?) =
+        synchronized(deliveryLock) {
+            val key = actionKey(userId, requestId)
+            val current = preferences.getString(key, null)?.let(::parseActionReceipt)
+            val receipt = current?.let { if (it.continuation == null && continuation != null) it.copy(continuation = continuation) else it }
+                ?: AssistantActionReceipt(continuation, null, null)
+            preferences.edit().putString(key, encodeActionReceipt(receipt)).commit()
+        }
+
+    fun actionReceipt(userId: String, requestId: String): AssistantActionReceipt? = synchronized(deliveryLock) {
+        preferences.getString(actionKey(userId, requestId), null)?.let(::parseActionReceipt)
+    }
+
+    /** Atomically reserve the one permitted game-side dispatch for this user/request pair. */
+    fun claimActionDispatch(userId: String, requestId: String): Boolean = synchronized(deliveryLock) {
+        val key = actionKey(userId, requestId)
+        val receipt = preferences.getString(key, null)?.let(::parseActionReceipt) ?: AssistantActionReceipt(null, null, null)
+        if (receipt.dispatched) false
+        else preferences.edit().putString(key, encodeActionReceipt(receipt.copy(dispatched = true))).commit()
+    }
+
+    fun completeActionDispatch(userId: String, requestId: String, outcome: AssistantActionOutcome, bridgeStatus: String): Boolean =
+        synchronized(deliveryLock) {
+            val key = actionKey(userId, requestId)
+            val receipt = preferences.getString(key, null)?.let(::parseActionReceipt) ?: return false
+            if (receipt.outcome != null) return false
+            preferences.edit().putString(key, encodeActionReceipt(receipt.copy(outcome = outcome, bridgeStatus = bridgeStatus))).commit()
+        }
+
+    private fun actionKey(userId: String, requestId: String) = "action_${userId}_$requestId"
+
+    private fun encodeActionReceipt(receipt: AssistantActionReceipt): String = org.json.JSONObject()
+        .put("continuationRequestId", receipt.continuation?.requestId)
+        .put("callId", receipt.continuation?.callId)
+        .put("outcome", receipt.outcome?.value)
+        .put("bridgeStatus", receipt.bridgeStatus)
+        .put("dispatched", receipt.dispatched)
+        .toString()
+
+    private fun parseActionReceipt(raw: String): AssistantActionReceipt = runCatching {
+        val json = org.json.JSONObject(raw)
+        val requestId = json.optString("continuationRequestId").takeIf(String::isNotBlank)
+        val callId = json.optString("callId").takeIf(String::isNotBlank)
+        val outcome = AssistantActionOutcome.entries.firstOrNull { it.value == json.optString("outcome") }
+        AssistantActionReceipt(
+            if (requestId != null && callId != null) AssistantContinuation(requestId, callId) else null,
+            outcome,
+            json.optString("bridgeStatus").takeIf(String::isNotBlank),
+            json.optBoolean("dispatched"),
+        )
+    }.getOrDefault(AssistantActionReceipt(null, null, null))
 
     private companion object {
         val deliveryLock = Any()

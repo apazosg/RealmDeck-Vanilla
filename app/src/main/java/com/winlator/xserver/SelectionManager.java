@@ -1,5 +1,6 @@
 package com.winlator.xserver;
 
+import android.os.SystemClock;
 import android.util.SparseArray;
 
 import com.winlator.xserver.events.SelectionClear;
@@ -26,7 +27,9 @@ public class SelectionManager implements XResourceManager.OnResourceLifecycleLis
     private long incomingGeneration;
     private Consumer<String> incomingCallback;
     private final int incomingProperty;
+    private int incomingTarget;
     private int incomingTimestamp;
+    private int lastIncomingTimestamp;
     private Window incomingOwner;
     private XClient incomingOwnerClient;
 
@@ -66,9 +69,16 @@ public class SelectionManager implements XResourceManager.OnResourceLifecycleLis
         long token;
         synchronized (this) {
             token = ++incomingGeneration;
+            incomingTarget = utf8StringAtom;
             rootWindow.removeProperty(incomingProperty);
             incomingCallback = callback;
-            incomingTimestamp = (int)System.currentTimeMillis();
+            // SelectionRequest.time is a wrapping X timestamp, not wall-clock time or CurrentTime.
+            int timestamp = (int)SystemClock.uptimeMillis();
+            if (timestamp == 0 || timestamp == lastIncomingTimestamp) {
+                timestamp = lastIncomingTimestamp + 1;
+                if (timestamp == 0) timestamp = 1;
+            }
+            incomingTimestamp = lastIncomingTimestamp = timestamp;
             Selection selection = getSelection(clipboardAtom);
             incomingOwner = selection.owner;
             incomingOwnerClient = selection.client;
@@ -97,21 +107,37 @@ public class SelectionManager implements XResourceManager.OnResourceLifecycleLis
     public void onIncomingSelectionNotify(XClient sender, byte[] event) {
         Consumer<String> callback = null;
         String value = null;
+        IncomingSelectionRequest retry = null;
         synchronized (this) {
             if (event.length < 32 || (event[0] & 0x7f) != 31) return;
             java.nio.ByteBuffer fields = java.nio.ByteBuffer.wrap(event).order(java.nio.ByteOrder.LITTLE_ENDIAN);
             int requestor = fields.getInt(8), selection = fields.getInt(12), target = fields.getInt(16), property = fields.getInt(20);
-            if (requestor != rootWindow.id || selection != clipboardAtom || target != utf8StringAtom || property == 0) return;
-            if (incomingCallback == null || property != incomingProperty || fields.getInt(4) != incomingTimestamp) return;
+            if (requestor != rootWindow.id || selection != clipboardAtom || target != incomingTarget) return;
+            if (incomingCallback == null || (property != 0 && property != incomingProperty) ||
+                    fields.getInt(4) != incomingTimestamp) return;
             Selection current = getSelection(clipboardAtom);
             if (sender != incomingOwnerClient || current.client != sender || current.owner != incomingOwner) return;
-            Property response = rootWindow.getProperty(property);
-            if (response == null || response.type != utf8StringAtom || response.format != Property.Format.BYTE_ARRAY) return;
-            value = new String(response.data.array(), StandardCharsets.UTF_8);
-            callback = incomingCallback;
-            incomingCallback = null;
-            rootWindow.removeProperty(property);
+            if (property == 0 && target == utf8StringAtom) {
+                incomingTarget = Atom.internAtom("STRING");
+                retry = new IncomingSelectionRequest(incomingOwner.id, rootWindow.id, clipboardAtom,
+                        incomingTarget, incomingProperty, incomingTimestamp);
+                rootWindow.removeProperty(incomingProperty);
+            } else if (property != 0) {
+                Property response = rootWindow.getProperty(property);
+                if (response == null || response.type != target || response.format != Property.Format.BYTE_ARRAY) return;
+                value = new String(response.data.array(), target == utf8StringAtom
+                        ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1);
+                callback = incomingCallback;
+                incomingCallback = null;
+            } else {
+                callback = incomingCallback;
+                incomingCallback = null;
+            }
+            if (retry == null) {
+                if (property != 0) rootWindow.removeProperty(property);
+            }
         }
+        if (retry != null) sender.sendEvent(retry);
         if (callback != null) callback.accept(value);
     }
 

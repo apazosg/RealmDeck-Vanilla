@@ -10,6 +10,11 @@ local lastEffect, lastInterpreted, focused, selected = nil, nil, false, nil
 local registeredEvents = {}
 local overrideBindings = {}
 local eventHandler
+local traceLines = {}
+local lastTellTarget
+local playerLevel, playerZone, playerSubzone = 60, "Elwynn Forest", "Goldshire"
+
+C_Log = { LogMessage = function(message) traceLines[#traceLines + 1] = message end }
 
 local function schedule(delay, callback)
   timerSequence = timerSequence + 1
@@ -19,10 +24,22 @@ end
 C_Timer = { After = schedule }
 function GetTime() return now end
 
+local frames = {}
 local function newFrame()
-  local frame = { scripts = {}, attributes = {}, text = "" }
-  function frame:SetSize() end
+  local frame = { scripts = {}, attributes = {}, text = "", cells = {} }
+  function frame:SetSize(w, h) self.w, self.h = w, h end
+  function frame:GetWidth() return self.w or 1280 end
+  function frame:GetHeight() return self.h or 720 end
+  function frame:CreateTexture()
+    local cell = newFrame()
+    local index = #self.cells + 1
+    self.cells[index] = '0'
+    function cell:SetColorTexture(r, g, b) frame.cells[index] = tostring(4 * r + 2 * g + b) end
+    return cell
+  end
   function frame:SetPoint() end
+  function frame:ClearAllPoints() end
+  function frame:SetFrameStrata() end
   function frame:SetAutoFocus() end
   function frame:SetMultiLine() end
   function frame:SetMaxLetters() end
@@ -53,9 +70,13 @@ end
 local editBox
 function CreateFrame(kind, name)
   local frame = newFrame()
+  frames[#frames + 1] = frame
   if name then _G[name] = frame end
   if name == "WoWForeverAssistantBridgeEditBox" then editBox = frame end
-  if name == "WoWForeverAssistantBridgeFocusButton" then
+if name == "WoWForeverAssistantBridgeFocusButton" then
+    function frame:Click() if self.scripts.OnClick then self.scripts.OnClick(self) end end
+  end
+  if name == "WoWForeverAssistantBridgeHexFocusButton" then
     function frame:Click() if self.scripts.OnClick then self.scripts.OnClick(self) end end
   end
   return frame
@@ -70,10 +91,12 @@ function UnitName(unit) if unit == "player" then return "Testhero", "Testrealm" 
 function UnitGUID(unit) if unit == "player" then return "Player-1-00000001" end end
 function UnitClass(unit) if unit == "player" then return "Warrior", "WARRIOR", 1 end end
 function UnitRace(unit) if unit == "player" then return "Human", "Human", 1 end end
-function UnitLevel() return 60 end
+function UnitLevel() return playerLevel end
+function GetSpecialization() return 1 end
+function GetSpecializationInfo() return 71, "Arms" end
 function GetRealmName() return "Testrealm" end
-function GetZoneText() return "Elwynn Forest" end
-function GetSubZoneText() return "Goldshire" end
+function GetZoneText() return playerZone end
+function GetSubZoneText() return playerSubzone end
 function UnitHealth() return 100 end
 function UnitHealthMax() return 100 end
 function UnitPower() return 100 end
@@ -100,6 +123,11 @@ TomTom = {
 }
 
 SecureCmdList = { EMOTE = true }
+C_ChatInfo = { PerformEmote = function(token)
+  if token ~= "SIT" then return false end
+  lastEffect = "EMOTE SIT"
+  return true
+end }
 SLASH_EMOTE1 = "/wave"
 hash_EmoteTokenList = { ["/WAVE"] = true }
 hash_SlashCmdList = {
@@ -108,6 +136,7 @@ hash_SlashCmdList = {
 }
 function ChatFrame_ImportAllListsToHash() end
 function ChatFrame_ImportEmoteTokensToHash() end
+function ChatEdit_GetLastTellTarget() return lastTellTarget end
 function ChatEdit_ParseText(edit)
   local text = edit:GetText()
   lastInterpreted = text
@@ -117,13 +146,13 @@ function ChatEdit_ParseText(edit)
   if command == "roll" then hash_SlashCmdList["/ROLL"](edit:GetText()) end
 end
 
-function SendChatMessage(message, channel)
-  lastEffect = tostring(channel) .. " " .. tostring(message)
+function SendChatMessage(message, channel, _, target)
+  lastEffect = tostring(channel) .. (target and (" " .. target) or "") .. " " .. tostring(message)
   local event = ({ PARTY = "CHAT_MSG_PARTY", RAID = "CHAT_MSG_RAID", GUILD = "CHAT_MSG_GUILD", CHANNEL = "CHAT_MSG_CHANNEL", WHISPER = "CHAT_MSG_WHISPER_INFORM" })[channel]
   if event then
     schedule(0.1, function()
       if registeredEvents[event] then
-        if eventHandler then eventHandler(nil, event, message, "Testhero", nil, nil, nil, nil, nil, 1, nil, nil, nil, UnitGUID("player")) end
+        if eventHandler then eventHandler(nil, event, message, channel == "WHISPER" and target or "Testhero", nil, nil, nil, nil, nil, 1, nil, nil, nil, UnitGUID("player")) end
       end
     end)
   end
@@ -163,6 +192,9 @@ local function advance(seconds)
     timer.callback()
   end
   now = target
+  for _, frame in ipairs(frames) do
+    if not frame.hidden and frame.scripts.OnUpdate then frame.scripts.OnUpdate(frame, seconds) end
+  end
 end
 
 for line in io.lines() do
@@ -172,6 +204,19 @@ for line in io.lines() do
     local binding = overrideBindings["CTRL-F12"]
     local button = binding and _G[binding.button]
     if button and button.Click then button:Click() end
+  elseif command == "focushex" then
+    local binding = overrideBindings["CTRL-F11"]
+    local button = binding and _G[binding.button]
+    if button and button.Click then button:Click() end
+  elseif command == "type" then
+    local hexBox = _G.WoWForeverAssistantBridgeHexEditBox
+    if hexBox and hexBox:HasFocus() and hexBox.scripts.OnChar then
+      for index = 1, #value do hexBox.scripts.OnChar(hexBox, value:sub(index, index)) end
+    else
+      io.stderr:write("type ignored: hex editbox is not focused\n")
+    end
+  elseif command == "target" then
+    lastTellTarget = value ~= "none" and value or nil
   elseif command == "paste" then
     if editBox and focused then
       editBox:SetText(value)
@@ -191,6 +236,27 @@ for line in io.lines() do
     response, lastEffect = lastEffect or "", nil
   elseif command == "interpreted" then
     response, lastInterpreted = lastInterpreted or "", nil
+  elseif command == "traces" then
+    response = table.concat(traceLines, "\t")
+  elseif command == "contexts" then
+    local contexts = {}
+    for _, line in ipairs(traceLines) do
+      if line:sub(1, #"REALMDECK_CONTEXT_V1 ") == "REALMDECK_CONTEXT_V1 " then contexts[#contexts + 1] = line end
+    end
+    response = table.concat(contexts, "\t")
+  elseif command == "event" then
+    local event, argument = value:match("^(%S+)%s?(.*)$")
+    if eventHandler and registeredEvents[event] then
+      if event == "PLAYER_LEVEL_UP" then playerLevel = tonumber(argument) or playerLevel end
+      eventHandler(nil, event, tonumber(argument))
+    end
+  elseif command == "zone" then
+    playerZone, playerSubzone = value:match("^([^|]*)|?(.*)$")
+    if playerSubzone == "" then playerSubzone = playerZone end
+  elseif command == "pixels" then
+    for _, frame in ipairs(frames) do
+      if #frame.cells == 56 then response = table.concat(frame.cells):gsub("7", "1"); break end
+    end
   else
     io.stderr:write("unknown command: " .. tostring(command) .. "\n")
   end

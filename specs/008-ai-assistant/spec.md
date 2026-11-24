@@ -4,6 +4,8 @@
 
 ## Objetivo y alcance
 
+**Cambio propuesto tras las pruebas del 22/11 (AG-01):** un único agente debe poder explicar y utilizar las herramientas reales del launcher. Preguntar por una capacidad no ejecuta una acción; pedir una acción sí puede invocar su herramienta. La respuesta visible, la voz y el contexto del siguiente turno deben distinguir resultado observado, fallo y ausencia de confirmación. Véanse el [contrato propuesto](design.md#un-agente-con-herramientas) y el [plan de corrección](tasks.md#plan-de-corrección-del-flujo-agéntico). No describe la implementación actual.
+
 Desde el launcher y durante una sesión WoW Forever, permitir consultar información con voz, dictar mensajes o acciones estructuradas y, en modo voz, escuchar respuestas. Incluye cuenta y saldo independientes de las credenciales del juego, backend OpenAI/Supabase, acciones limitadas, navegación TomTom y streaming de voz. La ampliación FR-15 autoriza contexto del personaje. Stripe permanece aplazado; TomTom está integrado localmente, no validado en juego.
 
 ## Probar el asistente y el puente sin abrir WoW
@@ -60,6 +62,12 @@ Para comprobar por separado el transporte Android: `./gradlew :app:testModernDeb
 - **FR-15:** Consultar al realizar cada petición el contexto disponible del personaje: clase, raza, nivel, especialización, profesiones y habilidad, recetas conocidas, mapa/zona/subzona/coordenadas, vida/recursos/combate/grupo, misiones activas con objetivos, equipo y contenido de las bolsas. Usar las APIs del addon; lo no disponible se distingue de una colección vacía, sin inventar datos. Enviar JSON compacto con filas para colecciones, recetas agrupadas por profesión, cantidades de bolsas agrupadas por ID y diccionario compartido de nombres de objetos; sin narración ni duplicación. Pasarlo a la investigación/respuesta, no a las llamadas de clasificación o extracción de chat/comandos. Capturar una vez por solicitud lógica y conservar la instantánea al reintentar; cancelar/cambiar sesión invalida el transporte. Si falta el puente, la consulta del asistente continúa sin afirmar que conoce al personaje. Sin nuevas confirmaciones, persistencia, dependencias ni despliegue. Esta ampliación sustituye las exclusiones anteriores de contexto de partida.
 
 ## Criterios de aceptación
+
+- Para chat (incluido responder al último susurro), comandos y waypoints, Android escribe la acción en el campo privado de RealmDeck Bridge por teclado, sin portapapeles. Enviar teclas no equivale a ejecutar la acción: solo se confirma con el resultado visual de esa petición. El intento, la recepción en Lua y el resultado o timeout deben poder correlacionarse en diagnósticos. La lectura del contexto del personaje mantiene su transporte anterior.
+
+- Para no depender del guardado al salir, RealmDeck Bridge emite sus marcas con `C_Log.LogMessage`, también antes de aceptar el mensaje inicial. Durante la sesión el launcher busca `REALMDECK_TRACE_V1` en los `.log` de `_forever_/Logs` y, por petición, informa de los archivos observados, errores de lectura y marcas encontradas sin subir los archivos completos. La lectura y la cola se han probado localmente; producción devolvió seis marcas de una ejecución Lua de laboratorio. Esto no acredita la recepción de marcas procedentes de una partida del Xiaomi.
+
+- Si el launcher no recibe `ready`, las marcas Lua de recepción de `start`, generación de `ready` e intento de copia deben poder llegar al backend sin usar el portapapeles ni pedir comandos o capturas al jugador. Deben distinguirse por petición y nonce; intentar copiar no equivale a confirmar la recepción en Android. Si WoW aún no ha escrito el registro en disco, no se presupone su recepción en tiempo real.
 
 | ID | Requisitos | Criterio y verificación |
 |---|---|---|

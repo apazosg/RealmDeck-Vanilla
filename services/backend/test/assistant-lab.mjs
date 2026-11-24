@@ -45,14 +45,11 @@ globalThis.fetch = async (input, init = {}) => {
     phase = parsed.hostname === "openrouter.ai" ? "model" : parsed.hostname === "foreverdb.net" ? "foreverdb" : "search";
     return realFetch(input, init);
   }
-  if (!live && url === "https://openrouter.ai/api/alpha/decisions") {
-    phase = "classification";
-    return reply({ answers: { intent: { type: "choice", choice: fixture ? "game_command" : "send_chat" }, research_kind: { type: "choice", choice: "other" } }, usage: { input_tokens: 0, output_tokens: 0, cost: 0 } });
-  }
   if (!live && url === "https://openrouter.ai/api/v1/responses") {
-    phase = "extraction";
-    const output = fixtures[fixture] ?? { type: "send_chat", channel: "guild", text: "¡Hola, clan!" };
-    return reply({ output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(output) }] }], usage: { input_tokens: 0, output_tokens: 0 } });
+    phase = "agent";
+    const action = fixtures[fixture] ?? { type: "send_chat", channel: "guild", text: "¡Hola, clan!" };
+    const { type, ...arguments_ } = action;
+    return reply({ output: [{ type: "function_call", name: type, call_id: `assistant-lab-${fixture ?? "chat"}`, arguments: JSON.stringify(arguments_) }], usage: { input_tokens: 0, output_tokens: 0 } });
   }
   throw new Error(`Unexpected fetch in ${phase}: ${parsed.origin}`);
 };
@@ -67,7 +64,7 @@ async function main() {
       process.stdin.on("error", reject);
     });
     const snapshot = JSON.parse(raw);
-    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot) || snapshot.v !== 1) throw new Error("expected snapshot v1 JSON object");
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot) || typeof snapshot.name !== "string") throw new Error("expected flat character log context");
     if (live && (typeof liveText !== "string" || !liveText.trim() || process.argv.length !== 4)) throw new Error("usage: assistant-lab.mjs --live 'consulta libre'");
     if (process.argv[2] === "--fixture" && (!fixtures[fixture] || process.argv.length !== 4)) throw new Error("usage: assistant-lab.mjs --fixture pvp|roll");
 
@@ -95,7 +92,7 @@ async function main() {
     await routeAssistant("requests", {
       method: "POST",
       headers: { authorization: "Bearer assistant-lab-token", "content-type": "application/json" },
-      body: { requestId: process.env.ASSISTANT_LAB_REQUEST_ID ?? randomUUID(), responseMode: "text", text: live ? liveText : "Di al clan: ¡Hola, clan!", characterContext: snapshot },
+      body: { requestId: process.env.ASSISTANT_LAB_REQUEST_ID ?? randomUUID(), responseMode: "text", text: live ? liveText : process.argv[2] === '--sit-incident' ? '¿Puedes sentar a mi personaje?' : "Di al clan: ¡Hola, clan!", logCharacterContext: snapshot },
     }, response);
 
     if (response.statusCode < 200 || response.statusCode >= 300) {

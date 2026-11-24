@@ -2,17 +2,14 @@ package app.gamenative.ui.screen.wow.assistant
 
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.view.KeyEvent
 import com.winlator.xserver.XServer
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
 import org.json.JSONObject
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
 
-/** Delivers only the structured chat actions supported by the assistant contract. */
+/** Sends the input used by the assistant bridge. */
 internal object AssistantGameInput {
     private val mainHandler = Handler(Looper.getMainLooper())
     val gameCommands = setOf(
@@ -35,7 +32,7 @@ internal object AssistantGameInput {
         val nonce = UUID.randomUUID().toString()
         val payload = "chat|1|$requestId|$nonce|$channel|${hex(action.text)}"
         trace.event("action_received", "chat", JSONObject().put("channel", channel).put("text", action.text))
-        deliver(xServer, "start|1|$requestId|$nonce", isCurrent, onComplete, bridgePayload = payload, requestId = requestId, nonce = nonce, trace = trace)
+        deliverTypedCommand(xServer, payload, requestId, nonce, isCurrent, onComplete, {}, trace)
     }
 
     fun chatCommand(action: AssistantAction.SendChat): String? = when (action.channel.lowercase()) {
@@ -66,37 +63,7 @@ internal object AssistantGameInput {
         val nonce = UUID.randomUUID().toString()
         val payload = "command|1|$requestId|$nonce|${action.command}|${hex(action.argument.orEmpty())}"
         trace.event("action_received", "game_command", JSONObject().put("command", action.command).put("argument", action.argument.orEmpty()))
-        deliver(xServer, "start|1|$requestId|$nonce", isCurrent, onComplete, bridgePayload = payload, requestId = requestId, nonce = nonce, trace = trace)
-    }
-
-    suspend fun requestCharacterContext(
-        xServer: XServer,
-        requestId: String,
-        trace: AssistantTrace,
-        isCurrent: () -> Boolean,
-    ): JSONObject? = suspendCancellableCoroutine { continuation ->
-        var cancelDelivery: (() -> Unit)? = null
-        var resumed = false
-        fun finish(value: JSONObject?) {
-            if (!resumed && continuation.isActive) {
-                resumed = true
-                continuation.resume(value)
-            }
-        }
-        continuation.invokeOnCancellation { cancelDelivery?.invoke() }
-        val nonce = UUID.randomUUID().toString()
-        cancelDelivery = deliver(
-            xServer,
-            "start|1|$requestId|$nonce",
-            { continuation.isActive && isCurrent() },
-            { delivered, _ -> if (!delivered) finish(null) },
-            bridgePayload = "context|1|$requestId|$nonce",
-            requestId = requestId,
-            nonce = nonce,
-            trace = trace,
-            contextRead = true,
-            onContext = { value -> finish(value) },
-        )
+        deliverTypedCommand(xServer, payload, requestId, nonce, isCurrent, onComplete, {}, trace)
     }
 
     private fun hex(value: String) = value.toByteArray(StandardCharsets.UTF_8)
@@ -120,265 +87,132 @@ internal object AssistantGameInput {
         }
         val nonce = UUID.randomUUID().toString()
         val encodedName = action.name.toByteArray(StandardCharsets.UTF_8).joinToString("") { "%02x".format(Locale.US, it) }
-        val command = "start|1|$requestId|$nonce"
         trace.event("action_received", "add_waypoint", JSONObject().put("mapId", action.mapId).put("x", action.x).put("y", action.y).put("name", action.name))
         val payload = String.format(Locale.US, "payload|1|%s|%s|%d|%.6f|%.6f|%s", requestId, nonce,
             action.mapId, action.x, action.y, encodedName)
-        deliver(xServer, command, isCurrent, onComplete, bridgePayload = payload, requestId = requestId,
-            nonce = nonce, onBridgeStatus = onStatus, trace = trace)
+        deliverTypedCommand(xServer, payload, requestId, nonce, isCurrent, onComplete, onStatus, trace)
     }
 
-    private fun deliver(
+    private fun deliverTypedCommand(
         xServer: XServer,
-        command: String,
+        payload: String,
+        requestId: String?,
+        nonce: String?,
         isCurrent: () -> Boolean,
         onComplete: (Boolean, String) -> Unit,
-        bridgePayload: String? = null,
-        requestId: String? = null,
-        nonce: String? = null,
-        onBridgeStatus: (String) -> Unit = {},
-        contextRead: Boolean = false,
+        onBridgeStatus: (String) -> Unit,
         trace: AssistantTrace,
-        onContext: (JSONObject?) -> Unit = {},
     ): () -> Unit {
-        var clipboardGeneration = -1L
-        var pasteQueued = false
+        val commandNonce = nonce.orEmpty()
+        val encoded = hex(payload) + "z"
         var finished = false
-        var incomingToken = -1L
-        trace.event(if (contextRead) "context_delivery" else "delivery", "started", JSONObject().put("nonce", nonce).put("payloadKind", if (contextRead) "context" else "action"))
-
-        fun completeOnce(delivered: Boolean, bridgeStatus: String? = null) {
+        var emitted = 0
+        var sampleFailure: String? = null
+        val textureStages = linkedSetOf<String>()
+        fun complete(delivered: Boolean, status: String) {
             if (finished) return
             finished = true
-            pasteQueued = false
-            if (clipboardGeneration >= 0) {
-                xServer.selectionManager.cancelClipboardReadCallbacks(clipboardGeneration)
-                if (contextRead) xServer.selectionManager.releaseClipboardData(clipboardGeneration)
-            }
-            if (incomingToken >= 0) xServer.selectionManager.cancelIncomingClipboardText(incomingToken)
-            trace.event(if (contextRead) "context_delivery" else "delivery", if (delivered) "acknowledged" else bridgeStatus ?: "not_confirmed", JSONObject().put("status", bridgeStatus ?: if (delivered) "ok" else "no_ack").put("nonce", nonce))
-            if (bridgeStatus != null) onBridgeStatus(bridgeStatus)
-            onComplete(delivered, bridgeStatus ?: if (delivered) "ok" else "no_ack")
+            trace.event("typed_transport", if (delivered) "acknowledged" else status, JSONObject()
+                .put("requestId", requestId).put("nonce", commandNonce).put("status", status)
+                .put("keysEmitted", emitted).put("keyCount", encoded.length)
+                .put("confirmed", delivered))
+            if (status != "ok") onBridgeStatus(status)
+            onComplete(delivered, status)
         }
-
-        fun failDelivery() {
-            try {
-                try {
-                    releaseCtrl(xServer)
-                } catch (error: RuntimeException) {
-                    trace.event("delivery_exception", "error", JSONObject().put("class", error.javaClass.name).put("message", error.message.orEmpty()).put("stackTrace", error.stackTraceToString()))
-                    // Preserve the failed-delivery callback if the X server is closing.
+        fun sample() {
+            if (finished) return
+            AssistantTextureTraceSampler.sample(commandNonce) { stages, terminal, failure ->
+                if (finished) return@sample
+                if (failure != null) sampleFailure = failure
+                val newlySeen = stages - textureStages
+                if (newlySeen.isNotEmpty()) {
+                    textureStages.addAll(newlySeen)
+                    trace.visualMarker(commandNonce, newlySeen)
                 }
-            } finally {
-                completeOnce(false)
+                if (terminal != null && terminal > 0) {
+                    val statuses = listOf(
+                        "", "ok", "tomtom_missing", "invalid_waypoint", "api_error", "invalid_chat",
+                        "chat_error", "chat_uncertain", "chat_timeout", "command_error", "command_uncertain",
+                        "duplicate_mismatch", "dispatch_error", "invalid_command",
+                    )
+                    val status = statuses.getOrNull(terminal) ?: "unknown_terminal_$terminal"
+                    complete(terminal == 1, status)
+                } else if (!finished) mainHandler.postDelayed({ sample() }, 250)
             }
         }
-
-        fun isActive(): Boolean {
-            if (finished) return false
-            if (!isCurrent()) {
-                trace.event("delivery", "session_changed", JSONObject().put("nonce", nonce))
-                completeOnce(false, "session_changed")
-                return false
-            }
-            return true
-        }
-
-        fun readBridgeAck(expectReady: Boolean, callback: (String) -> Unit) {
-            val deadline = SystemClock.uptimeMillis() + if (expectReady) 2_000 else 6_000
-            val prefix = "WFBRIDGE:1:$requestId:$nonce:"
-            var acknowledged = false
-            var reading = false
-            var polls = 0
-            fun poll() {
-                if (acknowledged || !isActive()) return
-                polls++
-                if (SystemClock.uptimeMillis() >= deadline) {
-                    trace.event(if (expectReady) "bridge_ready" else "bridge_result", "timeout", JSONObject().put("timeoutMs", if (expectReady) 2000 else 6000).put("polls", polls))
-                    completeOnce(false, "no_ack")
-                    return
-                }
-                try {
-                    if (!reading) {
-                        reading = true
-                        if (!sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_F12) } ||
-                            !sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_C) }) {
-                            completeOnce(false, "no_ack")
-                            return
-                        }
-                        // Keep a pending X11 read until its callback or the phase deadline, even on slow Wine sessions.
-                        mainHandler.postDelayed({
-                            if (acknowledged || !isActive()) return@postDelayed
-                            try {
-                                incomingToken = xServer.selectionManager.requestIncomingClipboardText { ack ->
-                                    mainHandler.post {
-                                        if (acknowledged || !isActive()) return@post
-                                        reading = false
-                                        val response = ack?.takeIf { it.startsWith(prefix) }?.removePrefix(prefix)
-                                        val contextPayload = contextRead && response?.startsWith("context:") == true
-                                        val traceSeparator = if (contextPayload) -1 else response?.indexOf("|trace:") ?: -1
-                                        val status = if (traceSeparator >= 0) response!!.substring(0, traceSeparator) else response
-                                        if (traceSeparator >= 0) trace.importLua(response!!.substring(traceSeparator + 7), nonce)
-                                        val expected = if (expectReady) "ready" else "ok"
-                                        val errors = setOf(
-                                            "tomtom_missing", "invalid_waypoint", "api_error", "invalid_chat", "chat_error",
-                                            "command_error", "chat_uncertain", "command_uncertain", "duplicate_mismatch",
-                                            "dispatch_error", "chat_timeout",
-                                        )
-                                        val isContextResponse = contextRead &&
-                                            (status == "context_error" || status?.startsWith("context:") == true)
-                                        if (status != null && (status == expected || status in errors || isContextResponse)) {
-                                            acknowledged = true
-                                            trace.event(if (expectReady) "bridge_ready" else "bridge_result", if (contextPayload) "context" else status, JSONObject().put("nonce", nonce).put("polls", polls))
-                                            try {
-                                                callback(status)
-                                            } catch (error: RuntimeException) {
-                                                trace.event("delivery_exception", "error", JSONObject().put("class", error.javaClass.name).put("message", error.message.orEmpty()).put("stackTrace", error.stackTraceToString()))
-                                                failDelivery()
-                                            }
-                                        }
-                                    }
-                                }
-                            } catch (error: RuntimeException) {
-                                trace.event("delivery_exception", "error", JSONObject().put("class", error.javaClass.name).put("message", error.message.orEmpty()).put("stackTrace", error.stackTraceToString()))
-                                failDelivery()
-                            }
-                        }, 50)
-                    }
-                    mainHandler.postDelayed({ poll() }, 200)
-                } catch (error: RuntimeException) {
-                    trace.event("delivery_exception", "error", JSONObject().put("class", error.javaClass.name).put("message", error.message.orEmpty()).put("stackTrace", error.stackTraceToString()))
-                    failDelivery()
-                }
-            }
-            mainHandler.postDelayed({ poll() }, 100)
-        }
-
-        mainHandler.postDelayed({
-            if (!finished) {
-                trace.event("delivery", "global_timeout", JSONObject().put("timeoutMs", 15000).put("nonce", nonce))
-                runCatching { releaseCtrl(xServer) }
-                completeOnce(false, "no_ack")
-            }
-        }, 15_000)
-
+        trace.event("typed_transport", "started", JSONObject().put("requestId", requestId)
+            .put("nonce", commandNonce).put("payloadKind", payload.substringBefore('|'))
+            .put("keyCount", encoded.length))
         mainHandler.post {
+            if (finished) return@post
             try {
-                if (!isActive()) return@post
-                clipboardGeneration = xServer.selectionManager.setClipboardData(command, {
-                    trace.event("clipboard", "initial_copy_callback")
-                    mainHandler.post retryPasteAfterTargets@{
-                        try {
-                            if (!pasteQueued || !isActive()) return@retryPasteAfterTargets
-                            if (!sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_A) } ||
-                                !sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_V) }
-                            ) completeOnce(false)
-                        } catch (error: RuntimeException) {
-                            trace.event("delivery_exception", "error", JSONObject().put("class", error.javaClass.name).put("message", error.message.orEmpty()).put("stackTrace", error.stackTraceToString()))
-                            failDelivery()
-                        }
+                if (!isCurrent()) {
+                    complete(false, "session_changed")
+                    return@post
+                }
+                ctrlTap(xServer, KeyEvent.KEYCODE_F11)
+                trace.event("typed_transport", "field_focused", JSONObject().put("requestId", requestId).put("nonce", commandNonce))
+                fun emitBlock() {
+                    if (finished) return
+                    if (!isCurrent()) {
+                        complete(false, "session_changed")
+                        return
                     }
-                }) {
-                    trace.event("clipboard", "initial_paste_callback")
-                    mainHandler.post commandPasted@{
-                        try {
-                            if (!pasteQueued || !isActive()) return@commandPasted
-                            if (bridgePayload != null) pasteQueued = false
-                            if (bridgePayload == null) {
-                                if (!sendIfCurrent(xServer, isCurrent) { tap(xServer, KeyEvent.KEYCODE_ENTER) }) completeOnce(false)
-                                else completeOnce(true)
-                            } else readBridgeAck(expectReady = true) { status ->
-                                    if (status != "ready") {
-                                        completeOnce(false, status)
-                                    } else {
-                                        var payloadPending = true
-                                         clipboardGeneration = xServer.selectionManager.setClipboardData(bridgePayload, {
-                                             trace.event("clipboard", "payload_copy_callback")
-                                            mainHandler.post {
-                                                if (payloadPending && isActive() &&
-                                                    (!sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_F12) } ||
-                                                        !sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_A) } ||
-                                                        !sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_V) })) {
-                                                    completeOnce(false, "no_ack")
-                                                }
-                                            }
-                                         }) {
-                                             trace.event("clipboard", "payload_paste_callback")
-                                            mainHandler.post {
-                                                payloadPending = false
-                                                if (isActive()) readBridgeAck(expectReady = false) { result ->
-                                                     if (contextRead) {
-                                                         val value = result.takeIf { it.startsWith("context:") }
-                                                             ?.removePrefix("context:")
-                                                             ?.let { raw ->
-                                                                  runCatching { JSONObject(raw) }.getOrNull()?.takeIf { json ->
-                                                                      (json.opt("v") as? Number)?.toDouble() == 1.0
-                                                                  }?.also { json ->
-                                                                      trace.importLua(json.optJSONObject("_trace")?.toString(), nonce)
-                                                                      json.remove("_trace")
-                                                                  }
-                                                             }
-                                                          completeOnce(value != null, if (value != null) "context" else "context_error")
-                                                         onContext(value)
-                                                     } else completeOnce(result == "ok", result)
-                                                }
-                                            }
-                                        }
-                                        if (!sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_F12) } ||
-                                            !sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_A) } ||
-                                            !sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_V) }) {
-                                            completeOnce(false, "no_ack")
-                                        }
-                                    }
-                                }
-                        } catch (error: RuntimeException) {
-                            trace.event("delivery_exception", "error", JSONObject().put("class", error.javaClass.name).put("message", error.message.orEmpty()).put("stackTrace", error.stackTraceToString()))
-                            failDelivery()
+                    val end = (emitted + 24).coerceAtMost(encoded.length)
+                    try {
+                        while (emitted < end) {
+                            tap(xServer, keyCode(encoded[emitted]))
+                            emitted++
                         }
+                        trace.event("typed_transport", "keys_emitted", JSONObject()
+                            .put("requestId", requestId).put("nonce", commandNonce)
+                            .put("emitted", emitted).put("keyCount", encoded.length))
+                        if (emitted < encoded.length) mainHandler.postDelayed({ emitBlock() }, 1)
+                        else {
+                            trace.event("typed_transport", "typing_finished", JSONObject()
+                                .put("requestId", requestId).put("nonce", commandNonce).put("keysEmitted", emitted))
+                            sample()
+                        }
+                    } catch (error: RuntimeException) {
+                        trace.event("typed_transport", "error", JSONObject().put("requestId", requestId)
+                            .put("nonce", commandNonce).put("keysEmitted", emitted)
+                            .put("class", error.javaClass.name).put("message", error.message.orEmpty())
+                            .put("stackTrace", error.stackTraceToString()))
+                        runCatching { releaseCtrl(xServer) }
+                        complete(false, "dispatch_error")
                     }
                 }
-                // A private addon binding focuses its hidden transport edit box without opening chat.
-                if (!sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_F12) }) {
-                    completeOnce(false)
-                } else {
-                    mainHandler.postDelayed({
-                        try {
-                            if (!isActive()) return@postDelayed
-                            if (!sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_A) } ||
-                                !sendIfCurrent(xServer, isCurrent) { ctrlTap(xServer, KeyEvent.KEYCODE_V) }
-                            ) {
-                                completeOnce(false)
-                            } else {
-                                pasteQueued = true
-                            }
-                        } catch (error: RuntimeException) {
-                            trace.event("delivery_exception", "error", JSONObject().put("class", error.javaClass.name).put("message", error.message.orEmpty()).put("stackTrace", error.stackTraceToString()))
-                            failDelivery()
-                        }
-                    }, 150)
-                }
+                emitBlock()
+                mainHandler.postDelayed({
+                    if (!finished) {
+                        trace.event("typed_transport", "timeout_unconfirmed", JSONObject()
+                            .put("requestId", requestId).put("nonce", commandNonce)
+                            .put("keysEmitted", emitted).put("sampleFailure", sampleFailure))
+                        complete(false, "no_ack")
+                    }
+                }, 15_000)
             } catch (error: RuntimeException) {
-                trace.event("delivery_exception", "error", JSONObject().put("class", error.javaClass.name).put("message", error.message.orEmpty()).put("stackTrace", error.stackTraceToString()))
-                failDelivery()
+                trace.event("typed_transport", "error", JSONObject().put("requestId", requestId)
+                    .put("nonce", commandNonce).put("keysEmitted", emitted)
+                    .put("class", error.javaClass.name).put("message", error.message.orEmpty())
+                    .put("stackTrace", error.stackTraceToString()))
+                runCatching { releaseCtrl(xServer) }
+                complete(false, "dispatch_error")
             }
         }
-
         return {
-            mainHandler.post {
-                if (!finished) {
-                    trace.event("delivery", "cancelled", JSONObject().put("nonce", nonce))
-                    runCatching { releaseCtrl(xServer) }
-                    completeOnce(false, "cancelled")
-                }
-            }
+            mainHandler.post { complete(false, "cancelled") }
         }
     }
 
-    private fun sendIfCurrent(xServer: XServer, isCurrent: () -> Boolean, send: () -> Unit): Boolean {
-        if (!isCurrent()) return false
-        send()
-        return isCurrent()
+    private fun keyCode(character: Char): Int = when (character) {
+        in '0'..'9' -> KeyEvent.KEYCODE_0 + (character - '0')
+        in 'a'..'f' -> KeyEvent.KEYCODE_A + (character - 'a')
+        'z' -> KeyEvent.KEYCODE_Z
+        else -> error("Unsupported typed transport character: $character")
     }
+
+    fun requestVisualContext(xServer: XServer) = ctrlTap(xServer, KeyEvent.KEYCODE_F10)
 
     private fun tap(xServer: XServer, keyCode: Int) {
         keyEvent(xServer, KeyEvent.ACTION_DOWN, keyCode)

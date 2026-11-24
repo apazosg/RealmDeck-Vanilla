@@ -125,10 +125,10 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
     var retryAudio by remember { mutableStateOf<File?>(null) }
     var retryText by remember { mutableStateOf<String?>(null) }
     var retryRequestId by remember { mutableStateOf<String?>(null) }
+    var retryContinuation by remember { mutableStateOf<AssistantContinuationRetry?>(null) }
     var retryDuration by remember { mutableStateOf(0.0) }
-    var contextSnapshotRequestId by remember { mutableStateOf<String?>(null) }
-    var characterContextSnapshot by remember { mutableStateOf<JSONObject?>(null) }
     var followUpContext by remember { mutableStateOf<String?>(null) }
+    val actionMemory = remember { AssistantActionMemory() }
     var captureStartedAt by remember { mutableStateOf(0L) }
     var canRetry by remember { mutableStateOf(false) }
     var panelSources by remember { mutableStateOf(emptyList<AssistantSource>()) }
@@ -156,6 +156,139 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
     var lastY by remember { mutableStateOf(0f) }
     var finishCaptureAction: (() -> Unit)? = null
     fun gameMic() = PluviaApp.xEnvironment?.getComponent(MicrophoneComponent::class.java)
+
+    fun continueToolTurn(
+        parentRequestId: String,
+        continuation: AssistantContinuation,
+        responseMode: AssistantResponseMode,
+        outcome: AssistantActionOutcome,
+        bridgeStatus: String,
+        callGeneration: Int,
+        trace: AssistantTrace,
+    ) {
+        processing = true
+        deliveryPending = true
+        scope.launch {
+            var streamBalance: Long? = null
+            val streamAudioFailed = AtomicBoolean(false)
+            val responseAudioSink = if (responseMode == AssistantResponseMode.VOICE) {
+                lateinit var created: AssistantStreamingAudio
+                created = AssistantStreamingAudio(
+                    onStarted = { handler.post {
+                        trace.event("audio_playback", "started")
+                        if (streamingAudio === created && callGeneration == generation.get() && lifecycleResumed) speaking = true
+                    } },
+                    onCompleted = { handler.post {
+                        trace.event("audio_playback", "completed")
+                        if (streamingAudio === created && callGeneration == generation.get() && lifecycleResumed) {
+                            speaking = false
+                            status = "Respuesta reproducida${streamBalance?.let { ". Saldo: $it" }.orEmpty()}"
+                            streamingAudio = null
+                        }
+                    } },
+                    onError = {
+                        trace.event("audio_playback", "error")
+                        streamAudioFailed.set(true)
+                        handler.post {
+                            if (streamingAudio === created && callGeneration == generation.get() && lifecycleResumed) {
+                                speaking = false
+                                status = "No se pudo reproducir la respuesta."
+                            }
+                        }
+                    },
+                )
+                streamingAudio = created
+                created
+            } else null
+            try {
+                trace.event("tool_continuation", "started", JSONObject().put("outcome", outcome.value).put("bridgeStatus", bridgeStatus))
+                val finalReply = client.continueAction(parentRequestId, continuation, responseMode, outcome, bridgeStatus) { pcm ->
+                    if (callGeneration == generation.get()) responseAudioSink?.offer(pcm)
+                }
+                if (callGeneration != generation.get() || !lifecycleResumed) return@launch
+                streamBalance = finalReply.balance
+                if (!finalReply.audioStreamed) {
+                    responseAudioSink?.close()
+                    if (streamingAudio === responseAudioSink) streamingAudio = null
+                }
+                val finalAnswer = finalReply.result as? AssistantAction.Answer ?: error("La continuación no devolvió una respuesta final.")
+                balance = finalReply.balance
+                val toolMemoryContext = actionMemory.context
+                actionMemory.rememberOrdinary(finalAnswer)
+                followUpContext = listOfNotNull(toolMemoryContext, actionMemory.context).distinct().joinToString("; ")
+                answer = finalAnswer.takeIf { responseMode == AssistantResponseMode.TEXT }
+                panelSources = finalAnswer.sources
+                showSources = false
+                trace.event("tool_continuation", "succeeded", JSONObject().put("type", "answer"))
+                if (responseMode == AssistantResponseMode.VOICE) {
+                    if (finalReply.audioStreamed) {
+                        if (streamAudioFailed.get()) error("No se pudo reproducir la respuesta.")
+                        val audioSink = responseAudioSink ?: error("No se pudo preparar la reproducción.")
+                        audioSink.finish()
+                        trace.event("audio_playback", "stream_queued")
+                    } else {
+                        val audio = finalAnswer.audio ?: error("La respuesta final no incluye audio.")
+                        val audioFile = File(context.cacheDir, "assistant-response-$parentRequestId")
+                        audioFile.writeBytes(android.util.Base64.decode(audio.base64, android.util.Base64.DEFAULT))
+                        val oldPlayer = player
+                        player = null
+                        streamingAudio?.close()
+                        streamingAudio = null
+                        speaking = false
+                        runCatching { oldPlayer?.stop() }
+                        runCatching { oldPlayer?.release() }
+                        playbackFile?.delete()
+                        playbackFile = null
+                        val audioPlayer = MediaPlayer()
+                        player = audioPlayer
+                        playbackFile = audioFile
+                        audioPlayer.setDataSource(audioFile.absolutePath)
+                        audioPlayer.setOnCompletionListener {
+                            if (player === audioPlayer) {
+                                trace.event("audio_playback", "completed")
+                                player = null
+                                speaking = false
+                                playbackFile = null
+                                runCatching { audioPlayer.release() }
+                                audioFile.delete()
+                                status = "Respuesta reproducida. Saldo: ${finalReply.balance}"
+                            }
+                        }
+                        audioPlayer.prepare()
+                        audioPlayer.start()
+                        speaking = true
+                    }
+                    panelOpen = false
+                    status = "Reproduciendo respuesta…"
+                } else {
+                    panelOpen = true
+                    status = "Respuesta lista. Saldo: ${finalReply.balance}"
+                }
+                settings.markHandled(parentRequestId)
+                canRetry = false
+                retryAudio?.delete()
+                retryAudio = null
+                retryText = null
+                retryRequestId = null
+                retryContinuation = null
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                responseAudioSink?.close()
+                if (streamingAudio === responseAudioSink) streamingAudio = null
+                trace.event("tool_continuation", "error", JSONObject().put("class", error.javaClass.name).put("message", error.message.orEmpty()))
+                if (callGeneration == generation.get() && lifecycleResumed) {
+                    status = assistantRequestErrorMessage(error)
+                    canRetry = true
+                }
+            } finally {
+                if (callGeneration == generation.get()) {
+                    processing = false
+                    deliveryPending = false
+                }
+            }
+        }
+    }
 
     fun stopPlayback() {
         val current = player
@@ -294,6 +427,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         retryRequestId = requestId
         retryDuration = duration
         val trace = AssistantTrace(context.applicationContext, requestId)
+        AssistantLogCollector.observeAttempt(requestId)
         trace.event("attempt", "started", JSONObject().put("attemptId", trace.attemptId).apply {
             if (file != null) put("durationSeconds", duration)
         })
@@ -301,6 +435,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         processing = true
         hideVoiceResultPanel = false
         status = "Procesando…"
+        actionMemory.beginTurn()
         val callGeneration = generation.get()
         val isCurrentGame = {
             callGeneration == generation.get() &&
@@ -323,27 +458,11 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     status = "Esta solicitud ya se había gestionado."
                     return@launch
                 }
-                val characterContext = if (contextSnapshotRequestId == requestId) {
-                    trace.event("character_context", if (characterContextSnapshot == null) "cached_absent" else "cached")
-                    characterContextSnapshot
-                } else {
-                    trace.event("character_context", "requested")
-                    val snapshot = try {
-                        if (xServer != null && isCurrentGame()) {
-                            AssistantGameInput.requestCharacterContext(xServer, requestId, trace, isCurrentGame)
-                        } else null
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Exception) {
-                        trace.event("character_context", "error", JSONObject().put("class", error.javaClass.name).put("message", error.message.orEmpty()).put("stackTrace", error.stackTraceToString()))
-                        null
-                    }
-                    if (!isCurrentGame()) return@launch
-                    contextSnapshotRequestId = requestId
-                    characterContextSnapshot = snapshot
-                    trace.event("character_context", if (snapshot == null) "absent" else "obtained")
-                    snapshot
-                }
+                val visualContext = AssistantVisualContext.read()
+                if (!isCurrentGame()) return@launch
+                val characterContext = visualContext.snapshot?.put("source", "visual")
+                trace.event("character_context", if (characterContext == null) "absent" else "obtained",
+                    JSONObject().put("source", "visual").put("readMs", visualContext.elapsedMs))
                 var streamBalance: Long? = null
                 val streamAudioFailed = AtomicBoolean(false)
                 val requestAudioSink = if (responseMode == AssistantResponseMode.VOICE) {
@@ -418,7 +537,6 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     is AssistantAction.AddWaypoint -> "add_waypoint"
                     is AssistantAction.Answer -> "answer"
                 }))
-                followUpContext = result.followUpContext()
                 val localGuidance = when {
                     result is AssistantAction.SendChat && result.channel.equals("whisper", ignoreCase = true) ->
                         "Solo puedo responder a susurros, no iniciar nuevos."
@@ -457,6 +575,30 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                 when (result) {
                     is AssistantAction.SendChat, is AssistantAction.AddWaypoint, is AssistantAction.GameCommand -> {
                         val server = xServer!!
+                        val memoryTurn = actionMemory.beginAction()
+                        val actionUserId = client.savedSession()?.user?.id ?: error("Sesión no disponible.")
+                        settings.saveActionContinuation(actionUserId, reply.requestId, reply.continuation)
+                        val savedReceipt = settings.actionReceipt(actionUserId, reply.requestId)
+                        if (savedReceipt?.dispatched == true) {
+                            val savedOutcome = savedReceipt.outcome ?: AssistantActionOutcome.UNCONFIRMED
+                            val savedStatus = savedReceipt.bridgeStatus ?: "unconfirmed"
+                            val continuation = savedReceipt.continuation ?: reply.continuation
+                            if (continuation != null) {
+                                followUpContext = actionMemory.completeAction(memoryTurn, result, savedOutcome, savedStatus) ?: followUpContext
+                                retryContinuation = AssistantContinuationRetry(reply.requestId, continuation, responseMode, savedOutcome, savedStatus)
+                                continueToolTurn(reply.requestId, continuation, responseMode, savedOutcome, savedStatus, callGeneration, trace)
+                                waitingForDelivery = true
+                                return@launch
+                            }
+                            status = "Esta acción ya se había despachado y no puede repetirse."
+                            canRetry = false
+                            return@launch
+                        }
+                        if (!settings.claimActionDispatch(actionUserId, reply.requestId)) {
+                            status = "Esta acción ya se había despachado y no puede repetirse."
+                            canRetry = false
+                            return@launch
+                        }
                         val successStatus = when (result) {
                             is AssistantAction.SendChat -> "Mensaje enviado. Saldo: ${reply.balance}"
                             is AssistantAction.AddWaypoint -> {
@@ -467,7 +609,9 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                             is AssistantAction.Answer -> error("Acción inesperada.")
                         }
                         var deliveryFailureStatus = "no_ack"
+                        val callbackConsumed = AtomicBoolean(false)
                         val onDelivered: (Boolean, String) -> Unit = { delivered, bridgeStatus ->
+                            if (callbackConsumed.compareAndSet(false, true)) {
                             val deliveryStatus = if (!delivered) "not_confirmed" else when (result) {
                                 is AssistantAction.SendChat, is AssistantAction.AddWaypoint -> "confirmed"
                                 is AssistantAction.GameCommand -> "dispatched"
@@ -475,26 +619,44 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                             }
                             trace.event("delivery_callback", deliveryStatus, JSONObject().put("status", bridgeStatus))
                             if (!delivered) deliveryFailureStatus = bridgeStatus
+                            val outcome = assistantDeliveryOutcome(delivered, bridgeStatus)
+                            val saved = settings.completeActionDispatch(actionUserId, reply.requestId, outcome, bridgeStatus)
                             if (callGeneration == generation.get() && deliveryPending) {
                                 deliveryTimeoutJob?.cancel()
                                 deliveryTimeoutJob = null
                                 if (!isCurrentGame()) {
+                                    followUpContext = actionMemory.completeAction(
+                                        memoryTurn, result, AssistantActionOutcome.FAILED, "game_unavailable",
+                                    ) ?: followUpContext
                                     deliveryPending = false
                                     processing = false
                                     canRetry = false
                                     status = "La partida ya no está disponible."
                                 } else if (delivered) {
+                                    followUpContext = actionMemory.completeAction(
+                                        memoryTurn, result, AssistantActionOutcome.CONFIRMED, bridgeStatus,
+                                    ) ?: followUpContext
                                     deliveryPending = false
                                     processing = false
                                     canRetry = false
-                                    status = if (settings.markHandled(reply.requestId)) successStatus
+                                    status = if (reply.continuation != null) successStatus else if (settings.markHandled(reply.requestId)) successStatus
                                     else "Esta solicitud ya se había gestionado."
-                                    retryAudio?.takeIf { it != file }?.delete()
-                                    file?.delete()
-                                    retryAudio = null
-                                    retryText = null
-                                    retryRequestId = null
+                                    if (saved && reply.continuation != null) {
+                                        retryContinuation = AssistantContinuationRetry(reply.requestId, reply.continuation, responseMode, outcome, bridgeStatus)
+                                        continueToolTurn(reply.requestId, reply.continuation, responseMode, outcome, bridgeStatus, callGeneration, trace)
+                                        waitingForDelivery = true
+                                    }
+                                    if (reply.continuation == null) {
+                                        retryAudio?.takeIf { it != file }?.delete()
+                                        file?.delete()
+                                        retryAudio = null
+                                        retryText = null
+                                        retryRequestId = null
+                                    }
                                 } else {
+                                    followUpContext = actionMemory.completeAction(
+                                        memoryTurn, result, outcome, deliveryFailureStatus,
+                                    ) ?: followUpContext
                                     deliveryPending = false
                                     processing = false
                                     canRetry = true
@@ -513,7 +675,14 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                                         "duplicate_mismatch" -> "La solicitud ya existe con otro contenido."
                                         else -> "No se recibió confirmación del puente del juego. Comprueba que el addon esté activo y reintenta."
                                     }
+                                    canRetry = reply.continuation != null
+                                    if (saved && reply.continuation != null) {
+                                        retryContinuation = AssistantContinuationRetry(reply.requestId, reply.continuation, responseMode, outcome, bridgeStatus)
+                                        continueToolTurn(reply.requestId, reply.continuation, responseMode, outcome, bridgeStatus, callGeneration, trace)
+                                        waitingForDelivery = true
+                                    }
                                 }
+                            }
                             }
                         }
                         deliveryPending = true
@@ -536,16 +705,30 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                             delay(10_000)
                             if (callGeneration == generation.get() && deliveryPending) {
                                 trace.event("ui_delivery_timeout", "timeout", JSONObject().put("timeoutMs", 10000))
-                                generation.incrementAndGet()
                                 deliveryPending = false
                                 processing = false
-                                canRetry = true
-                                status = "No se pudo confirmar la entrega al juego. Puedes reintentar."
+                                canRetry = reply.continuation != null
+                                followUpContext = actionMemory.completeAction(
+                                    memoryTurn, result, AssistantActionOutcome.UNCONFIRMED, "timeout",
+                                ) ?: followUpContext
+                                val saved = settings.completeActionDispatch(actionUserId, reply.requestId, AssistantActionOutcome.UNCONFIRMED, "timeout")
+                                status = if (reply.continuation != null) {
+                                    "La acción agotó el tiempo de espera sin confirmación. Puedes reintentar la respuesta sin volver a ejecutar la acción."
+                                } else {
+                                    "La acción agotó el tiempo de espera sin confirmación y no se volverá a ejecutar."
+                                }
+                                if (saved && reply.continuation != null) {
+                                    callbackConsumed.set(true)
+                                    retryContinuation = AssistantContinuationRetry(reply.requestId, reply.continuation, responseMode, AssistantActionOutcome.UNCONFIRMED, "timeout")
+                                    continueToolTurn(reply.requestId, reply.continuation, responseMode, AssistantActionOutcome.UNCONFIRMED, "timeout", callGeneration, trace)
+                                }
                             }
                         }
                     }
                     is AssistantAction.Answer -> {
                         if (!isCurrentGame()) return@launch
+                        actionMemory.rememberOrdinary(result)
+                        followUpContext = actionMemory.context
                         answer = result.takeIf { responseMode == AssistantResponseMode.TEXT }
                         panelSources = result.sources
                         showSources = false
@@ -634,7 +817,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     stopPlayback()
                     deliveryPending = false
                     waitingForDelivery = false
-                    status = error.message ?: "Error del asistente."
+                    status = assistantRequestErrorMessage(error)
                     canRetry = true
                 }
             } finally {
@@ -765,7 +948,19 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         val file = retryAudio
         val id = retryRequestId
         val text = retryText
-        if (id != null && text != null) {
+        val continuation = retryContinuation
+        if (continuation != null && id == continuation.parentRequestId) {
+            canRetry = false
+            continueToolTurn(
+                continuation.parentRequestId,
+                continuation.continuation,
+                continuation.responseMode,
+                continuation.outcome,
+                continuation.bridgeStatus,
+                generation.get(),
+                AssistantTrace(context.applicationContext, continuation.parentRequestId),
+            )
+        } else if (id != null && text != null) {
             processRequest(id, AssistantResponseMode.TEXT, null, text, 0.0)
         } else if (file != null && id != null) {
             processAudio(file, id, retryDuration)
@@ -969,6 +1164,17 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
             }
         }
     }
+}
+
+internal fun assistantRequestErrorMessage(error: Exception): String = when ((error as? AssistantClient.ApiException)?.code) {
+    "service-unavailable", "assistant-unavailable" -> "El servicio del asistente no está disponible ahora. No llegó una respuesta completa; puedes reintentar esta misma consulta."
+    "invalid-response" -> "La respuesta del asistente llegó incompleta o no se pudo leer. Puedes reintentar esta misma consulta."
+    "unauthenticated" -> "La sesión ha caducado. Inicia sesión de nuevo."
+    "insufficient-credits" -> "No hay créditos suficientes para completar la consulta."
+    "request-in-progress" -> "La consulta sigue en curso."
+    "service-not-configured" -> "El servicio del asistente todavía no está configurado."
+    "session-invalidated" -> "La sesión cambió durante la consulta. Inténtalo de nuevo."
+    else -> "No se pudo completar la consulta del asistente. Puedes reintentar esta misma consulta."
 }
 
 @Composable

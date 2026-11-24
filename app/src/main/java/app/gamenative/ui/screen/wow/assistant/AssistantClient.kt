@@ -20,6 +20,7 @@ import okio.BufferedSource
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.util.UUID
 import kotlin.coroutines.resume
 
 internal class AssistantClient(context: Context) {
@@ -79,7 +80,7 @@ internal class AssistantClient(context: Context) {
         val revision = synchronized(sessionLock) { generation }
         val body = JSONObject().put("requestId", requestId).put("responseMode", responseMode.value)
             .apply { context?.let { put("context", it) } }
-            .apply { characterContext?.let { put("characterContext", it) } }
+            .apply { characterContext?.let { put("logCharacterContext", it) } }
             .put("audio", JSONObject().put("base64", Base64.encodeToString(audio.readBytes(), Base64.NO_WRAP))
                 .put("mimeType", mimeType).put("durationSeconds", durationSeconds))
         val json = if (responseMode == AssistantResponseMode.VOICE && onAudioChunk != null) {
@@ -101,9 +102,33 @@ internal class AssistantClient(context: Context) {
             .put("responseMode", AssistantResponseMode.TEXT.value)
             .put("text", text)
             .apply { context?.let { put("context", it) } }
-            .apply { characterContext?.let { put("characterContext", it) } }
+            .apply { characterContext?.let { put("logCharacterContext", it) } }
         val json = post("requests", body, current.accessToken)
         parseReply(json, requestId, current, revision)
+    }
+
+    suspend fun continueAction(
+        parentRequestId: String,
+        continuation: AssistantContinuation,
+        responseMode: AssistantResponseMode,
+        outcome: AssistantActionOutcome,
+        bridgeStatus: String,
+        onAudioChunk: ((ByteArray) -> Unit)? = null,
+    ): AssistantReply = withContext(Dispatchers.IO) {
+        val current = currentSession()
+        val revision = synchronized(sessionLock) { generation }
+        val body = JSONObject()
+            .put("requestId", continuation.requestId)
+            .put("parentRequestId", parentRequestId)
+            .put("responseMode", responseMode.value)
+            .put("toolResult", JSONObject()
+                .put("callId", continuation.callId)
+                .put("outcome", outcome.value)
+                .put("bridgeStatus", bridgeStatus))
+        val json = if (responseMode == AssistantResponseMode.VOICE && onAudioChunk != null) {
+            streamRequest(body, current.accessToken, continuation.requestId, revision, onAudioChunk)
+        } else post("requests", body, current.accessToken)
+        parseReply(json, continuation.requestId, current, revision)
     }
 
     private fun parseReply(
@@ -140,7 +165,15 @@ internal class AssistantClient(context: Context) {
             }
             else -> throw ApiException("invalid-response")
         }
-        return AssistantReply(json.getString("requestId"), json.getLong("balance"), action, json.optBoolean("audioStreamed"))
+        if (json.optString("requestId") != requestId) throw ApiException("invalid-response")
+        val continuation = json.optJSONObject("continuation")?.let {
+            val id = it.getString("requestId")
+            val callId = it.getString("callId")
+            val validId = runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)
+            if (!validId || id == requestId || callId.isBlank()) throw ApiException("invalid-response")
+            AssistantContinuation(id, callId)
+        }
+        return AssistantReply(requestId, json.getLong("balance"), action, json.optBoolean("audioStreamed"), continuation)
     }
 
     private suspend fun streamRequest(

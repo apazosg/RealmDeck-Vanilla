@@ -1,5 +1,13 @@
 # Diseño de 008 — Asistente IA
 
+## Un agente con herramientas
+
+Propuesta AG-01: una conversación y un catálogo tipado como fuente de verdad para decidir, explicar capacidades y ejecutar. Reutilizar `foreverdb_get` y `search_web` para investigación; exponer `get_character_context`, `game_command`, `send_chat` (incluido `reply`) y `add_waypoint` con sus parámetros y restricciones reales. Informar al agente de disponibilidad conocida en la sesión sin confundir «compatible» con «funcionando ahora». Una pregunta informativa puede acabar sin ninguna llamada. No mantener un clasificador previo que impida al agente elegir una herramienta ni un segundo catálogo de capacidades en el prompt.
+
+El backend ejecuta las búsquedas; para una herramienta de juego conserva el turno y devuelve a Android una llamada identificada (`requestId`, `toolCallId`, nombre y argumentos). Android la ejecuta con el puente existente y devuelve el resultado asociado a esa llamada: datos en una lectura; `confirmed`, `failed` o `unconfirmed` en una acción, con motivo y evidencia disponible. `pending` no es un resultado terminal. Reanudar el mismo turno con ese resultado de herramienta y entonces redactar texto o voz y guardar la memoria. Una respuesta HTTP exitosa o el envío de teclas no son prueba del efecto. Distinguir despacho del comando y estado observado del personaje. Al reanudar/reintentar no volver a ejecutar una acción ya emitida ni liquidar el turno dos veces, especialmente con susurros y `/pvp`, que puede alternar el estado.
+
+Ejemplo: «¿Puedes sentarme?» como petición → `game_command(sit)` → el launcher devuelve `unconfirmed` → «He enviado la orden, pero no pude confirmar que te sentaras». «¿Qué acciones puedes hacer, por ejemplo sentarme?» → explicación basada en el catálogo, sin llamada de escritura. Modo voz y texto comunican el mismo resultado.
+
 ## Ampliación FR-15: contexto compacto del personaje
 
 Diseño autorizado e implementado localmente el 18-11-2026; comprobaciones con dobles y compilación realizadas, validación integral en juego pendiente. El addon responde a `context|1|requestId|nonce` mediante `WFBRIDGE:1:requestId:nonce:context:<JSON UTF-8>`, después del mismo handshake `ready`. El JSON viaja sin hex/base64, narración ni copias redundantes. El transporte admite instantáneas superiores a los 4 KiB de los antiguos acuses en la sonda descrita abajo. Se conservan correlación, cancelación y limpieza; el contexto no ejecuta acciones de juego.
