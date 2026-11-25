@@ -18,7 +18,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -107,6 +106,8 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
     val context = LocalContext.current
     val settings = remember { AssistantSettings(context) }
     if (!BuildConfig.ASSISTANT_ENABLED || !settings.enabled) return
+    val inWorld = rememberAssistantWorldState(xServer)
+    if (!inWorld) return
     val lifecycle = LocalLifecycleOwner.current
     val client = remember { AssistantClient(context) }
     val scope = rememberCoroutineScope()
@@ -990,11 +991,12 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
 
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        val robotSize = 40.dp
         val initialPosition = with(density) {
-            Offset((maxWidth - 66.dp).toPx(), (maxHeight - 66.dp).toPx())
+            Offset((maxWidth - robotSize - 12.dp).toPx(), (maxHeight - robotSize - 12.dp).toPx())
         }
-        val maxRobotX = with(density) { (maxWidth - 62.dp).toPx().coerceAtLeast(0f) }
-        val maxRobotY = with(density) { (maxHeight - 62.dp).toPx().coerceAtLeast(0f) }
+        val maxRobotX = with(density) { (maxWidth - robotSize - 8.dp).toPx().coerceAtLeast(0f) }
+        val maxRobotY = with(density) { (maxHeight - robotSize - 8.dp).toPx().coerceAtLeast(0f) }
         val storedPosition = robotPosition ?: initialPosition
         val position = Offset(storedPosition.x.coerceIn(0f, maxRobotX), storedPosition.y.coerceIn(0f, maxRobotY))
         val panelVisible = textEntryOpen || panelOpen || recording || processing || speaking || canRetry || (status.isNotEmpty() && !hideVoiceResultPanel)
@@ -1003,11 +1005,11 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
             maxWidth - 16.dp,
         )
         val panelX = if (textEntryOpen) 8.dp else with(density) {
-            (position.x.toDp() - panelWidth / 2 + 27.dp).coerceIn(8.dp, maxWidth - panelWidth - 8.dp)
+            (position.x.toDp() - panelWidth / 2 + robotSize / 2).coerceIn(8.dp, maxWidth - panelWidth - 8.dp)
         }
         val robotTop = with(density) { position.y.toDp() }
         val aboveSpace = (robotTop - 16.dp).coerceAtLeast(0.dp)
-        val belowSpace = (maxHeight - robotTop - 70.dp).coerceAtLeast(0.dp)
+        val belowSpace = (maxHeight - robotTop - robotSize - 16.dp).coerceAtLeast(0.dp)
         val panelAboveRobot = aboveSpace >= belowSpace
         val availablePanelSpace = if (panelAboveRobot) aboveSpace else belowSpace
         val panelHeightLimit = if (textEntryOpen) 360.dp else if (settings.responseMode == AssistantResponseMode.VOICE) 210.dp else 300.dp
@@ -1017,7 +1019,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         val panelY = if (textEntryOpen) 8.dp else if (panelAboveRobot) {
             (robotTop - 8.dp - panelHeight.coerceAtMost(panelMaxHeight)).coerceAtLeast(8.dp)
         } else {
-            robotTop + 62.dp
+            robotTop + robotSize + 8.dp
         }
         val listeningPulse by rememberInfiniteTransition(label = "assistant-listening")
             .animateFloat(0.88f, 1f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "listening-pulse")
@@ -1026,15 +1028,13 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
             contentDescription = if (recording) "Asistente IA, escuchando" else "Asistente IA",
             modifier = Modifier
                 .offset { IntOffset(position.x.toInt(), position.y.toInt()) }
-                .size(54.dp)
+                .size(robotSize)
                 .graphicsLayer {
                     if (recording) {
                         scaleX = listeningPulse
                         scaleY = listeningPulse
                     }
                 }
-                .background(if (recording) Color(0xFF741F1F) else WowForeverDialogStyle.background, WowForeverDialogStyle.shape)
-                .then(if (recording) Modifier.border(2.dp, Color(0xFFFF3B30), WowForeverDialogStyle.shape) else Modifier.frameBorder())
                 .pointerInteropFilter { event ->
                     val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
                     when (event.actionMasked) {

@@ -601,6 +601,41 @@ do
   }
   local raster = CreateFrame("Frame", nil, UIParent)
   raster:SetFrameStrata("TOOLTIP")
+  local markerParent = WorldFrame or UIParent
+  local worldMarker = CreateFrame("Frame", nil, markerParent)
+  worldMarker:SetFrameStrata("TOOLTIP")
+  local markerCells = {}
+  local markerColors = {
+    { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 },
+    { 1, 1, 0 }, { 0, 1, 1 }, { 1, 0, 1 },
+    { 1, 1, 1 }, { 0, 0, 0 }, { 1, 0.5, 0 },
+  }
+  for index, color in ipairs(markerColors) do
+    local cell = worldMarker:CreateTexture(nil, "OVERLAY")
+    cell:SetColorTexture(color[1], color[2], color[3], 1)
+    markerCells[index] = cell
+  end
+  local function resizeWorldMarker()
+    local parentWidth, parentHeight = markerParent:GetWidth(), markerParent:GetHeight()
+    local physicalWidth, physicalHeight = parentWidth, parentHeight
+    if GetPhysicalScreenSize then
+      local width, height = GetPhysicalScreenSize()
+      if width and height and width > 0 and height > 0 then
+        physicalWidth, physicalHeight = width, height
+      end
+    end
+    local unitX, unitY = parentWidth / physicalWidth, parentHeight / physicalHeight
+    worldMarker:SetSize(9 * unitX, 9 * unitY)
+    worldMarker:ClearAllPoints()
+    worldMarker:SetPoint("TOPRIGHT", markerParent, "TOPRIGHT", -unitX, -unitY)
+    for index, cell in ipairs(markerCells) do
+      cell:SetSize(3 * unitX, 3 * unitY)
+      cell:ClearAllPoints()
+      cell:SetPoint("TOPLEFT", worldMarker, "TOPLEFT", ((index - 1) % 3) * 3 * unitX, -math.floor((index - 1) / 3) * 3 * unitY)
+    end
+  end
+  resizeWorldMarker()
+  worldMarker:Hide()
   local rasterWidth, rasterHeight = 72, 24
   local rasterCells, rendered = {}, {}
   local rasterSession, heartbeat, elapsed = 0, 0, 0
@@ -734,7 +769,10 @@ do
   raster:RegisterEvent("UI_SCALE_CHANGED")
   raster:RegisterEvent("DISPLAY_SIZE_CHANGED")
   raster:SetScript("OnEvent", function(_, event)
-    if event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then resizeRaster() end
+    if event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
+      resizeRaster()
+      resizeWorldMarker()
+    end
   end)
   local rasterButton = CreateFrame("Button", "WoWForeverAssistantBridgeRasterButton", UIParent, "SecureActionButtonTemplate")
   rasterButton:RegisterForClicks("AnyDown")
@@ -758,11 +796,14 @@ do
       inWorld, lastContext = false, nil
       pulseUntil = 0
       raster:Hide()
+      worldMarker:Hide()
       return
     end
     if not contextEvents[event] then return chatResult(self, event, ...) end
     if event == "PLAYER_ENTERING_WORLD" then
       inWorld = true
+      resizeWorldMarker()
+      worldMarker:Show()
     end
     if not inWorld then return end
     local context = captureContext(event, ...)

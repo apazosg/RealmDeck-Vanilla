@@ -1,0 +1,129 @@
+package app.gamenative.ui.screen.wow.assistant
+
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.SurfaceView
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import app.gamenative.PluviaApp
+import com.winlator.xserver.XServer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.math.ceil
+import kotlin.math.floor
+
+@Composable
+internal fun rememberAssistantWorldState(xServer: XServer?): Boolean {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var inWorld by remember(xServer) { mutableStateOf(false) }
+
+    LaunchedEffect(xServer, lifecycle) {
+        while (true) {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                inWorld = AssistantWorldState.read(xServer)
+            }
+            delay(POLL_INTERVAL_MS)
+        }
+    }
+    return inWorld
+}
+
+private const val POLL_INTERVAL_MS = 500L
+
+private object AssistantWorldState {
+    private const val MARKER_SIZE = 9
+    private val expected = intArrayOf(
+        0xFF0000, 0x00FF00, 0x0000FF,
+        0xFFFF00, 0x00FFFF, 0xFF00FF,
+        0xFFFFFF, 0x000000, 0xFF8000,
+    )
+
+    suspend fun read(xServer: XServer?): Boolean {
+        val surface = PluviaApp.xServerView as? SurfaceView ?: return false
+        if (PluviaApp.xServerView?.getxServer() !== xServer || !usable(surface)) return false
+        val width = surface.width
+        val height = surface.height
+        val screenInfo = runCatching { xServer?.screenInfo }.getOrNull() ?: return false
+        val screenWidth = screenInfo.width.toInt()
+        val screenHeight = screenInfo.height.toInt()
+        if (screenWidth <= 0 || screenHeight <= 0) return false
+        val sourceLeft = screenWidth - 1 - MARKER_SIZE
+        val sourceTop = 1
+        val scale = minOf(width.toDouble() / screenWidth, height.toDouble() / screenHeight)
+        val viewportLeft = (width - screenWidth * scale) * 0.5
+        val viewportTop = (height - screenHeight * scale) * 0.5
+        val left = floor(viewportLeft + sourceLeft * scale).toInt()
+        val top = floor(viewportTop + sourceTop * scale).toInt()
+        val right = ceil(viewportLeft + (sourceLeft + MARKER_SIZE) * scale).toInt()
+        val bottom = ceil(viewportTop + (sourceTop + MARKER_SIZE) * scale).toInt()
+        val rect = Rect(left, top, right, bottom)
+        if (rect.width() < 3 || rect.height() < 3) return false
+        val bitmap = Bitmap.createBitmap(rect.width(), rect.height(), Bitmap.Config.ARGB_8888)
+        return suspendCancellableCoroutine { continuation ->
+            try {
+                PixelCopy.request(surface, rect, bitmap, { status ->
+                    if (!continuation.isActive) {
+                        if (!bitmap.isRecycled) bitmap.recycle()
+                        return@request
+                    }
+                    val matches = try {
+                        status == PixelCopy.SUCCESS && usable(surface) && surface.width == width && surface.height == height &&
+                            PluviaApp.xServerView?.getxServer() === xServer &&
+                            matchesMarker(bitmap, sourceLeft, sourceTop, viewportLeft, viewportTop, scale, left, top)
+                    } finally {
+                        if (!bitmap.isRecycled) bitmap.recycle()
+                    }
+                    if (continuation.isActive) continuation.resume(matches)
+                }, Handler(Looper.getMainLooper()))
+            } catch (_: Exception) {
+                if (!bitmap.isRecycled) bitmap.recycle()
+                if (continuation.isActive) continuation.resume(false)
+            }
+        }
+    }
+
+    private fun matchesMarker(
+        bitmap: Bitmap,
+        sourceLeft: Int,
+        sourceTop: Int,
+        viewportLeft: Double,
+        viewportTop: Double,
+        scale: Double,
+        rectLeft: Int,
+        rectTop: Int,
+    ): Boolean {
+        for (index in expected.indices) {
+            val column = index % 3
+            val row = index / 3
+            val sourceX = sourceLeft + (column + 0.5) * 3
+            val sourceY = sourceTop + (row + 0.5) * 3
+            val x = floor(viewportLeft + sourceX * scale - rectLeft).toInt().coerceIn(0, bitmap.width - 1)
+            val y = floor(viewportTop + sourceY * scale - rectTop).toInt().coerceIn(0, bitmap.height - 1)
+            if (!matchesColor(bitmap.getPixel(x, y), expected[index])) return false
+        }
+        return true
+    }
+
+    private fun matchesColor(actual: Int, expected: Int): Boolean {
+        for (shift in intArrayOf(16, 8, 0)) {
+            val a = actual shr shift and 0xFF
+            val e = expected shr shift and 0xFF
+            if (kotlin.math.abs(a - e) > 40) return false
+        }
+        return true
+    }
+
+    private fun usable(surface: SurfaceView): Boolean =
+        PluviaApp.xServerView === surface && surface.isAttachedToWindow && surface.holder.surface.isValid &&
+            surface.width > 0 && surface.height > 0
+}
