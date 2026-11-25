@@ -1,4 +1,4 @@
-import { get, list, put } from "@vercel/blob";
+import { cursorId, databaseCursor, telemetry, telemetryRpc } from "../../lib/telemetry-store.js";
 
 interface Request {
   method?: string;
@@ -15,7 +15,6 @@ interface Response {
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const PAGE_SIZE = 100;
-const TIMEOUT_MS = 10_000;
 const SOURCES = new Set(["login", "launch", "install", "update", "patch", "crash", "guest", "assistant"]);
 
 function respond(res: Response, status: number, data: unknown): void {
@@ -64,26 +63,8 @@ function normalizeDevice(value: string): string {
   return value.normalize("NFKC").toLocaleLowerCase("en-US").replace(/[\s\p{P}\p{S}]+/gu, "");
 }
 
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (isRecord(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
-
-function timedSignal(): { signal: AbortSignal; clear: () => void } {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  return { signal: controller.signal, clear: () => clearTimeout(timer) };
-}
-
-async function readBlob(pathname: string, signal: AbortSignal): Promise<unknown | null> {
-  const blob = await get(pathname, { access: "private", token: process.env.BLOB_READ_WRITE_TOKEN!, abortSignal: signal });
-  if (!blob) return null;
-  return JSON.parse(await new globalThis.Response(blob.stream).text());
-}
-
 export default async function handler(req: Request, res: Response): Promise<void> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
     respond(res, 503, { error: "diagnostics-storage-not-configured" });
     return;
   }
@@ -109,25 +90,14 @@ export default async function handler(req: Request, res: Response): Promise<void
         respond(res, 400, { error: "invalid-report" });
         return;
       }
-      const pathname = `reports/${report.installationId}/${report.sessionId}/${report.reportId}.json`;
-      const timer = timedSignal();
-      try {
-        await put(pathname, text, { access: "private", token: process.env.BLOB_READ_WRITE_TOKEN!, addRandomSuffix: false, allowOverwrite: false, contentType: "application/json", abortSignal: timer.signal });
-        respond(res, 201, { reportId: report.reportId, stored: true });
-      } catch {
-        const existing = await readBlob(pathname, timer.signal);
-        if (existing !== null && canonicalJson(existing) === canonicalJson(report)) respond(res, 200, { reportId: report.reportId, stored: true });
-        else if (existing !== null) respond(res, 409, { error: "report-id-conflict" });
-        else throw new Error("diagnostics-storage-failed");
-      } finally {
-        timer.clear();
-      }
+      const result = await telemetryRpc("diagnostic_reports_store", { p_reports: [report] }) as { stored?: number };
+      respond(res, result.stored ? 201 : 200, { reportId: report.reportId, stored: true });
     } catch (error) {
       if (error instanceof SyntaxError) {
         respond(res, 400, { error: "invalid-json" });
         return;
       }
-      respond(res, 503, { error: "diagnostics-storage-failed" });
+      respond(res, error instanceof Error && error.message === "report-id-conflict" ? 409 : 503, { error: error instanceof Error && error.message === "report-id-conflict" ? "report-id-conflict" : "diagnostics-storage-failed" });
     }
     return;
   }
@@ -157,12 +127,10 @@ export default async function handler(req: Request, res: Response): Promise<void
     respond(res, 400, { error: "reportId-requires-installationId-and-sessionId" });
     return;
   }
-  const timer = timedSignal();
   try {
     if (reportId && installationId && sessionId) {
-      const report = await readBlob(`reports/${installationId}/${sessionId}/${reportId}.json`, timer.signal);
-      if (report === null) respond(res, 404, { error: "report-not-found" });
-      else respond(res, 200, report);
+      const rows = await telemetry(`diagnostic_reports?select=payload&installation_id=eq.${installationId}&session_id=eq.${sessionId}&report_id=eq.${reportId}&limit=1`) as { payload: unknown }[];
+      if (!rows.length) respond(res, 404, { error: "report-not-found" }); else respond(res, 200, rows[0]!.payload);
       return;
     }
     const cursor = query(req, "cursor");
@@ -171,31 +139,36 @@ export default async function handler(req: Request, res: Response): Promise<void
       respond(res, 400, { error: "invalid-cursor" });
       return;
     }
-    const prefix = installationId ? `reports/${installationId}/` : "reports/";
-    const page = await list({ prefix, ...(cursor ? { cursor } : {}), limit: PAGE_SIZE, token: process.env.BLOB_READ_WRITE_TOKEN, abortSignal: timer.signal });
-    const reports = await Promise.all(page.blobs.map(async (blob) => {
-      const pathname = blob.pathname;
-      const [, pathInstallation, pathSession, filename] = pathname.split("/");
-      if (sessionId && pathSession !== sessionId) return null;
-      const report = await readBlob(pathname, timer.signal);
-      if (!isRecord(report) || (requestId && (report.source !== "assistant" || !isRecord(report.assistant) || report.assistant.requestId !== requestId))) return null;
+    const lastId = cursorId(cursor);
+    const params = new URLSearchParams({ select: "id,installation_id,session_id,report_id,payload", order: "id.asc", limit: String(PAGE_SIZE) });
+    if (lastId) params.set("id", `gt.${lastId}`);
+    if (installationId) params.set("installation_id", `eq.${installationId}`);
+    if (sessionId) params.set("session_id", `eq.${sessionId}`);
+    if (requestId) {
+      params.set("payload->>source", "eq.assistant");
+      params.set("payload->assistant->>requestId", `eq.${requestId}`);
+    }
+    const rows = await telemetry(`diagnostic_reports?${params}`) as { id: number; installation_id: string; session_id: string; report_id: string; payload: unknown }[];
+    const reports = rows.map((row) => {
+      const report = row.payload;
+      if (!isRecord(report)) return null;
       const device = isRecord(report.context) && isRecord(report.context.device) ? report.context.device : {};
       const model = device.model;
       const brand = device.brand;
       const manufacturer = device.manufacturer;
       if (deviceSearch && ![model, brand, manufacturer].some((part) => typeof part === "string" && normalizeDevice(part).includes(normalizeDevice(deviceSearch)))) return null;
-      const summary: Record<string, unknown> = { manufacturer, brand, model, installationId: pathInstallation, sessionId: pathSession, occurredAt: report.occurredAt, error: report.error, reportId: filename?.replace(/\.json$/, "") };
+      const summary: Record<string, unknown> = { manufacturer, brand, model, installationId: row.installation_id, sessionId: row.session_id, occurredAt: report.occurredAt, error: report.error, reportId: row.report_id };
       if (typeof report.source === "string") summary.source = report.source;
       if (report.source === "assistant" && isRecord(report.assistant)) {
         summary.requestId = report.assistant.requestId;
         summary.attemptId = report.assistant.attemptId;
       }
       return summary;
-    }));
-    respond(res, 200, { reports: reports.filter((report) => report !== null), cursor: page.cursor ?? null, hasMore: page.hasMore });
-  } catch {
+    });
+    const hasMore = rows.length === PAGE_SIZE;
+    respond(res, 200, { reports: reports.filter((report) => report !== null), cursor: hasMore ? databaseCursor(rows.at(-1)?.id) : null, hasMore });
+  } catch (error) {
+    if (error instanceof Error && error.message === "invalid-cursor") { respond(res, 400, { error: "invalid-cursor" }); return; }
     respond(res, 503, { error: "diagnostics-storage-failed" });
-  } finally {
-    timer.clear();
   }
 }

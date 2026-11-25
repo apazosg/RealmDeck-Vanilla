@@ -10,7 +10,7 @@
 | `WowClientDownloader` | Descarga y actualización del cliente desde CDN; lee y actualiza `.build.info`. | [`WowClientDownloader`](../../app/src/main/java/app/gamenative/ui/screen/wow/WowClientDownloader.kt#L21) |
 | `BattleNetSignIn` / `Crypto` | Credenciales guardadas separadas por modo y preparación/limpieza de `login.txt`. | [`BattleNetSignIn`](../../app/src/main/java/app/gamenative/ui/screen/wow/BattleNetSignIn.kt#L41), [`Crypto`](../../app/src/main/java/app/gamenative/Crypto.kt#L13) |
 | `forever-patcher` | Núcleo Rust que inspecciona/aplica parches de Classic Forever, expuesto por JNI y contrato JSON. | [`README nativo`](../../native/forever-patcher/README.md), [`contract.json`](../../native/forever-patcher/forever/contract.json) |
-| Addons y backend | Gestión local de addons; el servicio remoto actúa como proxy de CurseForge y conserva reportes en Blob. | [`ForeverAddonsService`](../../app/src/main/java/app/gamenative/ui/screen/wow/addons/ForeverAddonsService.kt#L16), [`backend addons`](../../services/backend/src/addons.ts#L315) |
+| Addons y backend | Gestión local de addons; el servicio remoto actúa como proxy de CurseForge y conserva reportes en Supabase. | [`ForeverAddonsService`](../../app/src/main/java/app/gamenative/ui/screen/wow/addons/ForeverAddonsService.kt#L16), [`backend addons`](../../services/backend/src/addons.ts#L315) |
 
 **Implementado (inspección estática).** Hilt aparece en la aplicación y la actividad; estado de UI se distribuye además entre Compose, `ViewModel`, `PrefManager` y preferencias Android. No se encontró entidad Room en los componentes revisados; no debe inferirse una base relacional. La pantalla grande no implica una arquitectura modular por capas que el código no defina explícitamente.
 

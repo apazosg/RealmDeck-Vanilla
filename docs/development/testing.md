@@ -46,7 +46,7 @@ npm run build
 npm test
 ```
 
-Estos scripts están configurados en `package.json`. `build` emite TypeScript compilado en `dist/` según `tsconfig.json`; `npm test` ejecuta ese build y las pruebas de contrato de búsqueda con el runner nativo de Node. Una compilación o estas pruebas con fetch inyectado no verifican integración con CurseForge, Vercel Blob, cron ni despliegue.
+Estos scripts están configurados en `package.json`. `build` emite TypeScript compilado en `dist/` según `tsconfig.json`; `npm test` ejecuta ese build y las pruebas de contrato de búsqueda con el runner nativo de Node. Una compilación o estas pruebas con fetch inyectado no verifican integración con CurseForge, Supabase, cron ni despliegue.
 
 ## Cobertura y evidencia
 
@@ -86,4 +86,4 @@ Tras la autorización de continuar los elementos restantes, se añadió [una sui
 
 **Verificado en ejecución:** `npm test`, desde `services/backend`, compiló y aprobó **7 pruebas, 0 fallos y 0 omitidas**; `npm run typecheck` terminó con código 0. Entorno: Node 26.7.0, npm 11.19.0 y TypeScript 5.9.3. Logs locales: `/tmp/opencode/bl005-tests.log` y `/tmp/opencode/bl005-typecheck.log`. `bash -n tools/check.sh` correcto. El comando compartido ahora ejecuta también `npm test`, después del typecheck; no se repitieron sus selecciones JVM/Rust ni se subieron estos cambios a GitHub. El run anterior no acredita esta suite nueva.
 
-Alcance y aceptación en [spec 005](../../specs/005-addons/spec.md#bl-005--protección-focalizada-de-la-búsqueda-backend). No se cubren otros contratos backend, persistencia/idempotencia de Blob, clientes de add-ons, upstream vivo o despliegue.
+Alcance y aceptación en [spec 005](../../specs/005-addons/spec.md#bl-005--protección-focalizada-de-la-búsqueda-backend). No se cubren otros contratos backend, persistencia/idempotencia de telemetría, clientes de add-ons, upstream vivo o despliegue.

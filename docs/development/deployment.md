@@ -1,6 +1,6 @@
 # Compilación de entrega y despliegue
 
-Esta guía documenta rutas de publicación encontradas, sin ejecutar firmas, cargas ni despliegues. Los pasos dependen de credenciales y cuentas que deben mantenerse fuera del repositorio.
+Esta guía documenta rutas de publicación y sus verificaciones conocidas. Los pasos dependen de credenciales y cuentas que deben mantenerse fuera del repositorio.
 
 ## APK Android
 
@@ -23,15 +23,17 @@ Variables requeridas identificadas en el código y `.env.example`:
 | Variable | Uso observado |
 | --- | --- |
 | `CURSEFORGE_API_KEY` | Acceso del backend a CurseForge (`src/addons.ts`). |
-| `BLOB_READ_WRITE_TOKEN` | Lectura/escritura de reportes privados y operaciones de retención en Vercel Blob. |
-| `DIAGNOSTICS_READ_TOKEN` | Autorización `Bearer` de lectura de reportes de diagnóstico. |
+| `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` | Acceso exclusivo del backend al esquema `wowforeverassistant`; almacena y mantiene la telemetría. |
+| `DIAGNOSTICS_READ_TOKEN` | Autorización `Bearer` para lectura de diagnósticos y rendimiento. |
 | `CRON_SECRET` | Autorización `Bearer` de los handlers de purge. |
 
-Provisiona estos valores en el entorno de despliegue correspondiente (y localmente solo desde un archivo ignorado, si hace falta); no los incluyas en comandos registrados, documentación, logs ni Git. `.env.example` enumera nombres sin valores; no es un almacén de secretos. No se ha confirmado por inspección de este documento la configuración del proyecto Vercel ni el estado/retención real del Blob.
+Provisiona estos valores en el entorno de despliegue correspondiente (y localmente solo desde un archivo ignorado, si hace falta); no los incluyas en comandos registrados, documentación, logs ni Git. `.env.example` enumera variables de configuración; no es un almacén de secretos.
 
 Las claves para evaluar buscadores se guardan en `services/backend/.env.local` (ignorado por Git): `TAVILY_API_KEY` para Tavily, `BRAVE_SEARCH_API_KEY` para Brave Search API y `EXA_API_KEY` para Exa Search. Son credenciales de pruebas locales; guardarlas no configura ni integra estos proveedores en producción.
 
-Comandos habituales de Vercel no están versionados como scripts en este repositorio; por tanto, el método de publicación y sus opciones deben seguir el proyecto Vercel autorizado. Antes de un release, ejecuta las comprobaciones documentadas en [pruebas](testing.md), revisa variables y build logs, y comprueba endpoints/crons después del despliegue. No hay evidencia de un despliegue realizado.
+Para habilitar la telemetría en un entorno nuevo, aplica primero la [migración `202611250001_telemetry_postgres`](../../services/backend/supabase/migrations/202611250001_telemetry_postgres.sql) y luego despliega el backend desde `services/backend/`. Los APK existentes no requieren cambios de URL ni actualización.
+
+**Verificado en producción el 25 de noviembre de 2026:** migración aplicada en el proyecto Supabase `pelele` y backend desplegado en `wow-forever-mali-backend.vercel.app`. Se comprobó ingesta, reintentos sin duplicados, conflicto `409`, agregados de sesión/día y rechazo de lecturas y mantenimiento sin token. Se retiraron solo las filas sintéticas de la prueba. No se comprobó la ejecución programada de los crons. Los 1.840 objetos históricos reportados de Vercel Blob no se tocaron ni se importaron.
 
 ## Dominio y correo del asistente
 
@@ -72,4 +74,4 @@ Las plantillas de confirmación y magic link usan el asunto «Código de acceso�
 
 ## Evidencia
 
-**Implementado (inspección estática):** configuración de variantes, firma condicional y despliegue Vercel declarado. **Pendiente:** build firmado, revisión del APK final, configuración de secretos y despliegue comprobado. No inferir publicación ni pruebas de smoke por la sola existencia de configuración.
+**Verificado:** backend de telemetría en producción y compilación `modernDebug` de prueba con la misma firma que el APK de prueba anterior. **Pendiente:** prueba de ese APK en un móvil y publicación de una versión Android de entrega.

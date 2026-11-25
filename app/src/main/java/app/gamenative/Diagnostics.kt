@@ -52,6 +52,9 @@ internal object Diagnostics {
     private const val MAX_GRAPHICS_BUFFER_BYTES = 16 * 1024
     private val processDiagnosticsStartedAtMillis = System.currentTimeMillis()
     internal val queueLock = Any()
+    private data class RepeatKey(val sessionId: String, val game: String?, val source: String, val code: String, val message: String, val stackHash: String?)
+    private data class RepeatGroup(val firstId: String, val firstAt: Long, var acknowledged: Boolean = false, var draftId: String? = null)
+    private val repeatGroups = LinkedHashMap<RepeatKey, RepeatGroup>(16, 0.75f, true) // guarded by queueLock
     @Volatile private var processSessionId: String? = null
     @Volatile private var gameSessionId: String? = null
     @Volatile private var activeGameContext: JSONObject? = null
@@ -118,7 +121,12 @@ internal object Diagnostics {
             val cleanup = PeriodicWorkRequestBuilder<DiagnosticsCleanupWorker>(1, TimeUnit.DAYS).build()
             WorkManager.getInstance(app).enqueueUniquePeriodicWork(CLEANUP_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, cleanup)
         }
-        runCatching { io.execute { prune(app) } }
+        runCatching {
+            io.execute {
+                prune(app)
+                if (repeatDrafts(File(app.filesDir, "diagnostics")).isNotEmpty()) schedule(app)
+            }
+        }
     }
 
     fun beginGameSession(context: Context, root: File, region: String, mode: String, gpu: String, driver: String) {
@@ -744,28 +752,63 @@ internal object Diagnostics {
                 } }
             }
         }
-        var bytes = body.toString().toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_REPORT_BYTES) {
-            for (key in listOf("appLog", "wineLog", "connectionLog", "stackTrace", "graphicsLog")) {
-                attachments.remove(key)
-                bytes = body.toString().toByteArray(Charsets.UTF_8)
-                if (bytes.size <= MAX_REPORT_BYTES) break
-            }
-        }
-        if (bytes.size > MAX_REPORT_BYTES) return
+        val repeatKey = if (source == "assistant") null else RepeatKey(
+            snapshot.sessionId, snapshot.gameContext, source, code, body.getJSONObject("error").getString("message"),
+            stackTrace?.let {
+                java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(redact(it).toByteArray(Charsets.UTF_8)).joinToString("") { byte -> "%02x".format(byte) }
+            },
+        )
         val directory = File(context.filesDir, "diagnostics").apply { mkdirs() }
         val reportId = body.getString("reportId")
-        val destination = File(directory, "$reportId.json")
-        val temporary = File(directory, "$reportId.tmp")
-        synchronized(queueLock) {
-            temporary.writeBytes(bytes)
-            if (!temporary.renameTo(destination)) {
-                temporary.delete()
-                return
+        val needsSchedule = synchronized(queueLock) {
+            val group = repeatKey?.let(repeatGroups::get)?.takeIf {
+                capture.reportTimeMillis - it.firstAt < MAX_QUEUE_AGE_MILLIS &&
+                    (it.acknowledged || File(directory, "${it.firstId}.json").isFile)
+            }
+            if (group != null) {
+                val draft = group.draftId?.let { File(directory, "$it.repeat.json") }?.takeIf { it.isFile }
+                val summary = draft?.let { JSONObject(it.readText()) } ?: body.also {
+                    it.remove("attachments")
+                    it.remove("performanceSummary")
+                    it.put("events", JSONArray())
+                    it.put("repetition", JSONObject().put("firstReportId", group.firstId).put("count", 0L))
+                }
+                val repetition = summary.getJSONObject("repetition")
+                repetition.put("count", repetition.getLong("count") + 1)
+                repetition.put("lastOccurredAt", snapshot.occurredAt)
+                val id = summary.getString("reportId")
+                if (!writeQueued(directory, id, "$id.repeat.json", summary.toString().toByteArray(Charsets.UTF_8))) return
+                group.draftId = id
+                pruneLocked(directory, System.currentTimeMillis(), MAX_QUEUE_BYTES)
+                return@synchronized draft == null
+            }
+            var bytes = body.toString().toByteArray(Charsets.UTF_8)
+            if (bytes.size > MAX_REPORT_BYTES) {
+                for (key in listOf("appLog", "wineLog", "connectionLog", "stackTrace", "graphicsLog")) {
+                    attachments.remove(key)
+                    bytes = body.toString().toByteArray(Charsets.UTF_8)
+                    if (bytes.size <= MAX_REPORT_BYTES) break
+                }
+            }
+            if (bytes.size > MAX_REPORT_BYTES) return
+            if (!writeQueued(directory, reportId, "$reportId.json", bytes)) return
+            if (repeatKey != null) {
+                repeatGroups[repeatKey] = RepeatGroup(reportId, capture.reportTimeMillis)
+                if (repeatGroups.size > 128) repeatGroups.remove(repeatGroups.keys.first())
             }
             pruneLocked(directory, System.currentTimeMillis(), MAX_QUEUE_BYTES)
+            true
         }
-        schedule(context)
+        if (needsSchedule) schedule(context)
+    }
+
+    private fun writeQueued(directory: File, id: String, name: String, bytes: ByteArray): Boolean {
+        val temporary = File(directory, "$id.tmp")
+        temporary.writeBytes(bytes)
+        if (temporary.renameTo(File(directory, name))) return true
+        temporary.delete()
+        return false
     }
 
     private fun fileSha256(file: File): String {
@@ -806,8 +849,22 @@ internal object Diagnostics {
         WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
-    internal fun queuedReports(context: Context) = File(context.filesDir, "diagnostics").listFiles()
-        ?.filter { it.extension == "json" && !it.name.endsWith(".rejected.json") }.orEmpty()
+    internal fun uploadableFiles(directory: File) = directory.listFiles()
+        ?.filter { it.extension == "json" && !it.name.endsWith(".rejected.json") && !it.name.endsWith(".repeat.json") }.orEmpty()
+
+    private fun repeatDrafts(directory: File) = directory.listFiles()
+        ?.filter { it.isFile && it.name.endsWith(".repeat.json") && isManagedQueueFile(it) }.orEmpty()
+
+    internal fun queuedReports(context: Context): List<File> = synchronized(queueLock) {
+        val directory = File(context.filesDir, "diagnostics")
+        val reports = uploadableFiles(directory)
+        if (reports.isNotEmpty()) return@synchronized reports
+        val draft = repeatDrafts(directory).minByOrNull { it.lastModified() } ?: return@synchronized emptyList()
+        // Only drafts are mutable. After this rename, every retry sends the exact same bytes.
+        val sealed = File(directory, draft.name.removeSuffix(".repeat.json") + ".json")
+        check(draft.renameTo(sealed))
+        listOf(sealed)
+    }
 
     internal fun prune(context: Context, nowMillis: Long = System.currentTimeMillis()) {
         synchronized(queueLock) {
@@ -836,6 +893,7 @@ internal object Diagnostics {
         val name = file.name
         val id = when {
             name.endsWith(".rejected.json") -> name.removeSuffix(".rejected.json")
+            name.endsWith(".repeat.json") -> name.removeSuffix(".repeat.json")
             name.endsWith(".json") -> name.removeSuffix(".json")
             name.endsWith(".tmp") -> name.removeSuffix(".tmp")
             else -> return false
@@ -857,6 +915,7 @@ internal object Diagnostics {
     }
 
     internal fun removeAcknowledgedFile(file: File): Boolean = synchronized(queueLock) {
+        repeatGroups.values.firstOrNull { it.firstId == file.nameWithoutExtension }?.acknowledged = true
         if (!file.exists()) return@synchronized true
         val deleted = file.delete()
         deleted || !file.exists()
@@ -877,7 +936,8 @@ internal class DiagnosticsUploadWorker(context: Context, params: WorkerParameter
     override fun doWork(): Result {
         val client = OkHttpClient.Builder().callTimeout(java.time.Duration.ofSeconds(10)).build()
         var retryPerformance = false
-        val performanceFiles = File(applicationContext.filesDir, "performance").listFiles()?.filter { it.extension == "json" }.orEmpty()
+        val performanceDirectory = File(applicationContext.filesDir, "performance")
+        val performanceFiles = Diagnostics.uploadableFiles(performanceDirectory)
         if (performanceFiles.isNotEmpty()) {
             val reports = JSONArray()
             val included = mutableListOf<File>()
@@ -905,13 +965,17 @@ internal class DiagnosticsUploadWorker(context: Context, params: WorkerParameter
                                 synchronized(Diagnostics.queueLock) { file.delete() }
                             }
                         }
+                    } else if (it.code == 409) {
+                        val conflictId = runCatching { JSONObject(it.body?.string().orEmpty()).optString("reportId") }.getOrNull()
+                        val conflict = included.firstOrNull { file -> file.nameWithoutExtension == conflictId }
+                        retryPerformance = conflict == null || Diagnostics.fileOperationNeedsRetry(conflict, Diagnostics.rejectFile(conflict))
                     } else retryPerformance = true
                 }
             }
         }
-        if (File(applicationContext.filesDir, "performance").listFiles()?.any { it.extension == "json" } == true) retryPerformance = true
+        if (Diagnostics.uploadableFiles(performanceDirectory).isNotEmpty()) retryPerformance = true
         while (true) {
-            val files = Diagnostics.queuedReports(applicationContext)
+            val files = runCatching { Diagnostics.queuedReports(applicationContext) }.getOrElse { return Result.retry() }
             if (files.isEmpty()) return if (retryPerformance) Result.retry() else Result.success()
             for (file in files) {
                 val reportId = file.nameWithoutExtension
@@ -925,7 +989,7 @@ internal class DiagnosticsUploadWorker(context: Context, params: WorkerParameter
                 } catch (_: Exception) { return Result.retry() }
                 response.use {
                     if (it.code == 429 || it.code >= 500 || it.code == 401 || it.code == 403 || it.code == 404) return Result.retry()
-                    if (it.code in setOf(400, 413, 415, 422)) {
+                    if (it.code in setOf(400, 409, 413, 415, 422)) {
                         if (Diagnostics.fileOperationNeedsRetry(file, Diagnostics.rejectFile(file))) return Result.retry()
                         return@use
                     }

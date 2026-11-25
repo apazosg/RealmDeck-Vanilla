@@ -1,5 +1,5 @@
-import { get, list, put } from "@vercel/blob";
-import { comparison } from "../../lib/performance.js";
+import { cursorId, databaseCursor, telemetry, telemetryRpc } from "../../lib/telemetry-store.js";
+import { comparison, digest } from "../../lib/performance.js";
 
 interface Request {
   method?: string;
@@ -15,7 +15,6 @@ interface Response {
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const PAGE_SIZE = 100;
-const TIMEOUT_MS = 10_000;
 const HISTOGRAM_SIZE = 1002;
 
 function respond(res: Response, status: number, data: unknown): void {
@@ -52,23 +51,8 @@ function validReport(value: unknown): value is Record<string, any> {
   if (metrics.intervalCount > metrics.frameCount || metrics.histogram.reduce((sum: number, n: number) => sum + n, 0) !== metrics.intervalCount || metrics.stuttersOver100ms > metrics.stuttersOver50ms || metrics.stuttersOver50ms > metrics.intervalCount) return false;
   return metrics.totalFrameTimeNs === 0 ? metrics.intervalCount === 0 && metrics.fps === 0 : metrics.intervalCount > 0 && Math.abs(metrics.fps - metrics.intervalCount * 1e9 / metrics.totalFrameTimeNs) <= Math.max(0.01, metrics.fps * 0.01);
 }
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (isRecord(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
-function timedSignal(): { signal: AbortSignal; clear: () => void } {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  return { signal: controller.signal, clear: () => clearTimeout(timer) };
-}
-async function readBlob(pathname: string, signal: AbortSignal): Promise<unknown | null> {
-  const blob = await get(pathname, { access: "private", token: process.env.BLOB_READ_WRITE_TOKEN!, abortSignal: signal });
-  return blob ? JSON.parse(await new globalThis.Response(blob.stream).text()) : null;
-}
 export default async function handler(req: Request, res: Response): Promise<void> {
-  const token = process.env.BLOB_READ_WRITE_TOKEN;
-  if (!token) { respond(res, 503, { error: "performance-storage-not-configured" }); return; }
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) { respond(res, 503, { error: "performance-storage-not-configured" }); return; }
   if (req.method === "POST") {
     const contentType = req.headers["content-type"];
     if (typeof contentType !== "string" || !contentType.toLowerCase().startsWith("application/json")) { respond(res, 415, { error: "content-type-must-be-json" }); return; }
@@ -80,23 +64,19 @@ export default async function handler(req: Request, res: Response): Promise<void
       if (!isRecord(body) || body.schemaVersion !== 1 || !Array.isArray(body.reports) || body.reports.length < 1 || body.reports.length > 100 || !body.reports.every(validReport)) { respond(res, 400, { error: "invalid-report-batch" }); return; }
       const reports = body.reports as Record<string, any>[];
       if (new Set(reports.map((r) => r.reportId)).size !== reports.length) { respond(res, 400, { error: "duplicate-report-id" }); return; }
-      const timer = timedSignal();
-      try {
-        for (const report of reports) {
-          const pathname = `performance/reports/${report.installationId}/${report.sessionId}/${report.reportId}.json`;
-          const reportText = canonicalJson(report);
-          try {
-            await put(pathname, reportText, { access: "private", token, addRandomSuffix: false, allowOverwrite: false, contentType: "application/json", abortSignal: timer.signal });
-          } catch {
-            const existing = await readBlob(pathname, timer.signal);
-            if (existing === null) throw new Error("storage-failed");
-            if (canonicalJson(existing) !== reportText) { respond(res, 409, { error: "report-id-conflict", reportId: report.reportId }); return; }
-          }
-        }
-        respond(res, 200, { stored: true, reportIds: reports.map((r) => r.reportId) });
-      } finally { timer.clear(); }
+      await telemetryRpc("performance_reports_store", { p_reports: reports.map((report) => ({
+        report,
+        storage: {
+          payloadHash: digest(report),
+          reportKey: digest(report.reportId),
+          sessionKey: digest([report.installationId, report.sessionId]),
+          contextKey: digest(report.context),
+        },
+      })) });
+      respond(res, 200, { stored: true, reportIds: reports.map((r) => r.reportId) });
     } catch (error) {
-      respond(res, error instanceof SyntaxError ? 400 : 503, { error: error instanceof SyntaxError ? "invalid-json" : "performance-storage-failed" });
+      const conflict = error instanceof Error && error.message === "report-id-conflict";
+      respond(res, error instanceof SyntaxError ? 400 : conflict ? 409 : 503, { error: error instanceof SyntaxError ? "invalid-json" : conflict ? "report-id-conflict" : "performance-storage-failed", ...(conflict && typeof (error as Error & { reportId?: unknown }).reportId === "string" ? { reportId: (error as Error & { reportId: string }).reportId } : {}) });
     }
     return;
   }
@@ -108,32 +88,62 @@ export default async function handler(req: Request, res: Response): Promise<void
   const kind = query(req, "kind") ?? "reports";
   if (!["reports", "sessions", "daily"].includes(kind) || (kind === "daily" && (installationId || sessionId))) { respond(res, 400, { error: "invalid-kind-or-anonymous-filter" }); return; }
   if ((installationId && !validUuid(installationId)) || (sessionId && !validUuid(sessionId)) || (since && !validTimestamp(since)) || (until && !validTimestamp(until)) || (since && until && Date.parse(since) > Date.parse(until)) || (cursor && cursor.length > 2048)) { respond(res, 400, { error: "invalid-filter" }); return; }
-  const timer = timedSignal();
   try {
     const baseline = query(req, "compareSince"), comparisonEnd = query(req, "compareUntil");
     const comparing = !!(baseline || comparisonEnd);
     if (comparing && (cursor || (!installationId && !model) || !baseline || !comparisonEnd || !validTimestamp(baseline) || !validTimestamp(comparisonEnd) || Date.parse(baseline) > Date.parse(comparisonEnd))) { respond(res, 400, { error: "comparison-requires-installation-or-model-and-valid-period-without-cursor" }); return; }
     if (comparing && (!since || !until || !(Date.parse(until) <= Date.parse(baseline!) || Date.parse(comparisonEnd!) <= Date.parse(since)))) { respond(res, 400, { error: "comparison-requires-bounded-nonoverlapping-periods" }); return; }
-    const fetched: { report: unknown }[] = [];
-    let next = cursor;
-    let page;
-    do {
-      page = await list({ prefix: `performance/${kind}/${installationId ? `${installationId}/` : ""}`, ...(next ? { cursor: next } : {}), limit: PAGE_SIZE, token, abortSignal: timer.signal });
-      fetched.push(...await Promise.all(page.blobs.map(async (blob) => ({ report: await readBlob(blob.pathname, timer.signal) }))));
-      if (page.hasMore && !page.cursor) throw new Error("missing-cursor");
-      next = page.hasMore ? page.cursor : undefined;
-    } while (comparing && next);
-    const reports = fetched.filter(({ report }) => isRecord(report) && (!sessionId || report.sessionId === sessionId) && (!model || (isRecord(report.context) && isRecord(report.context.device) && report.context.device.model === model))).map(({ report }) => report);
+    const lastId = cursorId(cursor);
+    const params = new URLSearchParams({ select: kind === "reports" ? "id,payload" : "id,context,installation_id,session_id,started_at,ended_at,last_received_at,day,report_day,report_ids,session_keys,metrics", order: "id.asc", limit: String(comparing ? 1000 : PAGE_SIZE + 1) });
+    if (lastId) params.set("id", `gt.${lastId}`);
+    if (installationId) params.set("installation_id", `eq.${installationId}`);
+    if (sessionId) params.set("session_id", `eq.${sessionId}`);
+    if (kind === "reports") {
+      params.set("payload", "not.is.null");
+      if (model) params.set("payload->context->device->>model", `eq.${model}`);
+      if (!comparing && since) params.set("ended_at", `gte.${since}`);
+      if (!comparing && until) params.set("started_at", `lte.${until}`);
+    } else {
+      if (model) params.set("context->device->>model", `eq.${model}`);
+      if (kind === "daily") {
+        if (!comparing && since) params.set("ended_at", `gte.${since}`);
+        if (!comparing && until) params.set("started_at", `lte.${until}`);
+      }
+    }
+    const table = kind === "reports" ? "performance_reports" : "performance_rollups";
+    if (kind !== "reports") params.set("kind", `eq.${kind}`);
+    const rows: { id: number; payload?: unknown; [key: string]: unknown }[] = [];
+    if (comparing) {
+      for (;;) {
+        const page = await telemetry(`${table}?${params}`, { headers: { Range: "0-999" } }) as { id: number; payload?: unknown; [key: string]: unknown }[];
+        rows.push(...page);
+        if (page.length < 1000) break;
+        params.set("id", `gt.${page.at(-1)!.id}`);
+      }
+    } else rows.push(...await telemetry(`${table}?${params}`) as { id: number; payload?: unknown; [key: string]: unknown }[]);
+    const hasMore = !comparing && rows.length > PAGE_SIZE;
+    const selectedRows = hasMore ? rows.slice(0, PAGE_SIZE) : rows;
+    const reports = selectedRows.map((row) => row.payload ?? ({
+      schemaVersion: 1, kind, context: row.context,
+      ...(kind === "sessions" ? { installationId: row.installation_id, sessionId: row.session_id } : {}),
+      startedAt: row.started_at, endedAt: row.ended_at, lastReceivedAt: row.last_received_at,
+      day: typeof row.report_day === "string" ? row.report_day.slice(0, 10) : typeof row.day === "string" ? row.day.slice(0, 10) : row.day,
+      reportKeys: row.report_ids, sessionKeys: row.session_keys, metrics: row.metrics,
+    }));
+    const visible = reports.filter((r) => isRecord(r) && (!sessionId || r.sessionId === sessionId) && (!model || (isRecord(r.context) && isRecord(r.context.device) && r.context.device.model === model)));
     const inPeriod = (r: any, start?: string, end?: string) => comparing
       ? Date.parse(r.startedAt) >= Date.parse(start!) && Date.parse(r.endedAt) <= Date.parse(end!)
       : (!start || Date.parse(r.endedAt) >= Date.parse(start)) && (!end || Date.parse(r.startedAt) <= Date.parse(end));
-    const current = reports.filter(r => inPeriod(r, since, until));
-    const paging = { cursor: next ?? null, hasMore: !!next, complete: !cursor && !next, scope: comparing ? "all-pages" : "page", kind };
+    const current = visible.filter(r => inPeriod(r, since, until));
+    const next = hasMore ? databaseCursor(selectedRows.at(-1)?.id) : null;
+    const paging = { cursor: next, hasMore, complete: !cursor && !hasMore, scope: comparing ? "all-pages" : "page", kind };
     if (baseline || comparisonEnd) {
       if ((!installationId && !model) || !baseline || !comparisonEnd || !validTimestamp(baseline) || !validTimestamp(comparisonEnd)) { respond(res, 400, { error: "comparison-requires-installation-or-model-and-valid-period" }); return; }
-      const reference = reports.filter(r => inPeriod(r, baseline, comparisonEnd));
+      const reference = visible.filter(r => inPeriod(r, baseline, comparisonEnd));
       respond(res, 200, { reports: current, ...paging, comparison: comparison(current, reference, paging.complete) });
     } else respond(res, 200, { reports: current, ...paging });
-  } catch { respond(res, 503, { error: "performance-storage-failed" }); }
-  finally { timer.clear(); }
+  } catch (error) {
+    if (error instanceof Error && error.message === "invalid-cursor") { respond(res, 400, { error: "invalid-filter" }); return; }
+    respond(res, 503, { error: "performance-storage-failed" });
+  }
 }
