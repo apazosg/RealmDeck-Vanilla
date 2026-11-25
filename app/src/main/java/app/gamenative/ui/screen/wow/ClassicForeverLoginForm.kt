@@ -20,9 +20,31 @@ import kotlin.math.floor
 /** Conservative visual confirmation of the English Classic Forever login form. */
 internal object ClassicForeverLoginForm {
     data class Match(val surface: SurfaceView, val window: Window)
+    data class Observation(val surface: SurfaceView, val window: Window?, val loginScreen: Boolean)
 
     private const val INSPECTION_TIMEOUT_MS = 900L
     private const val STABILITY_DELAY_MS = 100L
+
+    suspend fun inspectState(): Observation? = withContext(Dispatchers.Main.immediate) {
+        withTimeoutOrNull(INSPECTION_TIMEOUT_MS) {
+            val surface = PluviaApp.xServerView as? SurfaceView ?: return@withTimeoutOrNull null
+            if (!usable(surface)) return@withTimeoutOrNull null
+            val size = surface.width to surface.height
+            val server = runCatching { PluviaApp.xServerView?.getxServer() }.getOrNull()
+                ?: return@withTimeoutOrNull null
+            val focusedWindow = runCatching { server.windowManager.focusedWindow }.getOrNull()
+            val screen = runCatching { server.screenInfo }.getOrNull() ?: return@withTimeoutOrNull null
+            val sw = screen.width.toInt()
+            val sh = screen.height.toInt()
+            if (sw <= 0 || sh <= 0) return@withTimeoutOrNull null
+            val bitmap = capture(surface, size.first, size.second, sw, sh) ?: return@withTimeoutOrNull null
+            val loginScreen = loginScreen(bitmap)
+            if (!isActive || PluviaApp.xServerView !== surface || !usable(surface) ||
+                surface.width != size.first || surface.height != size.second
+            ) return@withTimeoutOrNull null
+            Observation(surface, focusedWindow, loginScreen)
+        }
+    }
 
     suspend fun inspect(): Match? = withContext(Dispatchers.Main.immediate) {
         withTimeoutOrNull(INSPECTION_TIMEOUT_MS) {
@@ -39,15 +61,16 @@ internal object ClassicForeverLoginForm {
             if (sw <= 0 || sh <= 0) return@withTimeoutOrNull null
 
             val first = capture(surface, size.first, size.second, sw, sh) ?: return@withTimeoutOrNull null
-            val a = classify(first) ?: return@withTimeoutOrNull null
+            val a = credentialForm(first)
+            if (!a) return@withTimeoutOrNull null
             delay(STABILITY_DELAY_MS)
             if (!isActive || PluviaApp.xServerView !== surface || !usable(surface) ||
                 surface.width != size.first || surface.height != size.second ||
                 runCatching { server.windowManager.focusedWindow }.getOrNull() !== focusedWindow
             ) return@withTimeoutOrNull null
             val second = capture(surface, size.first, size.second, sw, sh) ?: return@withTimeoutOrNull null
-            val b = classify(second) ?: return@withTimeoutOrNull null
-            if (a != b || PluviaApp.xServerView !== surface || !usable(surface) ||
+            val b = credentialForm(second)
+            if (a != b || !b || PluviaApp.xServerView !== surface || !usable(surface) ||
                 surface.width != size.first || surface.height != size.second ||
                 runCatching { server.windowManager.focusedWindow }.getOrNull() !== focusedWindow
             ) return@withTimeoutOrNull null
@@ -55,26 +78,30 @@ internal object ClassicForeverLoginForm {
         }
     }
 
-    private data class Features(val accountLabel: Boolean, val passwordLabel: Boolean, val accountFocus: Boolean, val loginButton: Boolean, val modal: Boolean)
-
-    private fun classify(bitmap: Bitmap): Features? {
+    private fun loginScreen(bitmap: Bitmap): Boolean {
         return try {
-            // All regions are fractions of the game's letterboxed viewport, not the device surface.
-            val email = yellowLabel(bitmap, .405, .595, .438, .492, minPixels = 300, minRows = 22)
-            val password = yellowLabel(bitmap, .438, .57, .535, .592, minPixels = 180, minRows = 18)
-            val focusPixels = count(bitmap, .375, .408, .465, .505) { r, g, b ->
-                r > 170 && g > 105 && g < r * .95 && b < 100
-            }
-            val button = redLoginButton(bitmap)
-            val modal = modalFrame(bitmap)
-            Features(email, password, focusPixels >= 80, button, modal)
-                .takeIf { it.accountLabel && it.passwordLabel && it.accountFocus && it.loginButton && !it.modal }
+            // Remember Account and the central Login button remain visible beneath login-time dialogs.
+            yellowLabel(bitmap, .40, .62, .66, .72) && redLoginButton(bitmap)
         } finally {
             if (!bitmap.isRecycled) bitmap.recycle()
         }
     }
 
-    private fun yellowLabel(bitmap: Bitmap, left: Double, right: Double, top: Double, bottom: Double, minPixels: Int, minRows: Int): Boolean {
+    private fun credentialForm(bitmap: Bitmap): Boolean {
+        return try {
+            val email = yellowLabel(bitmap, .405, .595, .438, .492)
+            val password = yellowLabel(bitmap, .438, .57, .535, .592)
+            val focusPixels = count(bitmap, .375, .408, .465, .505) { r, g, b ->
+                r > 170 && g > 105 && g < r * .95 && b < 100
+            }
+            email && password && focusPixels >= (px(.408, bitmap.width) - px(.375, bitmap.width)) *
+                (py(.505, bitmap.height) - py(.465, bitmap.height)) * .022 && redLoginButton(bitmap) && !modalFrame(bitmap)
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+
+    private fun yellowLabel(bitmap: Bitmap, left: Double, right: Double, top: Double, bottom: Double): Boolean {
         var rows = 0
         val pixels = count(bitmap, left, right, top, bottom) { r, g, b -> r > 170 && g > 105 && g < r * .95 && b < 100 }
         val l = px(left, bitmap.width)
@@ -86,19 +113,21 @@ internal object ClassicForeverLoginForm {
             for (x in l until r) if (isGold(bitmap.getPixel(x, y))) { row = true; break }
             if (row) rows++
         }
-        return pixels >= minPixels && rows >= minRows
+        val area = (px(right, bitmap.width) - px(left, bitmap.width)).coerceAtLeast(1) *
+            (py(bottom, bitmap.height) - py(top, bitmap.height)).coerceAtLeast(1)
+        return pixels >= area * .018 && rows >= (b - t) * .18
     }
 
     private fun modalFrame(bitmap: Bitmap): Boolean {
-        // The observed wide WoW connection modal washes the entire upper center with its translucent panel.
+        // Any wide, bright panel in this band blocks credential submission, including error dialogs.
         val bandEnd = py(.40, bitmap.height)
         for (y in 0 until bandEnd) {
             var bright = 0
             for (x in 0 until bitmap.width) {
-                val c = bitmap.getPixel(x, y)
-                val r = c ushr 16 and 255
-                val g = c ushr 8 and 255
-                val b = c and 255
+                val color = bitmap.getPixel(x, y)
+                val r = color ushr 16 and 255
+                val g = color ushr 8 and 255
+                val b = color and 255
                 if (r > 100 && g > 100 && b > 100) bright++
             }
             if (bright > bitmap.width * .65) return true
@@ -132,7 +161,7 @@ internal object ClassicForeverLoginForm {
             pixels += rowPixels
             if (rowPixels > 0) rows++
         }
-        return pixels >= 4_000 && rows >= 40
+        return pixels >= (right - left) * (bottom - top) * .30 && rows >= (bottom - top) * .35
     }
 
     private inline fun count(bitmap: Bitmap, left: Double, right: Double, top: Double, bottom: Double, matches: (Int, Int, Int) -> Boolean): Int {

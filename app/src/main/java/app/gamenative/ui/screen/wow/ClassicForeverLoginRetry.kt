@@ -99,7 +99,7 @@ internal enum class ClassicForeverSequenceResult {
     SENT, BEGIN_REJECTED, ABORTED_BEFORE_ENTER, ENTER_REJECTED,
 }
 
-/** Sends credentials and Enter. Only the client's log can trigger patching. */
+/** Sends credentials and Enter; visual login detection triggers patching independently. */
 internal fun runClassicForeverLoginSequence(
     sessionId: Long,
     server: Any,

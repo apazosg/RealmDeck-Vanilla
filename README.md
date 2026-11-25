@@ -98,10 +98,10 @@ Once your game files and Battle.net credentials are configured, the app automati
 
 Before Play, enable **Classic Forever** on the setup screen. This saved option is
 **off by default**. It selects `auth.gpon.com.co` using a separate
-`WTF/ClassicForever.wtf`. Process discovery starts at launch, but memory inspection
-waits for the explicit saved-login action in the in-game diagnostic panel. That
-action fills the confirmed empty login form, requests scanning and sends Enter;
-it does not depend on a `Connection.log` or Glue event. Turning the option off
+`WTF/ClassicForever.wtf`. Process discovery and memory scanning start when the
+launcher visually detects the general login screen, including while Connecting
+or an error dialog is shown. Patching does not depend on sending credentials,
+pressing Enter, `Connection.log` or a Glue event. Turning the option off
 restores the official launch route; the official
 `Config.wtf` is not redirected to the private server. No executable on disk or
 Android system component is patched, and root is not required.
@@ -111,9 +111,11 @@ not the current full-release `1.60.1.70862`. The patcher refuses unrecognized
 memory layouts or incomplete scans. Even a successful patch does not establish
 server-protocol compatibility or successful login. This option does not change
 the client download channel or install an older client.
-Recent bounded tests validated and patched a compatible store in the 70862
-process, but did not establish successful authentication or world entry. See
-the trial evidence and limitations in [MALI_PORT.md](MALI_PORT.md).
+Earlier bounded tests validated and patched a compatible store in the 70862
+process without establishing successful authentication or world entry. A later
+user report confirms visual patching and automatic re-login from character
+selection; see the [current evidence and limits](docs/domain/compatibility-evidence.md)
+and the historical trials in [MALI_PORT.md](MALI_PORT.md).
 
 The setup screen also shows the public Classic Forever status feed and the local
 `wowf` build independently of Blizzard's version service. This is informational:
@@ -127,7 +129,7 @@ operation duration. Unknown realm phases are not treated as failures; Glue or
 autologin timing is not a measurement of the actual Login button press.
 
 Classic Forever starts bounded process discovery and memory scanning automatically
-with the session. The search has a ten-minute monotonic budget which is
+on visual login detection, not at session startup. The search has a ten-minute monotonic budget which is
 not extended by repeated clicks. Budgets are checked between operations and
 before first apply; they do not interrupt an in-flight native call. The native
 scanner and write policy are unchanged: memory inspection currently covers
@@ -146,7 +148,7 @@ server is a separate trust destination, not Battle.net.
 - **In-game menu:** press Back (the button or the back swipe gesture) to open the sidebar. It has **Keyboard**, on-screen controls, performance overlay and **Exit**.
 - **Keyboard:** the sidebar's **Keyboard** opens the Android keyboard. On dual-screen devices like the Thor it appears on the bottom screen. Symbols like `@` work, and so does pasting.
 - **Saved credentials:** configure credentials for the selected server directly on the launcher setup screen (**Configure Login** / **Update Login**). Passwords are encrypted on-device via Android Keystore; the account name is stored in private app preferences. Both official and Classic Forever modes stage a temporary plaintext `_forever_/login.txt` using their separate saved credentials. Staging occurs after client download/container preparation; its watcher removes the file after ten minutes or when `Logs/Hotfix.log` exceeds 50,000 bytes. An older watcher cannot remove a newer attempt's login. Use **Forget Saved Login** on the launcher setup screen to clear the selected server's credentials and remove the login file. Device reports do not establish universal private-server compatibility; see the [evidence and limits](docs/domain/compatibility-evidence.md).
-  - **Classic Forever login/scan diagnostics:** the patch worker requests a scan automatically at session startup; no manual confirmation is required for staging or that scan. The key-icon **Send login and scan** action in the overlay/diagnostic panel remains a manual alternative: it sends the saved account, Tab, password and Enter to the focused game window, then requests a scan only if Enter is accepted. A scan already armed is not duplicated. The app does not detect login fields or dialogs; if input is interrupted, clear both fields before retrying. Do not capture or share the screen while credentials are visible. Dispatch timing is not proof that the client processed the login or the server accepted it. The existing post-patch guided retry still requires a verified patch.
+  - **Classic Forever login and reconnection:** visual login detection triggers patch scanning independently of credential submission. The key-icon **Send login and scan** action retains its label but now only sends the saved account, Tab, password and Enter to the focused game window; use it for the initial saved-login submission. On subsequent returns to the login screen, including from character selection without entering the world, the launcher automatically replaces both fields and submits once per return. Automatic submission waits for a stable, focused credential form without a modal dialog; remaining on the same screen does not repeat it. No `PLAYER_ENTERING_WORLD` event or log file is required. Do not capture or share the screen while credentials are visible. Dispatch timing alone does not prove server acceptance; the user's successful patch/reconnection report and verification limits are recorded in [spec 003](specs/003-login-classic-forever/spec.md#seguimiento--parcheo-visual-y-reconexión-automática). The existing post-patch guided retry still requires a verified patch.
   - Authenticator codes still have to be entered by hand. The game keeps running when you switch apps, so you can grab a code from an authenticator app on the same device.
 
 ---

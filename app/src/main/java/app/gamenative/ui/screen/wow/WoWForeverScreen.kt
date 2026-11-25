@@ -85,10 +85,12 @@ import com.winlator.core.GPUInformation
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -1490,9 +1492,12 @@ internal fun classicForeverStartupBudgetExpired(startedAtNanos: Long, nowNanos: 
 internal const val CLASSIC_FOREVER_STARTUP_BUDGET_NANOS = 10 * 60_000_000_000L
 
 private object ForeverPatchWorker {
+    private data class LoginAttempt(val number: Int, val observedAtNanos: Long)
+
     private class Session {
         val cancelled = java.util.concurrent.atomic.AtomicBoolean()
-        val loginEvents = java.util.concurrent.LinkedBlockingQueue<ClassicForeverLoginSignal.Event>()
+        val loginEvents = java.util.concurrent.LinkedBlockingQueue<LoginAttempt>()
+        var visualObserver: Job? = null
         var debugId: Long = 0L
         var eventHandler: ((Any) -> Unit)? = null
     }
@@ -1503,6 +1508,7 @@ private object ForeverPatchWorker {
         val session = active
         if (session != null) {
             session.cancelled.set(true)
+            session.visualObserver?.cancel()
             unregisterEvents(session)
             ClassicForeverReconnect.stop(session.debugId)
             ClassicForeverPatchDebug.end(session.debugId)
@@ -1519,14 +1525,12 @@ private object ForeverPatchWorker {
         val session = Session()
         session.debugId = ClassicForeverPatchDebug.begin()
         active = session
-        ClassicForeverReconnect.start(context, root, session.debugId)
+        ClassicForeverReconnect.start(context, session.debugId)
         val loginSignal = ClassicForeverLoginSignal(
             File(root, "$FLAVOR_DIR/Logs/Connection.log"),
             onEvent = { event ->
                 if (active === session && !session.cancelled.get()) {
                     ClassicForeverPatchDebug.recordConnectionEvent(session.debugId, event)
-                    ClassicForeverReconnect.onLoginEvent(session.debugId, event)
-                    if (event.kind == ClassicForeverLoginSignal.Kind.PRIVATE_GLUE) session.loginEvents.offer(event)
                     Timber.i(
                         "ClassicForever login event=%s attempt=%d code=%s eventMillis=%d readMillis=%d readNanos=%d",
                         event.kind.name, event.attempt, event.code?.toString() ?: "none",
@@ -1551,7 +1555,7 @@ private object ForeverPatchWorker {
             val loginObserver = Thread({
                 while (active === session && !session.cancelled.get()) {
                     loginSignal.poll()
-                    try { Thread.sleep(200) } catch (_: InterruptedException) { return@Thread }
+                    try { Thread.sleep(1_000) } catch (_: InterruptedException) { return@Thread }
                 }
             }, "ClassicForeverLoginDiagnostics").apply { isDaemon = true; start() }
             var lastNativeState: String? = null
@@ -1724,19 +1728,16 @@ private object ForeverPatchWorker {
                 }
             }
             try {
-                var lastAttempt = 0
                 while (sessionRunning()) {
                     var loginEvent = session.loginEvents.take()
                     // A newer submission supersedes unresolved scans for an older login.
                     while (true) loginEvent = session.loginEvents.poll() ?: break
                     if (!sessionRunning()) break
-                    if (loginEvent.attempt <= lastAttempt) continue
-                    lastAttempt = loginEvent.attempt
-                    if (lastPatchVerificationNanos?.let { loginEvent.readMonotonicNanos - it <= 0L } == true) continue
-                    ClassicForeverPatchDebug.recordScanRequested(session.debugId, loginEvent.readMonotonicNanos)
-                    Timber.i("ClassicForever attempt=%d process discovery and memory scan started", loginEvent.attempt)
+                    if (lastPatchVerificationNanos?.let { loginEvent.observedAtNanos - it <= 0L } == true) continue
+                    ClassicForeverPatchDebug.recordScanRequested(session.debugId, loginEvent.observedAtNanos)
+                    Timber.i("ClassicForever attempt=%d process discovery and memory scan started", loginEvent.number)
                     try {
-                        checkAttempt(loginEvent.readMonotonicNanos)
+                        checkAttempt(loginEvent.observedAtNanos)
                     } catch (e: InterruptedException) {
                         throw e
                     } catch (e: Exception) {
@@ -1752,6 +1753,32 @@ private object ForeverPatchWorker {
                 if (active === session && session.cancelled.get()) unregisterEvents(session)
             }
         }, "classic-forever-patch").also { it.isDaemon = true; it.start() }
+        session.visualObserver = CoroutineScope(Dispatchers.Main).launch {
+            var previous: ClassicForeverLoginForm.Observation? = null
+            var loginVisible = false
+            var attempt = 0
+            while (isActive && active === session && !session.cancelled.get()) {
+                val observation = if (PluviaApp.isActivityInForeground) ClassicForeverLoginForm.inspectState() else null
+                if (!isActive || active !== session || session.cancelled.get()) break
+                if (observation != null) {
+                    if (observation.loginScreen) {
+                        if (!loginVisible) {
+                            loginVisible = true
+                            val now = System.nanoTime()
+                            ClassicForeverReconnect.onLoginScreen(session.debugId, ++attempt)
+                            ClassicForeverPatchDebug.add(session.debugId, "Login screen detected (appearance $attempt)")
+                            Timber.i("ClassicForever visual login screen detected appearance=%d", attempt)
+                            session.loginEvents.offer(LoginAttempt(attempt, now))
+                        }
+                    } else if (loginVisible && previous?.surface === observation.surface && !previous.loginScreen) {
+                        loginVisible = false
+                        ClassicForeverReconnect.onLoginScreenLeft(session.debugId, attempt)
+                    }
+                }
+                previous = observation
+                delay(if (PluviaApp.isActivityInForeground) 250L else 500L)
+            }
+        }
     }
 
     @Synchronized private fun stopSession(session: Session) {
