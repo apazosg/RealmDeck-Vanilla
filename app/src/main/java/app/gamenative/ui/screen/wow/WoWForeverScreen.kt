@@ -351,7 +351,7 @@ fun WoWForeverScreen(
             return
         }
         isLaunching = true
-        app.gamenative.Diagnostics.beginGameSession(
+        val diagnosticsSessionId = app.gamenative.Diagnostics.beginGameSession(
             context, File(gamePath), region.name, if (classicForever) "private" else "official",
             GPUInformation.getRenderer(context), gpu.driver,
         )
@@ -369,7 +369,7 @@ fun WoWForeverScreen(
                     }
                 }
                 // Watch for login before Wine can submit the saved credentials.
-                if (classicForever) ForeverPatchWorker.start(context, File(gamePath))
+                if (classicForever) ForeverPatchWorker.start(context, File(gamePath), diagnosticsSessionId)
                 statusText = context.getString(R.string.cf_launcher_booting)
                 onLaunch(containerId)
             } catch (e: CancellationException) {
@@ -386,7 +386,7 @@ fun WoWForeverScreen(
                 ForeverPatchWorker.stop()
                 Timber.e(e, "Error launching WoW Forever")
                 errorMessage = e.message ?: context.getString(R.string.cf_launcher_launch_failed)
-                app.gamenative.Diagnostics.report(context, "launch", "launch_failed", e.message ?: "WoW launch failed")
+                app.gamenative.Diagnostics.reportLaunchFailure(context, e.message ?: "WoW launch failed")
                 statusText = context.getString(R.string.cf_launcher_launch_failed)
                 isLaunching = false
             }
@@ -1520,7 +1520,7 @@ private object ForeverPatchWorker {
         worker = null
     }
 
-    @Synchronized fun start(context: Context, root: File) {
+    @Synchronized fun start(context: Context, root: File, diagnosticsSessionId: String) {
         stop()
         val session = Session()
         session.debugId = ClassicForeverPatchDebug.begin()
@@ -1769,6 +1769,7 @@ private object ForeverPatchWorker {
                             ClassicForeverPatchDebug.add(session.debugId, "Login screen detected (appearance $attempt)")
                             Timber.i("ClassicForever visual login screen detected appearance=%d", attempt)
                             session.loginEvents.offer(LoginAttempt(attempt, now))
+                            app.gamenative.Diagnostics.onClassicForeverLoginVisible(context, diagnosticsSessionId, now)
                         }
                     } else if (loginVisible && previous?.surface === observation.surface && !previous.loginScreen) {
                         loginVisible = false

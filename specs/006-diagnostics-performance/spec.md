@@ -29,7 +29,31 @@ Cada lote de rendimiento y sus contribuciones nuevas a los agregados de sesión 
 
 ## Rendimiento observado
 
-Muestreo se abre/cierra durante ventanas relacionadas con estado/foreground/ventana del juego; cambios de configuración cierran ventana en curso sin subirla. La implementación no permite deducir objetivos FPS/CPU ni cobertura de métricas en hardware real.
+La captura se abre/cierra según sesión, foreground y ventana del juego; los cambios de configuración cierran el bloque en curso y lo encolan, sin forzar su envío inmediato. La implementación no permite deducir objetivos FPS/CPU ni cobertura de métricas en hardware real.
+
+## Ampliación de telemetría (2026-11-25)
+
+### Diseño implementado
+
+- Desde «Jugar» se usa reloj monotónico por intento: se registran Proton completo, prefijo creado/reutilizado, primera actualización de contenido de la ventana WoW y salida anterior a ella. Esta primera actualización es una proxy, no presentación física. El login visible se mide solo en Classic Forever, reutilizando el detector visual existente; no acredita autenticación. Los informes exitosos de estos hitos no adjuntan logs ni capturas.
+- El muestreo anterior de 5 s cada 15 min pasa a captura continua foreground, con bloques de 15 min. Configuración, background o fin de sesión cierran bloques parciales; al continuar se inicia otro sin esperar el intervalo restante. No se incluyen pausas de background en los tiempos de actualización.
+- Se conservan histograma de 1002 bins, percentiles y contadores de parones; se añade `maximumFrameGapMs` para intervalos completados. El destino X11 primario se reelige cada 5 s, sin tareas ni informes adicionales; un cambio de destino no genera un intervalo entre ventanas distintas. Una mezcla de fuentes se identifica como `x11_mixed_submission`. El límite de 32 entradas del detalle `captureProbe` no detiene el conteo principal.
+- `metrics.timeline` contiene una lectura inicial y lecturas cada 60 s, hasta 16 puntos por bloque: actualizaciones X11 acumuladas, tasa por tramo (`x11UpdatesPerSecond`, inicialmente `null`), edad de la última actualización, temperaturas CPU/GPU/batería, porcentaje de batería, potencia estimada del dispositivo, estado térmico Android y memoria disponible. Los sensores no disponibles se representan con `null`. Se leen en el executor IO, no en el hilo de render/UI; no dependen de mostrar el HUD.
+- Las tasas X11 no son FPS físicos ni tiempos de GPU. La potencia es una estimación de toda la batería/dispositivo, no consumo exclusivo de WoW. No se añaden contadores de compilación de shaders, cache hits ni coste directo de copias/presentación. Un bloqueo sin nuevas actualizaciones se refleja en la tasa por tramo y la edad de la última actualización, no necesariamente en un intervalo completado.
+
+### Infraestructura y coste
+
+Se reutilizan cola, endpoint, lotes, acuses y retención existentes. Hay cuatro bloques completos por hora de juego continuo, más parciales por ciclo de vida/configuración; no una petición por lectura ni una fila por punto. Los hitos de lanzamiento y diagnósticos siguen por su canal existente. Las métricas variables van fuera de `context` para no multiplicar claves de agregación SQL.
+
+El backend acepta y conserva los campos nuevos en el JSON bruto sin despliegue ni migración. La cronología no se añade a los agregados de sesión/día: caduca con los datos brutos a los 30 días; los agregados existentes conservan 90 días/un año. Se mantienen las cotas locales de cola de rendimiento de 20 MiB y 7 días. Una muerte abrupta del proceso puede perder el bloque todavía abierto.
+
+Como estimación, informes simulados con 16 puntos sobre siete contextos reales ocuparon unos 8–10 KiB por informe; no son capturas del APK nuevo ni tamaño físico de Postgres. El volumen total de usuarios, otros servicios, reintentos, índices y agregados condiciona las cuotas: no se garantiza Vercel Hobby/Supabase Free para cualquier carga ni se ha medido aquí el consumo global de las cuentas.
+
+### Verificación de esta ampliación
+
+- **Verificado en local:** `./gradlew assembleModernDebug --console=plain -Pkotlin.incremental=false -Pkotlin.compiler.execution.strategy=in-process`, firma con `apksigner verify` y `git diff --check` correctos. `npm run build` del backend correcto; el handler real aceptó informes enriquecidos y un bloque sin actualizaciones, conservando el JSON y la clave de contexto con RPC simulado, sin escrituras en producción.
+- **Inspección/simulación, no prueba Android:** continuidad tras configuración/foreground, tasa por tramo 30→0→30, cambio de destino sin intervalo artificial y conteo con el probe lleno. No se añadieron pruebas automatizadas persistentes.
+- **Pendiente:** ejecución móvil de estos nuevos informes, coste efectivo de captura y entrega/almacenamiento reales de la cronología. No se verificó la ejecución programada del cron.
 
 ## Criterios de aceptación de la migración
 

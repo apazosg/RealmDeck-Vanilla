@@ -22,10 +22,11 @@ import org.json.JSONObject
 import timber.log.Timber
 import java.io.File
 
-private const val CONTAINER_ID = "wow_forever"
-private const val PROTON_VERSION = "proton-11.0-90624-arm64ec"
-private const val PROTON_ASSET = "proton-11.0-90624-arm64ec.wcp"
-private const val DXVK_VERSION = "2.4.1-wow-aarch64-test"
+private const val CONTAINER_ID = "wow_forever_droiddeck"
+private const val PROTON_VERSION = "proton-11.0-12.8-arm64ec"
+private const val PROTON_VERSION_CODE = 16
+private const val PROTON_ASSET = "DroidDeck-Proton-11.0-12.8-arm64ec.wcp"
+private const val DXVK_VERSION = "3.1.1-upstream-arm64-c6f453f"
 internal const val DEFAULT_CAMERA_ZOOM = 0.5f
 internal val CAMERA_ZOOM_RANGE = 0.25f..3.34f
 
@@ -37,6 +38,7 @@ internal fun Throwable.isPermissionDenied() =
     message?.let { "EPERM" in it || "Operation not permitted" in it } == true
 
 internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsProfile, screenSize: String, classicForever: Boolean = false, graphicsQuality: WowGraphicsQuality = WowGraphicsQuality.saved(context), onStatus: (String) -> Unit): String {
+    app.gamenative.Diagnostics.recordLaunchPhase("runtime", "$PROTON_VERSION-$PROTON_VERSION_CODE")
     val addonStore = ForeverAddons.Store(File(gameRoot, FLAVOR_DIR))
     if (addonStore.hasPendingTransaction()) addonStore.recover()
     AssistantSavedVariables.recover(context, gameRoot, forceSnapshotCheck = true)
@@ -89,14 +91,18 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
         put("execArgs", if (classicForever) "-d3d11 ${classicForeverConfigArgs()}" else "-d3d11")
     }
     val container = containerManager.getContainerById(CONTAINER_ID)
+    val prefixState: String
     if (container == null) {
         onStatus(context.getString(R.string.cf_launcher_create_prefix))
         containerManager.createContainer(CONTAINER_ID, config)
+        prefixState = "created"
     } else {
         container.loadData(config)
         container.saveData()
+        prefixState = "reused"
     }
     check(containerManager.hasContainer(CONTAINER_ID)) { context.getString(R.string.cf_launcher_container_failed) }
+    app.gamenative.Diagnostics.recordLaunchPhase("prefix", prefixState)
     val loginMode = if (classicForever) BattleNetSignIn.ServerMode.CLASSIC_FOREVER else BattleNetSignIn.ServerMode.OFFICIAL
     BattleNetSignIn.load(context, loginMode)?.let { login ->
         BattleNetSignIn.stageLoginFile(gameRoot, login)
@@ -169,7 +175,7 @@ private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsPr
         put("displayRenderer", "vulkan")
         put("dxwrapper", "dxvk-$DXVK_VERSION-1")
         put("dxwrapperConfig", if (gpu.mali) "version=$DXVK_VERSION-1,${WowGraphicsProfile.MALI_DXVK_OPTIONS}" else "version=$DXVK_VERSION-1")
-        put("wineVersion", "$PROTON_VERSION-1")
+        put("wineVersion", "$PROTON_VERSION-$PROTON_VERSION_CODE")
         put("containerVariant", "bionic")
         put("fexcoreVersion", "2609-0")
         put("drives", "D:/storage/emulated/0/DownloadE:${File(context.filesDir.parentFile, "storage").path}G:${gameRoot.path}")

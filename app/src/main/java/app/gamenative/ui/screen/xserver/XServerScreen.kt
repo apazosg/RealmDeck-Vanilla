@@ -962,6 +962,7 @@ fun XServerScreen(
                             !allowlist.contains(normalizeProcessName(it.name))
                         }
                         if (!hasNonEssential) {
+                            app.gamenative.Diagnostics.onExitBeforeFirstWoWFrame(context)
                             withContext(Dispatchers.Main) {
                                 exit(
                                     winHandler,
@@ -1602,7 +1603,8 @@ fun XServerScreen(
     }
     val onGuestProgramTerminated: (AndroidEvent.GuestProgramTerminated) -> Unit = {
         Timber.i("onGuestProgramTerminated")
-        exit(xServerView!!.getxServer().winHandler, frameRating, container, appId, onExit, navigateBack, "guest_terminated")
+        app.gamenative.Diagnostics.onExitBeforeFirstWoWFrame(context)
+        exit(xServerView?.getxServer()?.winHandler, frameRating, container, appId, onExit, navigateBack, "guest_terminated")
     }
     val onForceCloseApp: (AndroidEvent.ForceCloseApp) -> Unit = {
         Timber.i("onForceCloseApp")
@@ -1963,6 +1965,7 @@ fun XServerScreen(
                 if (container.executablePath.isNotBlank()) {
                     renderer.forceFullscreenWMClass = Paths.get(container.executablePath).name
                 }
+                val targetExecutable = extractExecutableBasename(container.executablePath)
                 // Remove any previous listener before adding a new one (handles key(isPortrait) recreation)
                 windowModificationListener?.let {
                     getxServer().windowManager.removeOnWindowModificationListener(it)
@@ -2020,6 +2023,10 @@ fun XServerScreen(
                         }
 
                         override fun onUpdateWindowContent(window: Window) {
+                            if (app.gamenative.Diagnostics.isFirstWoWFramePending() &&
+                                window.isApplicationWindow() && windowMatchesExecutable(window, targetExecutable)) {
+                                app.gamenative.Diagnostics.onFirstWoWFrame(context)
+                            }
                             if (!xServerState.value.winStarted && window.isApplicationWindow()) {
                                 if (shouldShowMouseCursor()) renderer?.setCursorVisible(true)
                                 xServerState.value.winStarted = true
@@ -2054,7 +2061,6 @@ fun XServerScreen(
                             )
                             refreshFrameRatingTracking("map-window")
                             win32AppWorkarounds?.applyWindowWorkarounds(window)
-                            val targetExecutable = extractExecutableBasename(container.executablePath)
                             val isGameWindow = (targetExecutable.isNotBlank() && windowMatchesExecutable(window, targetExecutable)) ||
                                     (window.isApplicationWindow() && !window.name.equals("shell", ignoreCase = true) && !window.className.contains("explorer", ignoreCase = true))
                             if (isGameWindow) {

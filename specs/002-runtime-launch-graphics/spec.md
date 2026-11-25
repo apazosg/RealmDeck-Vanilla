@@ -14,7 +14,7 @@ Incluye configuración del contenedor, configuración de juego, runtimes/drivers
 
 `prepareLaunch` elimina de forma estricta cualquier login file previo antes de preparar runtime, verifica `.build.info`, prepara configuración y, en modo Classic Forever, instala `forever/contract.json`, comprueba disponibilidad del `ForeverPatchBridge` y aplica configuración separada. Carga credenciales del modo escogido a `_forever_/login.txt` y arranca watcher si hay credenciales. Si falta el ejecutable, descarga el cliente. Crea/actualiza un contenedor y fija `execArgs` a `-d3d11` con argumentos adicionales solo en modo Classic Forever.
 
-Configuración común reporta `graphicsDriver=Wrapper`, `displayRenderer=vulkan`, `dxwrapper=dxvk-3.1.1-upstream-arm64-c6f453f-1`, `wineVersion=proton-11.0-90624-arm64ec-1`, variante `bionic`, `wow64Mode=true`; asigna `G:` a raíz del juego. WoW tiene `gxApi "D3D11"`, para que DXVK traduzca D3D11 a Vulkan. Renderer Mali selecciona por detección textual `Mali` PanVK 26.3.1 predeterminado y opciones específicas; variantes PanVK beta17/JimVulkan se enumeran como perfiles. Adreno mantiene perfiles Turnip. La biblioteca Mali se carga por la ruta privada del wrapper y no reemplaza el driver Android del sistema. El Proton 11.0-2 SDK 28 se conserva como runtime experimental ARM64EC/Bionic, no como default.
+Configuración común de la rama experimental reporta `graphicsDriver=Wrapper`, `displayRenderer=vulkan`, `dxwrapper=dxvk-3.1.1-upstream-arm64-c6f453f-1`, `wineVersion=proton-11.0-12.8-arm64ec-16`, variante `bionic`, `wow64Mode=true`; usa el contenedor `wow_forever_droiddeck` y asigna `G:` a raíz del juego. WoW tiene `gxApi "D3D11"`, para que DXVK traduzca D3D11 a Vulkan. Renderer Mali selecciona por detección textual `Mali` PanVK 26.3.1 predeterminado y opciones específicas; variantes PanVK beta17/JimVulkan se enumeran como perfiles. Adreno mantiene perfiles Turnip. La biblioteca Mali se carga por la ruta privada del wrapper y no reemplaza el driver Android del sistema. Los Proton anteriores se conservan entre los componentes descargables.
 
 ## Entradas, resultados y errores
 
@@ -52,7 +52,15 @@ Los 34–35 FPS observados estaban condicionados por el limitador de FPS, según
 
 **Build upstream (verificado):** doitsujin/dxvk commit `c6f453f710a6be3246e893068b44ec5136929d8e` compiló con Meson 1.12.1/Ninja 1.13.2, glslang 16.6.0 y LLVM-MinGW 20261104, usando cross-file Windows AArch64. Compilación (327 pasos) e instalación completaron con exit 0; `d3d11.dll` y `dxgi.dll` son PE32+ `IMAGE_FILE_MACHINE_ARM64 (0xAA64)`. Se empaquetaron en `dxvk-3.1.1-upstream-arm64-c6f453f.wcp` junto con metadata y licencia; SHA-256 `a2fca1c4d5613c32ff1b9cab303cbebb53a9946c42e43c0556a33a4e2b79248f`. La receta [`build_dxvk_upstream.sh`](../../tools/build_dxvk_upstream.sh) y `fetch_components.sh` regeneran el asset. El trial A reportó `PATCHED` y llegada al mundo con Proton previo; no demuestra estabilidad general ni rendimiento sostenido.
 
-Las [versiones actuales del runtime](../../docs/architecture/runtime-native.md) recogen únicamente la configuración en uso, su origen, parches o adaptaciones y SHA-256 de los binarios.
+Las [versiones del runtime](../../docs/architecture/runtime-native.md) distinguen la configuración experimental actual y los hashes históricos de binarios instalados.
+
+## Ensayo DroidDeck Bionic (2026-11-25)
+
+- **Implementado (inspección estática):** se selecciona el WCP `DroidDeck-Proton-11.0-12.8-arm64ec.wcp`, código `16`, del build Bionic `build-bionic-layers-20261118-v16-unwind`. Se usa un contenedor independiente para no reutilizar el prefijo anterior. `WineInfo.fromIdentifier` toma `verName` del perfil normalizado, sin truncar incorrectamente el sufijo de dos dígitos. La descarga está fijada por SHA-256 en `tools/components.sha256`.
+- **Implementado:** DXVK pasa de `2.4.1-wow-aarch64-test` a la compilación upstream ARM64 `3.1.1-upstream-arm64-c6f453f`; no se importan el runtime glibc ni las DLL x86-64 de DroidDeck. No se cambian los drivers predeterminados ni el parcheador JNI/Rust.
+- **Verificado en ejecución (trazas ADB, POCO xaga/Mali-G610, Android 14):** con PanVK beta17 y DXVK 3.1.1 se registró `apply PATCHED` a las 21:57:46, seguido a las 21:58:32 de error fatal CSF de Mali, `VK_ERROR_DEVICE_LOST` en DXVK y `DeviceLost:PresentFailed` en WoW. El cierre manual ocurrió después; no se atribuye el bloqueo al login ni a falta de memoria. Las trazas no aíslan la causa entre DXVK y PanVK.
+- **Reportado por el usuario:** manteniendo el nuevo Proton y DXVK 3.1.1, seleccionar manualmente JimVulkan 1.6.0 permitió entrar al mundo. No demuestra estabilidad prolongada ni mejora de FPS o tiempo de arranque.
+- **Verificado en local:** descarga/checksums, identidad PE ARM64 de DXVK, compilación `assembleModernDebug` y firma del APK. **Pendiente:** A/B controlado y sesión prolongada; la ampliación posterior de telemetría aún no se ha probado en móvil. Véase [spec 006](../006-diagnostics-performance/spec.md#ampliación-de-telemetría-2026-11-25).
 
 ## BL-008 — Separación autorizada de la preparación
 

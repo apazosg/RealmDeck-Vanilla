@@ -1,7 +1,12 @@
 package app.gamenative
 
 import android.content.Context
+import android.app.ActivityManager
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -14,6 +19,7 @@ import androidx.work.WorkerParameters
 import app.gamenative.ui.screen.wow.WowClientDownloader
 import app.gamenative.ui.screen.wow.assistant.AssistantLogCollector
 import app.gamenative.ui.screen.wow.assistant.AssistantSavedVariables
+import app.gamenative.ui.widget.SystemMetricsSources
 import java.io.File
 import java.time.Instant
 import java.util.UUID
@@ -61,6 +67,11 @@ internal object Diagnostics {
     @Volatile private var activeGameRoot: String? = null
     @Volatile private var appContext: Context? = null
     private var graphicsSessionStartedAtMillis = processDiagnosticsStartedAtMillis // guarded by idLock
+    private var launchStartedNs = 0L // guarded by idLock
+    private val launchPhases = ArrayList<String>(4) // guarded by idLock
+    private var launchOutcomeRecorded = false // guarded by idLock
+    private var launchLoginRecorded = false // guarded by idLock
+    @Volatile private var firstWoWFramePending = false
     private class PerformanceBank {
         val writers = AtomicInteger(0)
         val sources = IntArray(32)
@@ -88,11 +99,19 @@ internal object Diagnostics {
         var totalNs = 0L
         var over50 = 0L
         var over100 = 0L
+        var maximumGapNs = 0L
         val histogram = LongArray(1002)
         var firstNs = 0L
         var lastNs = 0L
-        var windowId = 0
         var sourceCode = 0
+        var selectionPeriodStartedNs = 0L
+        var periodSourceCode = 0
+        var periodDrawableId = 0
+        var previousSourceCode = 0
+        var previousDrawableId = 0
+        val timeline = JSONArray()
+        var timelineLastSampleNs = 0L
+        var timelineLastFrameCount = 0L
     }
     private val performanceBank = AtomicReference(PerformanceBank())
     private val performanceEnabled = AtomicBoolean(false)
@@ -101,6 +120,7 @@ internal object Diagnostics {
     private var nextSampleNs = 0L // guarded by idLock
     private var closeSampleTask: ScheduledFuture<*>? = null
     private var startSampleTask: ScheduledFuture<*>? = null
+    private var timelineTask: ScheduledFuture<*>? = null
     private var assistantSavedVariablesTask: ScheduledFuture<*>? = null
     private var assistantLogTask: ScheduledFuture<*>? = null
     private val lastPerformanceSummary = AtomicReference(JSONObject())
@@ -109,8 +129,11 @@ internal object Diagnostics {
     const val X11_SHM = 2
     const val X11_PUT_IMAGE = 3
     const val X11_COPY_AREA = 4
-    private const val SAMPLE_NS = 5_000_000_000L
+    private const val X11_MIXED = -1
+    private const val SAMPLE_NS = 900_000_000_000L
     private const val SAMPLE_INTERVAL_NS = 900_000_000_000L
+    private const val PRIMARY_SELECTION_NS = 5_000_000_000L
+    private const val TIMELINE_INTERVAL_NS = 60_000_000_000L
 
     private data class ReportContext(val sessionId: String, val occurredAt: String, val gameRoot: String?, val gameContext: String?)
 
@@ -129,13 +152,18 @@ internal object Diagnostics {
         }
     }
 
-    fun beginGameSession(context: Context, root: File, region: String, mode: String, gpu: String, driver: String) {
+    fun beginGameSession(context: Context, root: File, region: String, mode: String, gpu: String, driver: String): String {
         val session = UUID.randomUUID().toString()
         synchronized(idLock) {
             endGameSession()
             synchronized(graphicsLogLock) { graphicsLog.clear() }
             graphicsSessionStartedAtMillis = System.currentTimeMillis()
             gameSessionId = session
+            launchStartedNs = System.nanoTime()
+            launchPhases.clear()
+            launchOutcomeRecorded = false
+            launchLoginRecorded = false
+            firstWoWFramePending = true
             setGameContext(context, root, region, mode, gpu, driver)
             performanceBank.set(PerformanceBank())
             lastPerformanceSummary.set(JSONObject())
@@ -157,6 +185,59 @@ internal object Diagnostics {
             }, 5, 5, TimeUnit.SECONDS)
         }
         hashDriverIdentity(context.applicationContext, driver, session)
+        return session
+    }
+
+    fun recordLaunchPhase(phase: String, detail: String) {
+        synchronized(idLock) {
+            if (gameSessionId == null || launchStartedNs == 0L) return
+            if (launchPhases.any { it.startsWith("$phase=") }) return
+            launchPhases.add("$phase=$detail;elapsed_ms=${(System.nanoTime() - launchStartedNs) / 1_000_000L}")
+        }
+    }
+
+    fun isFirstWoWFramePending(): Boolean = firstWoWFramePending
+
+    fun onFirstWoWFrame(context: Context) {
+        synchronized(idLock) {
+            if (gameSessionId == null || launchStartedNs == 0L || launchOutcomeRecorded) return
+            launchOutcomeRecorded = true
+            firstWoWFramePending = false
+            val events = launchPhases + "first_wow_window_content_update_proxy_ms=${(System.nanoTime() - launchStartedNs) / 1_000_000L}"
+            report(context, "launch", "launch.first_wow_frame", "First WoW window content update proxy", events, includeAttachments = false)
+        }
+    }
+
+    fun onClassicForeverLoginVisible(context: Context, sessionId: String, observedAtNs: Long) {
+        synchronized(idLock) {
+            if (gameSessionId != sessionId || launchLoginRecorded) return
+            launchLoginRecorded = true
+            val elapsedMs = (observedAtNs - launchStartedNs) / 1_000_000L
+            val events = launchPhases + "login_visible_ms=$elapsedMs"
+            report(context, "launch", "launch.login_visible", "Classic Forever login form detected visually", events, includeAttachments = false)
+        }
+    }
+
+    fun onExitBeforeFirstWoWFrame(context: Context) {
+        synchronized(idLock) {
+            if (gameSessionId == null || launchStartedNs == 0L || launchOutcomeRecorded) return
+            launchOutcomeRecorded = true
+            firstWoWFramePending = false
+            val events = launchPhases + "exit_before_first_wow_window_content_update_proxy_ms=${(System.nanoTime() - launchStartedNs) / 1_000_000L}"
+            report(context, "launch", "launch.exited_before_first_wow_frame", "WoW process exited before first WoW window content update proxy", events)
+        }
+    }
+
+    fun reportLaunchFailure(context: Context, message: String) {
+        synchronized(idLock) {
+            if (gameSessionId == null || launchStartedNs == 0L) return
+            if (!launchOutcomeRecorded) {
+                launchPhases.add("launch_failure_elapsed_ms=${(System.nanoTime() - launchStartedNs) / 1_000_000L}")
+                launchOutcomeRecorded = true
+                firstWoWFramePending = false
+            }
+            report(context, "launch", "launch_failed", message, launchPhases.toList())
+        }
     }
 
     fun setGameContext(context: Context, root: File, region: String, mode: String, gpu: String, driver: String) {
@@ -229,6 +310,7 @@ internal object Diagnostics {
     fun endGameSession() {
         synchronized(idLock) {
             val id = gameSessionId ?: return
+            firstWoWFramePending = false
             assistantSavedVariablesTask?.cancel(false)
             assistantSavedVariablesTask = null
             val root = activeGameRoot
@@ -273,6 +355,8 @@ internal object Diagnostics {
         }
         val appWindow = window?.isApplicationWindow() == true
         val focused = window != null && windowManager.getFocusedWindow() === window
+        val legacyAccepted = (source == X11_PRESENT && appWindow && focused) ||
+            (source == X11_SHM && appWindow && focused && largeUpdate)
         var slot = -1
         for (i in 0 until bank.entryCount) {
             if (bank.sources[i] == source && bank.drawables[i] == drawableId) { slot = i; break }
@@ -293,29 +377,50 @@ internal object Diagnostics {
             if (appWindow) bank.appOperations[slot]++
             if (focused) bank.focusedOperations[slot]++
             if (largeUpdate) bank.largeOperations[slot]++
-            val legacyAccepted = (source == X11_PRESENT && appWindow && focused) ||
-                (source == X11_SHM && appWindow && focused && largeUpdate)
             if (legacyAccepted) bank.acceptedOperations[slot]++
-            // Present can target a render child of the application window, independently of focus.
-            if ((source == X11_PRESENT && parentAppId != 0) || (source == X11_SHM && legacyAccepted)) {
-                if (bank.frames == 0L) { bank.sourceCode = source; bank.windowId = window!!.id }
-                if (bank.sourceCode == source && bank.windowId == window!!.id) recordLegacyFrame(bank, now)
-            }
             bank.lastOffsets[slot] = now - bank.startedNs
         } else {
             bank.overflowOperations++
         }
+        // Present can target a render child of the application window, independently of focus.
+        if ((source == X11_PRESENT && parentAppId != 0) || (source == X11_SHM && legacyAccepted)) {
+            if (bank.selectionPeriodStartedNs == 0L || now - bank.selectionPeriodStartedNs >= PRIMARY_SELECTION_NS) {
+                if (bank.periodSourceCode != 0) {
+                    bank.previousSourceCode = bank.periodSourceCode
+                    bank.previousDrawableId = bank.periodDrawableId
+                }
+                bank.periodSourceCode = 0
+                bank.periodDrawableId = 0
+                bank.selectionPeriodStartedNs = now
+            }
+            if (bank.periodSourceCode == 0) {
+                bank.periodSourceCode = source
+                bank.periodDrawableId = drawableId
+                if (bank.previousSourceCode != 0 &&
+                    (bank.previousSourceCode != source || bank.previousDrawableId != drawableId)) {
+                    bank.lastNs = 0L
+                }
+                bank.previousSourceCode = source
+                bank.previousDrawableId = drawableId
+            }
+            if (bank.periodSourceCode == source && bank.periodDrawableId == drawableId) {
+                recordLegacyFrame(bank, now, source)
+            }
+        }
         bank.writers.decrementAndGet()
     }
 
-    private fun recordLegacyFrame(bank: PerformanceBank, now: Long) {
+    private fun recordLegacyFrame(bank: PerformanceBank, now: Long, source: Int) {
+        if (bank.frames == 0L) bank.sourceCode = source
+        else if (bank.sourceCode != X11_MIXED && bank.sourceCode != source) bank.sourceCode = X11_MIXED
         bank.frames++
         val previous = bank.lastNs
         bank.lastNs = now
-        if (previous == 0L) bank.firstNs = now
-        else {
+        if (previous == 0L && bank.firstNs == 0L) bank.firstNs = now
+        else if (previous > 0L) {
             val delta = now - previous
             if (delta > 0L) {
+                if (delta > bank.maximumGapNs) bank.maximumGapNs = delta
                 bank.intervals++; bank.totalNs += delta
                 val ms = delta / 1_000_000L
                 bank.histogram[if (ms > 1000) 1001 else ms.toInt()]++
@@ -337,24 +442,22 @@ internal object Diagnostics {
 
     private fun cancelPerformanceTasksLocked() {
         closeSampleTask?.cancel(false); closeSampleTask = null
+        timelineTask?.cancel(false); timelineTask = null
         startSampleTask?.cancel(false); startSampleTask = null
         performanceEnabled.set(false)
     }
 
     private fun scheduleSampleStartLocked(delayNs: Long) {
-        if (!gameWindowStarted || !samplingForeground || gameSessionId == null || startSampleTask != null) return
+        if (!gameWindowStarted || !samplingForeground || gameSessionId == null || performanceEnabled.get() || startSampleTask != null) return
         val scheduledSession = gameSessionId
         startSampleTask = performanceTimer.schedule({
             synchronized(idLock) {
                 if (gameSessionId != scheduledSession) return@synchronized
                 startSampleTask = null
-                if (!gameWindowStarted || !samplingForeground) return@synchronized
+                if (!gameWindowStarted || !samplingForeground || performanceEnabled.get()) return@synchronized
                 val now = System.nanoTime()
-                if (nextSampleNs != 0L && now < nextSampleNs) {
-                    scheduleSampleStartLocked(nextSampleNs - now)
-                    return@synchronized
-                }
-                if (nextSampleNs != 0L) appContext?.let(::schedule)
+                if (nextSampleNs != 0L && now >= nextSampleNs) appContext?.let(::schedule)
+                if (nextSampleNs == 0L) nextSampleNs = now + SAMPLE_INTERVAL_NS
                 val bank = PerformanceBank()
                 bank.startedNs = now
                 bank.endedNs = now + SAMPLE_NS
@@ -364,19 +467,71 @@ internal object Diagnostics {
                 performanceBank.set(bank)
                 performanceEnabled.set(true)
                 closeSampleTask = performanceTimer.schedule({ closeScheduledSample(bank) }, SAMPLE_NS, TimeUnit.NANOSECONDS)
+                scheduleTimelineSampleLocked(bank, session)
             }
         }, delayNs.coerceAtLeast(0L), TimeUnit.NANOSECONDS)
+    }
+
+    private fun scheduleTimelineSampleLocked(bank: PerformanceBank, session: String) {
+        timelineTask?.cancel(false)
+        runCatching { io.execute { collectTimelinePoint(bank, session) } }
+        timelineTask = performanceTimer.scheduleWithFixedDelay({
+            runCatching { io.execute { collectTimelinePoint(bank, session) } }
+        }, TIMELINE_INTERVAL_NS, TIMELINE_INTERVAL_NS, TimeUnit.NANOSECONDS)
+    }
+
+    private fun collectTimelinePoint(bank: PerformanceBank, session: String) {
+        val context = appContext ?: return
+        val nowNs = System.nanoTime()
+        var lastNs: Long
+        var frames: Long
+        while (bank.writers.get() != 0) Thread.yield()
+        lastNs = bank.lastNs
+        frames = bank.frames
+        val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val chargeCurrentUa = batteryManager?.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+            ?.takeIf { it != Long.MIN_VALUE && it != 0L }?.let { kotlin.math.abs(it) }
+        val voltageMv = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                ?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)?.takeIf { it > 0 }
+        }.getOrNull()
+        val batteryTemperatureC = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)?.takeIf { it > 0 }?.div(10.0)
+        }.getOrNull()
+        val memory = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memoryInfo = ActivityManager.MemoryInfo().also { runCatching { memory?.getMemoryInfo(it) } }
+        val thermalStatus = runCatching {
+            (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.currentThermalStatus
+        }.getOrNull()
+        val previousSampleNs = bank.timelineLastSampleNs
+        val elapsedNs = nowNs - previousSampleNs
+        val updates = frames - bank.timelineLastFrameCount
+        val point = JSONObject()
+            .put("offsetMs", ((nowNs - bank.startedNs).coerceAtLeast(0L) / 1_000_000L))
+            .put("x11Updates", frames)
+            .put("x11UpdatesPerSecond", if (previousSampleNs > 0L && elapsedNs > 0L) updates.coerceAtLeast(0L) * 1_000_000_000.0 / elapsedNs else JSONObject.NULL)
+            .put("lastX11UpdateAgeMs", if (lastNs > 0L) ((nowNs - lastNs).coerceAtLeast(0L) / 1_000_000L) else JSONObject.NULL)
+            .put("batteryPercent", batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } ?: JSONObject.NULL)
+            .put("batteryTemperatureC", batteryTemperatureC ?: JSONObject.NULL)
+            .put("batteryPowerWatts", if (chargeCurrentUa != null && voltageMv != null) chargeCurrentUa * voltageMv / 1_000_000_000.0 else JSONObject.NULL)
+            .put("powerScope", "device_battery")
+            .put("cpuTemperatureC", SystemMetricsSources.readTemperatureC(SystemMetricsSources.cpuTempPaths()) ?: JSONObject.NULL)
+            .put("gpuTemperatureC", SystemMetricsSources.readTemperatureC(SystemMetricsSources.gpuTempPaths()) ?: JSONObject.NULL)
+            .put("androidThermalStatus", thermalStatus ?: JSONObject.NULL)
+            .put("availableMemoryBytes", if (memoryInfo.availMem > 0L) memoryInfo.availMem else JSONObject.NULL)
+        synchronized(idLock) {
+            if (gameSessionId != session || performanceBank.get() !== bank || !samplingForeground) return
+            bank.timelineLastSampleNs = nowNs
+            bank.timelineLastFrameCount = frames
+            if (bank.timeline.length() < 16) bank.timeline.put(point)
+        }
     }
 
     private fun closeScheduledSample(bank: PerformanceBank) {
         synchronized(idLock) {
             if (performanceBank.get() !== bank) return
             closePerformanceSampleLocked(upload = false)
-            if (samplingForeground && gameWindowStarted && gameSessionId != null) {
-                val now = System.nanoTime()
-                if (nextSampleNs == 0L || nextSampleNs <= now) nextSampleNs = bank.startedNs + SAMPLE_INTERVAL_NS
-                scheduleSampleStartLocked((nextSampleNs - now).coerceAtLeast(0L))
-            }
         }
     }
 
@@ -385,13 +540,12 @@ internal object Diagnostics {
         if (bank.startedNs == 0L) { performanceEnabled.set(false); return }
         performanceEnabled.set(false)
         closeSampleTask?.cancel(false); closeSampleTask = null
+        timelineTask?.cancel(false); timelineTask = null
         bank.endedNs = minOf(System.nanoTime(), bank.endedNs).coerceAtLeast(bank.startedNs + 1L)
         val context = appContext ?: return
         performanceBank.set(PerformanceBank())
         if (samplingForeground && gameWindowStarted && gameSessionId != null) {
-            val now = System.nanoTime()
-            if (nextSampleNs == 0L || nextSampleNs <= now) nextSampleNs = bank.startedNs + SAMPLE_INTERVAL_NS
-            scheduleSampleStartLocked((nextSampleNs - now).coerceAtLeast(0L))
+            scheduleSampleStartLocked(0L)
         }
         runCatching { io.execute {
             while (bank.writers.get() != 0) Thread.yield()
@@ -433,7 +587,12 @@ internal object Diagnostics {
             }.getOrDefault("unknown")
             game.optJSONObject("config")?.put("gameSettingsHash", settingsHash)?.put("gameSettingsSource", "saved-wtf")
             val percentile = { p: Double -> percentile(bank, p) }
-            val source = when (bank.sourceCode) { X11_PRESENT -> "x11_present_submission"; X11_SHM -> "x11_mitshm_submission"; else -> "x11_submission_probe" }
+            val source = when (bank.sourceCode) {
+                X11_PRESENT -> "x11_present_submission"
+                X11_SHM -> "x11_mitshm_submission"
+                X11_MIXED -> "x11_mixed_submission"
+                else -> "x11_submission_probe"
+            }
             val entries = JSONArray()
             for (i in 0 until bank.entryCount) entries.put(JSONObject()
                 .put("source", sourceName(bank.sources[i])).put("drawableId", bank.drawables[i])
@@ -451,7 +610,7 @@ internal object Diagnostics {
                 .put("endedAt", ended.toString())
                 .put("captureProbe", JSONObject().put("version", 1).put("kind", "x11_operation_counts")
                     .put("entries", entries).put("overflowOperations", bank.overflowOperations))
-                .put("sampling", JSONObject().put("windowMs", 5000).put("intervalMs", 900000)
+                .put("sampling", JSONObject().put("windowMs", 900000).put("intervalMs", 900000)
                     .put("durationMs", durationMs).put("observedFrameSpanMs", observedSpanMs)
                     .put("diagnosticOnly", bank.frames == 0L))
                 .put("context", JSONObject().put("app", context.packageName)
@@ -463,8 +622,10 @@ internal object Diagnostics {
                     .put("durationMs", durationMs)
                     .put("frameCount", bank.frames).put("intervalCount", intervals).put("totalFrameTimeNs", total)
                     .put("histogram", histogram).put("stuttersOver50ms", bank.over50).put("stuttersOver100ms", bank.over100)
+                    .put("maximumFrameGapMs", if (bank.maximumGapNs > 0L) bank.maximumGapNs / 1_000_000.0 else JSONObject.NULL)
                     .put("fps", if (total > 0) intervals * 1_000_000_000.0 / total else 0.0)
-                    .put("p50Ms", percentile(0.50)).put("p95Ms", percentile(0.95)).put("p99Ms", percentile(0.99)))
+                    .put("p50Ms", percentile(0.50)).put("p95Ms", percentile(0.95)).put("p99Ms", percentile(0.99))
+                    .put("timeline", bank.timeline))
             val dir = File(context.filesDir, "performance").apply { mkdirs() }
             val id = report.getString("reportId")
             val destination = File(dir, "$id.json")
@@ -504,10 +665,7 @@ internal object Diagnostics {
         synchronized(idLock) {
             if (gameSessionId != null) {
                 samplingForeground = true
-                if (gameWindowStarted) {
-                    val now = System.nanoTime()
-                    scheduleSampleStartLocked(if (nextSampleNs == 0L || nextSampleNs <= now) 0L else nextSampleNs - now)
-                }
+                if (gameWindowStarted && !performanceEnabled.get()) scheduleSampleStartLocked(0L)
             }
         }
     }
@@ -534,6 +692,7 @@ internal object Diagnostics {
         stackTrace: String? = null,
         synchronous: Boolean = false,
         assistant: JSONObject? = null,
+        includeAttachments: Boolean = true,
     ) {
         runCatching {
             val assistantSnapshot = assistant?.let { JSONObject(it.toString()) }
@@ -541,13 +700,13 @@ internal object Diagnostics {
             val reportCapture = synchronized(idLock) {
                 val reportTimeMillis = System.currentTimeMillis()
                 val snapshot = ReportContext(sessionId(), Instant.ofEpochMilli(reportTimeMillis).toString(), activeGameRoot, activeGameContext?.toString())
-                val graphicsSnapshot = if (isAssistant) "" else synchronized(graphicsLogLock) { graphicsLogTextLocked() }
+                val graphicsSnapshot = if (isAssistant || !includeAttachments) "" else synchronized(graphicsLogLock) { graphicsLogTextLocked() }
                 val startTimeMillis = if (gameSessionId != null) graphicsSessionStartedAtMillis else processDiagnosticsStartedAtMillis
                 ReportCapture(snapshot, graphicsSnapshot, startTimeMillis, reportTimeMillis)
             }
             val capturedEvents = events.toList()
             val app = context.applicationContext
-            val task = Runnable { runCatching { createAndQueue(app, source, code, message, capturedEvents, stackTrace, reportCapture, assistantSnapshot) } }
+            val task = Runnable { runCatching { createAndQueue(app, source, code, message, capturedEvents, stackTrace, reportCapture, assistantSnapshot, includeAttachments) } }
             if (synchronous) task.run() else io.execute(task)
         }
     }
@@ -670,7 +829,7 @@ internal object Diagnostics {
 
     private data class ReportCapture(val context: ReportContext, val graphicsSnapshot: String, val graphicsStartedAtMillis: Long, val reportTimeMillis: Long)
 
-    private fun createAndQueue(context: Context, source: String, code: String, message: String, events: List<String>, stackTrace: String?, capture: ReportCapture, assistant: JSONObject?) {
+    private fun createAndQueue(context: Context, source: String, code: String, message: String, events: List<String>, stackTrace: String?, capture: ReportCapture, assistant: JSONObject?, includeAttachments: Boolean) {
         val snapshot = capture.context
         val installationId = synchronized(idLock) {
             val prefs = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
@@ -680,7 +839,7 @@ internal object Diagnostics {
         }
         val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
         val attachments = JSONObject()
-        if (source != "assistant") {
+        if (source != "assistant" && includeAttachments) {
             val root = snapshot.gameRoot?.let(::File)
             root?.let { gameRoot ->
                 addAttachment(attachments, "connectionLog", tail(File(gameRoot, "${WowClientDownloader.FLAVOR_DIR}/Logs/Connection.log")))
