@@ -69,6 +69,7 @@ import app.gamenative.ui.screen.wow.WowClientDownloader.LEGACY_FLAVOR_DIR
 import app.gamenative.ui.screen.wow.WowClientDownloader.LEGACY_PRODUCT
 import app.gamenative.ui.screen.wow.WowClientDownloader.TARGET_PRODUCT
 import app.gamenative.ui.screen.wow.addons.ForeverAddonsScreen
+import app.gamenative.ui.screen.wow.assistant.AssistantRobotIcon
 import app.gamenative.ui.screen.wow.assistant.AssistantScreen
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
@@ -699,7 +700,7 @@ fun WoWForeverScreen(
                         Column(Modifier.width(quickPanelWidth).align(Alignment.Bottom)) {
                              if (BuildConfig.ASSISTANT_ENABLED) {
                                  OutlinedButton(onClick = { showAssistant = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
-                                     Image(painterResource(R.drawable.wow_ai_assistant_robot), contentDescription = null, modifier = Modifier.size(40.dp), contentScale = ContentScale.Fit)
+                                     AssistantRobotIcon(Modifier.size(40.dp))
                                      Spacer(Modifier.width(8.dp))
                                      Text("Asistente IA", color = WowGold, maxLines = 1)
                                  }
@@ -766,7 +767,7 @@ fun WoWForeverScreen(
                         Column(Modifier.width(quickPanelWidth)) {
                               if (BuildConfig.ASSISTANT_ENABLED) {
                                   OutlinedButton(onClick = { showAssistant = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
-                                      Image(painterResource(R.drawable.wow_ai_assistant_robot), contentDescription = null, modifier = Modifier.size(40.dp), contentScale = ContentScale.Fit)
+                                      AssistantRobotIcon(Modifier.size(40.dp))
                                       Spacer(Modifier.width(8.dp))
                                       Text("Asistente IA", color = WowGold, maxLines = 1)
                                   }

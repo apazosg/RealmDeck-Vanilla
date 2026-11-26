@@ -16,7 +16,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,7 +66,6 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.IntOffset
@@ -81,7 +79,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import app.gamenative.BuildConfig
 import app.gamenative.PluviaApp
-import app.gamenative.R
 import app.gamenative.ui.component.NoExtractOutlinedTextField
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
@@ -1023,9 +1020,8 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         }
         val listeningPulse by rememberInfiniteTransition(label = "assistant-listening")
             .animateFloat(0.88f, 1f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "listening-pulse")
-        Image(
-            painter = painterResource(R.drawable.wow_ai_assistant_robot),
-            contentDescription = if (recording) "Asistente IA, escuchando" else "Asistente IA",
+        AssistantRobotIcon(
+            description = if (recording) "Asistente IA, escuchando" else "Asistente IA",
             modifier = Modifier
                 .offset { IntOffset(position.x.toInt(), position.y.toInt()) }
                 .size(robotSize)
@@ -1214,7 +1210,7 @@ private fun AssistantPanel(
     ) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(R.drawable.wow_ai_assistant_robot), null, Modifier.size(28.dp))
+                AssistantRobotIcon(Modifier.size(28.dp), animated = false)
                 Text("Asistente IA", Modifier.weight(1f), color = WowForeverDialogStyle.gold)
                 IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Default.Close, "Cerrar", tint = WowForeverDialogStyle.gold, modifier = Modifier.size(18.dp))

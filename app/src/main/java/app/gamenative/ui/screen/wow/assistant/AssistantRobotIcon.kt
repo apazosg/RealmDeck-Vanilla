@@ -1,0 +1,91 @@
+package app.gamenative.ui.screen.wow.assistant
+
+import android.content.Context
+import android.graphics.ImageDecoder
+import android.graphics.drawable.Animatable2
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
+import android.widget.ImageView
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.viewinterop.AndroidView
+import app.gamenative.R
+import kotlin.random.Random
+import kotlinx.coroutines.delay
+
+private val ROBOT_ANIMATIONS = intArrayOf(
+    R.drawable.wow_ai_assistant_robot_look_left,
+    R.drawable.wow_ai_assistant_robot_look_right,
+    R.drawable.wow_ai_assistant_robot_eyes_flash,
+    R.drawable.wow_ai_assistant_robot_blink,
+)
+
+private const val ROBOT_IDLE = R.drawable.wow_ai_assistant_robot_idle
+private const val ANIMATION_MIN_DELAY_MS = 7_000L
+private const val ANIMATION_MAX_DELAY_MS = 16_000L
+
+@Composable
+internal fun AssistantRobotIcon(modifier: Modifier, description: String? = null, animated: Boolean = true) {
+    val animations = remember { ROBOT_ANIMATIONS }
+    var animation by remember { mutableStateOf<Int?>(null) }
+    if (animated) {
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(Random.nextLong(ANIMATION_MIN_DELAY_MS, ANIMATION_MAX_DELAY_MS))
+                animation = animations[Random.nextInt(animations.size)]
+            }
+        }
+    }
+    Box(if (description == null) modifier else modifier.semantics {
+        contentDescription = description
+        role = Role.Image
+    }) {
+        AndroidView(
+            factory = { context -> RobotIconView(context) },
+            modifier = Modifier.matchParentSize(),
+            update = { view -> view.show(animation ?: ROBOT_IDLE) { animation = null } },
+        )
+    }
+}
+
+private class RobotIconView(context: Context) : ImageView(context) {
+    private var shown: Int? = null
+    private var onFinished: (() -> Unit)? = null
+
+    init {
+        scaleType = ScaleType.FIT_CENTER
+    }
+
+    fun show(resId: Int, finished: () -> Unit) {
+        onFinished = finished
+        if (shown == resId) return
+        shown = resId
+        val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(resources, resId))
+        setImageDrawable(drawable)
+        if (drawable is AnimatedImageDrawable) {
+            drawable.repeatCount = 0 // una sola pasada; onAnimationEnd devuelve al estático
+            drawable.registerAnimationCallback(object : Animatable2.AnimationCallback() {
+                override fun onAnimationEnd(drawable: Drawable) {
+                    onFinished?.invoke()
+                }
+            })
+            if (isShown) drawable.start()
+        }
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        val animation = drawable as? AnimatedImageDrawable ?: return
+        if (isVisible) animation.start() else animation.stop()
+    }
+}
