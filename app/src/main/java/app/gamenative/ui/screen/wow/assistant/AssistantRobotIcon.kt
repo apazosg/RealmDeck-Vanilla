@@ -40,9 +40,15 @@ internal fun AssistantRobotIcon(modifier: Modifier, description: String? = null,
     var animation by remember { mutableStateOf<Int?>(null) }
     if (animated) {
         LaunchedEffect(Unit) {
+            var bag = mutableListOf<Int>()
+            var last: Int? = null
             while (true) {
                 delay(Random.nextLong(ANIMATION_MIN_DELAY_MS, ANIMATION_MAX_DELAY_MS))
-                animation = animations[Random.nextInt(animations.size)]
+                if (bag.isEmpty()) {
+                    bag = animations.toMutableList().also { it.shuffle() }
+                    if (bag.first() == last) bag[0] = bag[1].also { bag[1] = bag[0] }
+                }
+                animation = bag.removeAt(0).also { last = it }
             }
         }
     }
