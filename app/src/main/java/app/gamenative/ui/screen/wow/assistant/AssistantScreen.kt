@@ -18,6 +18,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -37,6 +38,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun AssistantScreen(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val settings = remember(context) { AssistantSettings(context) }
     val client = remember(context) { AssistantClient(context) }
@@ -50,6 +52,7 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var showHelp by remember { mutableStateOf(false) }
     val currentSession by rememberUpdatedState(session)
 
     fun run(action: suspend () -> Unit) {
@@ -97,7 +100,7 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
             Text("Cuenta y créditos", color = WowGold, style = MaterialTheme.typography.titleSmall)
             if (session == null) {
                 Text(
-                    "¡Prueba el asistente gratis! Al registrarte recibirás 1 € de crédito de bienvenida.",
+                    "Regístrate y recibe 1 € de crédito de bienvenida.",
                     color = WowGold,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -242,26 +245,6 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                 }
                 HorizontalDivider(color = WowForeverDialogStyle.border)
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Text("Tu compañero para Azeroth", color = WowGold, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Consulta información con fuentes, dicta mensajes al chat y recibe respuestas por voz o texto. Busca lugares y crea puntos de navegación.",
-                        color = WowForeverDialogStyle.muted,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    TextButton(
-                        onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://foreverdb.net"))) },
-                        contentPadding = PaddingValues(0.dp),
-                        colors = ButtonDefaults.textButtonColors(contentColor = WowGold),
-                    ) {
-                        Text("Datos de ForeverDB.net", style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text(
-                        "El puente del asistente se prepara al iniciar el juego para chat, comandos y navegación. TomTom solo es necesario para crear puntos de navegación: instálalo desde Addons y actívalo dentro de WoW.",
-                        color = WowGold,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Text("Cuenta independiente de Battle.net y Classic Forever · cada consulta consume créditos; las recargas son manuales. Las respuestas de voz las genera IA.", color = WowMuted, style = MaterialTheme.typography.labelSmall)
-
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
                         if (maxWidth >= 560.dp) {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
@@ -273,6 +256,50 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                                 AccountPanel(Modifier.fillMaxWidth())
                                 ConfigurationPanel(Modifier.fillMaxWidth())
                             }
+                        }
+                    }
+                    Column {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching { uriHandler.openUri("https://ko-fi.com/realmdeck") }
+                                    .onFailure { error = "No se pudo abrir Ko-fi." }
+                            },
+                            shape = WowForeverDialogStyle.shape,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = WowGold),
+                        ) { Text("Apoyar en Ko-fi ↗") }
+                        Text(
+                            "Al aportar, usa el mismo correo que en tu cuenta del Asistente IA.",
+                            color = WowForeverDialogStyle.muted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        TextButton(
+                            onClick = { showHelp = !showHelp },
+                            contentPadding = PaddingValues(0.dp),
+                            colors = ButtonDefaults.textButtonColors(contentColor = WowGold),
+                        ) { Text(if (showHelp) "Ocultar ayuda" else "Cómo funciona") }
+                        if (showHelp) {
+                            Text(
+                                "Consulta fuentes, dicta mensajes al chat y busca lugares. Las respuestas por voz las genera IA.",
+                                color = WowForeverDialogStyle.muted,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(
+                                "El puente del asistente se prepara al iniciar el juego. Para crear puntos de navegación, instala TomTom desde Addons y actívalo en WoW.",
+                                color = WowForeverDialogStyle.muted,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(
+                                "La cuenta es independiente de Battle.net y Classic Forever. Cada consulta consume créditos; las recargas son manuales.",
+                                color = WowForeverDialogStyle.muted,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            TextButton(
+                                onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://foreverdb.net"))) },
+                                contentPadding = PaddingValues(0.dp),
+                                colors = ButtonDefaults.textButtonColors(contentColor = WowGold),
+                            ) { Text("Datos de ForeverDB.net", style = MaterialTheme.typography.bodySmall) }
                         }
                     }
                     account?.let { data ->

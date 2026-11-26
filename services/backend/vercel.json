@@ -4,6 +4,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "public",
   "regions": ["fra1"],
+  "rewrites": [{ "source": "/api/assistant/kofi-webhook", "destination": "/api/assistant/webhook?provider=kofi" }],
   "functions": {
     "api/addons/search.ts": { "maxDuration": 30 },
     "api/addons/file.ts": { "maxDuration": 30 },
