@@ -1,6 +1,8 @@
 package app.gamenative.ui.screen.wow.assistant
 
 import android.content.Context
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 internal enum class AssistantResponseMode(val value: String) {
     TEXT("text"),
@@ -18,7 +20,28 @@ internal data class AssistantSession(
 
 internal data class AssistantPack(val id: String, val label: String, val credits: Long)
 
-internal data class AssistantMovement(val id: String, val kind: String, val credits: Long, val createdAt: String)
+internal data class AssistantMovement(
+    val id: String,
+    val kind: String,
+    val credits: Long,
+    val createdAt: String,
+    val nominalEUR: String? = null,
+)
+
+internal data class AssistantEurProjection(
+    val balance: BigDecimal,
+    val consumed: BigDecimal,
+    val movementAmounts: Map<String, BigDecimal>,
+) {
+    val consumedPercent: Double
+        get() = percent(consumed, balance + consumed)
+
+    val remainingPercent: Double
+        get() = percent(balance, balance + consumed)
+
+    private fun percent(value: BigDecimal, total: BigDecimal): Double =
+        if (total.signum() == 0) 0.0 else value.multiply(BigDecimal(100)).divide(total, 6, RoundingMode.HALF_UP).toDouble().coerceIn(0.0, 100.0)
+}
 
 internal data class AssistantAccount(
     val user: AssistantUser,
@@ -26,6 +49,8 @@ internal data class AssistantAccount(
     val packs: List<AssistantPack>,
     val ledger: List<AssistantMovement>,
 ) {
+    val eurProjection: AssistantEurProjection? by lazy { projectAssistantEUR(balance, ledger) }
+
     val consumedCredits: Long
         get() = (-ledger.asSequence().filter { it.kind == "usage" }.sumOf { it.credits }).coerceAtLeast(0L)
 
@@ -37,6 +62,55 @@ internal data class AssistantAccount(
 
     val remainingPercent: Double
         get() = if (netAssignedCredits == 0L) 0.0 else (balance.toDouble() / netAssignedCredits * 100).coerceIn(0.0, 100.0)
+}
+
+private data class AssistantEurLot(val initialCredits: Long, val nominalValue: BigDecimal, var remainingCredits: Long) {
+    fun remainingValue(): BigDecimal = nominalValue.multiply(BigDecimal.valueOf(remainingCredits))
+        .divide(BigDecimal.valueOf(initialCredits), 2, RoundingMode.HALF_UP)
+}
+
+/** Projects only a complete manual/welcome-and-usage history; other ledger kinds lack EUR metadata. */
+internal fun projectAssistantEUR(balance: Long, ledger: List<AssistantMovement>): AssistantEurProjection? {
+    val ordered = ledger.map { movement ->
+        movement to (movement.id.toLongOrNull() ?: return null)
+    }.sortedBy { it.second }
+    val lots = ArrayDeque<AssistantEurLot>()
+    val amounts = mutableMapOf<String, BigDecimal>()
+    var consumed = BigDecimal.ZERO.setScale(2)
+
+    for ((movement, _) in ordered) {
+        when (movement.kind) {
+            "manual", "welcome" -> {
+                val nominal = movement.nominalEUR?.let { runCatching { BigDecimal(it) }.getOrNull() } ?: return null
+                if (movement.credits <= 0L || nominal.signum() <= 0) return null
+                val lot = AssistantEurLot(movement.credits, nominal, movement.credits)
+                lots.addLast(lot)
+                amounts[movement.id] = lot.remainingValue()
+            }
+            "usage" -> {
+                if (movement.credits >= 0L) return null
+                var needed = -movement.credits
+                var valueUsed = BigDecimal.ZERO.setScale(2)
+                while (needed > 0L) {
+                    val lot = lots.firstOrNull() ?: return null
+                    val taken = minOf(needed, lot.remainingCredits)
+                    val before = lot.remainingValue()
+                    lot.remainingCredits -= taken
+                    val after = lot.remainingValue()
+                    valueUsed += before - after
+                    needed -= taken
+                    if (lot.remainingCredits == 0L) lots.removeFirst()
+                }
+                consumed += valueUsed
+                amounts[movement.id] = -valueUsed
+            }
+            else -> return null
+        }
+    }
+
+    val projectedBalance = lots.fold(BigDecimal.ZERO.setScale(2)) { total, lot -> total + lot.remainingValue() }
+    if (lots.sumOf { it.remainingCredits } != balance) return null
+    return AssistantEurProjection(projectedBalance, consumed, amounts)
 }
 
 internal data class AssistantSource(val title: String, val url: String)

@@ -30,6 +30,8 @@ import app.gamenative.ui.theme.WowMuted
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.math.BigDecimal
+import java.text.NumberFormat
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -150,18 +152,12 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                 if (account == null) {
                     Text(if (error == null) "Consultando saldo de créditos…" else "Saldo no disponible.", color = WowMuted, style = MaterialTheme.typography.bodySmall)
                 } else {
-                    val usageProgress = (account!!.consumedPercent / 100).toFloat()
-                    Text("Créditos disponibles: ${account!!.balance}", color = WowGold, style = MaterialTheme.typography.titleSmall)
-                    LinearProgressIndicator(
-                        progress = { usageProgress },
-                        modifier = Modifier.fillMaxWidth().height(8.dp),
-                        color = WowGold,
-                        trackColor = WowGold.copy(alpha = 0.16f),
-                    )
+                    val projection = account!!.eurProjection
                     Text(
-                        "Consumido: ${String.format(Locale.getDefault(), "%.2f", account!!.consumedPercent)}% · Disponible: ${String.format(Locale.getDefault(), "%.2f", account!!.remainingPercent)}%",
-                        color = WowForeverDialogStyle.muted,
-                        style = MaterialTheme.typography.labelSmall,
+                        projection?.let { "Saldo del asistente: ${formatEUR(it.balance)} (no retirable)" }
+                            ?: "Saldo del asistente: ${account!!.balance} créditos",
+                        color = WowGold,
+                        style = MaterialTheme.typography.titleSmall,
                     )
                 }
             }
@@ -291,7 +287,7 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             Text(
-                                "La cuenta es independiente de Battle.net y Classic Forever. Cada consulta consume créditos; las recargas son manuales.",
+                                "La cuenta es independiente de Battle.net y Classic Forever. El saldo del asistente no es retirable; algunas aportaciones incluyen su importe nominal en euros.",
                                 color = WowForeverDialogStyle.muted,
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -318,15 +314,39 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                                 ) { Text("${pack.label} · ${pack.credits} créditos") }
                             }
                         }
-                        Text("Pagos y consumos", color = WowGold, style = MaterialTheme.typography.titleSmall)
-                        if (data.ledger.isEmpty()) Text("Todavía no hay movimientos.", color = WowMuted, style = MaterialTheme.typography.bodySmall)
-                        data.ledger.forEach { movement ->
-                            Text(
-                                "${formatMovementDate(movement.createdAt)} · ${movement.kind} · ${movement.credits} créditos",
-                                color = WowForeverDialogStyle.muted,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                        var showUsage by remember { mutableStateOf(false) }
+                        val projection = data.eurProjection
+                        TextButton(
+                            onClick = { showUsage = !showUsage },
+                            contentPadding = PaddingValues(0.dp),
+                            colors = ButtonDefaults.textButtonColors(contentColor = WowGold),
+                        ) {
+                            val unit = if (projection == null) "créditos" else "euros"
+                            Text(if (showUsage) "Ocultar consumo de $unit" else "Ver consumo de $unit")
                         }
+                        if (showUsage) {
+                            val consumedPercent = projection?.consumedPercent ?: data.consumedPercent
+                            val remainingPercent = projection?.remainingPercent ?: data.remainingPercent
+                            val usageProgress = (consumedPercent / 100).toFloat()
+                            LinearProgressIndicator(
+                                progress = { usageProgress },
+                                modifier = Modifier.fillMaxWidth().height(8.dp),
+                                color = WowGold,
+                                trackColor = WowGold.copy(alpha = 0.16f),
+                            )
+                            Text(
+                                "Consumido: ${String.format(Locale.getDefault(), "%.2f", consumedPercent)}% · Disponible: ${String.format(Locale.getDefault(), "%.2f", remainingPercent)}%${if (projection == null) " (de créditos)" else " (de euros)"}",
+                                color = WowForeverDialogStyle.muted,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            val usage = data.ledger.filter { it.kind == "usage" }
+                            if (usage.isEmpty()) Text("Todavía no hay consumos.", color = WowMuted, style = MaterialTheme.typography.bodySmall)
+                            usage.forEach { MovementRow(it, projection?.movementAmounts?.get(it.id)) }
+                        }
+                        val otherMovements = data.ledger.filter { it.kind != "usage" }
+                        Text("Otros movimientos", color = WowGold, style = MaterialTheme.typography.titleSmall)
+                        if (otherMovements.isEmpty()) Text("Todavía no hay otros movimientos.", color = WowMuted, style = MaterialTheme.typography.bodySmall)
+                        otherMovements.forEach { MovementRow(it, projection?.movementAmounts?.get(it.id)) }
                     }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = WowForeverDialogStyle.gold, trackColor = WowForeverDialogStyle.panel)
                     if (status.isNotBlank()) Text(status, color = WowGold, style = MaterialTheme.typography.bodySmall)
@@ -337,6 +357,23 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
         }
     }
 }
+
+@Composable
+private fun MovementRow(movement: AssistantMovement, eurAmount: BigDecimal?) {
+    val shownEUR = eurAmount ?: if (movement.kind == "manual" || movement.kind == "welcome") {
+        movement.nominalEUR?.let { runCatching { BigDecimal(it) }.getOrNull() }
+    } else null
+    Text(
+        "${formatMovementDate(movement.createdAt)} · ${movement.kind} · ${shownEUR?.let(::formatEUR) ?: "${movement.credits} créditos"}",
+        color = WowForeverDialogStyle.muted,
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
+private fun formatEUR(value: BigDecimal): String = NumberFormat.getCurrencyInstance(Locale.GERMANY).apply {
+    minimumFractionDigits = 2
+    maximumFractionDigits = 2
+}.format(value)
 
 private fun formatMovementDate(value: String): String = runCatching {
     DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", Locale.getDefault())

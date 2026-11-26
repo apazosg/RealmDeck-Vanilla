@@ -57,7 +57,12 @@ internal class AssistantClient(context: Context) {
         AssistantAccount(
             AssistantUser(userJson.getString("id"), userJson.getString("email")), json.getLong("balance"),
             (0 until packs.length()).map { packs.getJSONObject(it).let { p -> AssistantPack(p.getString("id"), p.getString("label"), p.getLong("credits")) } },
-            (0 until ledger.length()).map { ledger.getJSONObject(it).let { m -> AssistantMovement(m.getString("id"), m.getString("kind"), m.getLong("credits"), m.getString("createdAt")) } },
+            (0 until ledger.length()).map { ledger.getJSONObject(it).let { m ->
+                AssistantMovement(
+                    m.getString("id"), m.getString("kind"), m.getLong("credits"), m.getString("createdAt"),
+                    if (m.has("nominalEUR") && !m.isNull("nominalEUR")) m.getString("nominalEUR") else null,
+                )
+            } },
         )
     }
 
