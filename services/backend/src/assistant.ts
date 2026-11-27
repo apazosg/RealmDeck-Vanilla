@@ -2,7 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { search, searchPriceUsd, SearchError, type ResearchKind } from "./assistant-search.js";
 import { foreverdbGet } from "./assistant-foreverdb.js";
 
-export interface AssistantRequest { method?: string; headers: Record<string, string | string[] | undefined>; body?: unknown; }
+export interface AssistantRequest { method?: string; url?: string; headers: Record<string, string | string[] | undefined>; body?: unknown; }
 export interface AssistantResponse { status(code: number): AssistantResponse; setHeader(name: string, value: string): void; json(data: unknown): void; write?(data: string): boolean; end?(): void; flushHeaders?(): void; }
 type Json = Record<string, unknown>;
 type Pack = { id: string; label: string; credits: number; priceId: string };
@@ -106,10 +106,14 @@ function session(data: Json): Json {
   if (typeof data.access_token !== "string" || typeof data.refresh_token !== "string" || typeof data.expires_at !== "number" || typeof userData.id !== "string" || typeof userData.email !== "string") throw new AssistantError(401, "authentication-failed");
   return { accessToken: data.access_token, refreshToken: data.refresh_token, expiresAt: data.expires_at, user: { id: userData.id, email: userData.email } };
 }
-async function account(token: string): Promise<unknown> {
+async function account(token: string, view: "legacy" | "summary" | "ledger", cursor: string | null): Promise<unknown> {
   const u = await user(token);
-  const eligible = await rpc("assistant_welcome_pending", { p_user: u.id });
-  if (eligible === true) {
+  const read = async (): Promise<unknown> => view === "summary"
+    ? rpc("assistant_account_summary", { p_user: u.id })
+    : view === "ledger" ? rpc("assistant_account_ledger", { p_user: u.id, p_cursor: cursor })
+      : rpc("assistant_account", { p_user: u.id });
+  let data = await read();
+  if (view !== "ledger" && record(data) && data.welcomePending === true) {
     const response = await fetch("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml");
     if (!response.ok) throw new AssistantError(503, "service-unavailable");
     const xml = await response.text();
@@ -118,10 +122,35 @@ async function account(token: string): Promise<unknown> {
     const creditsPerUsd = env("ASSISTANT_CREDITS_PER_USD");
     if (!fxDate || !eurUsd || !Number.isFinite(Number(eurUsd)) || Number(eurUsd) <= 0 || !/^\d+$/.test(creditsPerUsd) || BigInt(creditsPerUsd) <= 0n) throw new AssistantError(503, "service-unavailable");
     await rpc("assistant_grant_welcome_credit", { p_user: u.id, p_eur_usd: eurUsd, p_fx_date: fxDate, p_credits_per_usd: creditsPerUsd });
+    data = await read();
   }
-  const data = await rpc("assistant_account", { p_user: u.id });
-  if (!record(data) || typeof data.balance !== "number" && typeof data.balance !== "string" || !Array.isArray(data.ledger)) throw new AssistantError(503, "service-unavailable");
-  return { user: u, balance: Number(data.balance), packs: packs().map(({ priceId: _priceId, ...p }) => p), ledger: data.ledger };
+  if (!record(data)) throw new AssistantError(503, "service-unavailable");
+  if (view === "ledger") {
+    if (!Array.isArray(data.ledger) || (data.nextCursor !== null && typeof data.nextCursor !== "string")) throw new AssistantError(503, "service-unavailable");
+    return data;
+  }
+  const balance = Number(data.balance);
+  if (!Number.isFinite(balance)) throw new AssistantError(503, "service-unavailable");
+  const result: Json = { user: u, balance, packs: packs().map(({ priceId: _priceId, ...p }) => p) };
+  if (view === "legacy") {
+    if (!Array.isArray(data.ledger)) throw new AssistantError(503, "service-unavailable");
+    result.ledger = data.ledger;
+  } else {
+    if (typeof data.consumedCredits !== "number" && typeof data.consumedCredits !== "string") throw new AssistantError(503, "service-unavailable");
+    result.consumedCredits = Number(data.consumedCredits);
+    result.eur = data.eur ?? null;
+  }
+  return result;
+}
+
+function accountQuery(req: AssistantRequest): { view: "legacy" | "summary" | "ledger"; cursor: string | null } {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  const requested = url.searchParams.get("view");
+  if (requested !== null && requested !== "summary" && requested !== "ledger") throw new AssistantError(400, "invalid-request");
+  const view = requested === null ? "legacy" : requested;
+  const cursor = url.searchParams.get("cursor");
+  if (view !== "ledger" && cursor !== null || cursor !== null && (!/^[1-9]\d*$/.test(cursor) || BigInt(cursor) > 9223372036854775807n)) throw new AssistantError(400, "invalid-request");
+  return { view, cursor };
 }
 async function checkout(req: AssistantRequest): Promise<unknown> {
   const u = await user(bearer(req)); const b = bodyOf(req); const pack = packs().find((p) => p.id === b.packId);
@@ -762,7 +791,7 @@ export async function routeAssistant(route: "auth" | "account" | "checkout" | "r
       else if (b.action === "refresh" && typeof b.refreshToken === "string") result = session(await authRequest("token?grant_type=refresh_token", { refresh_token: b.refreshToken }));
       else if (b.action === "sign_out") { await user(bearer(req)); const c = config(); await fetch(`${c.url}/auth/v1/logout`, { method: "POST", headers: { apikey: env("SUPABASE_ANON_KEY"), Authorization: `Bearer ${bearer(req)}` } }); result = { ok: true }; }
       else throw new AssistantError(400, "invalid-request");
-    } else if (route === "account") { if (req.method !== "GET") throw new AssistantError(405, "method-not-allowed"); result = await account(bearer(req)); }
+    } else if (route === "account") { if (req.method !== "GET") throw new AssistantError(405, "method-not-allowed"); const query = accountQuery(req); result = await account(bearer(req), query.view, query.cursor); }
     else if (route === "checkout") { if (req.method !== "POST") throw new AssistantError(405, "method-not-allowed"); result = await checkout(req); }
     else if (route === "requests") { if (req.method !== "POST") throw new AssistantError(405, "method-not-allowed"); result = await assistantRequest(req, res, stream); }
     else { if (req.method !== "POST") throw new AssistantError(405, "method-not-allowed"); result = await webhook(req); }

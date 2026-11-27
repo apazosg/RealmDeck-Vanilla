@@ -51,11 +51,46 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
     var codeSent by remember { mutableStateOf(false) }
     var session by remember { mutableStateOf(client.savedSession()) }
     var account by remember { mutableStateOf<AssistantAccount?>(null) }
+    var movements by remember { mutableStateOf<List<AssistantMovement>>(emptyList()) }
+    var movementCursor by remember { mutableStateOf<String?>(null) }
+    var movementsExpanded by remember { mutableStateOf(false) }
+    var movementsLoading by remember { mutableStateOf(false) }
+    var movementsError by remember { mutableStateOf<String?>(null) }
+    var movementsUserId by remember { mutableStateOf<String?>(null) }
+    var movementsRequestGeneration by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var showHelp by remember { mutableStateOf(false) }
     val currentSession by rememberUpdatedState(session)
+
+    fun clearMovements() {
+        movementsRequestGeneration++
+        movements = emptyList(); movementCursor = null; movementsExpanded = false
+        movementsLoading = false; movementsError = null; movementsUserId = null
+    }
+
+    fun loadMovements(userId: String, cursor: String? = null) {
+        if (movementsLoading) return
+        val requestGeneration = ++movementsRequestGeneration
+        movementsLoading = true
+        movementsError = null
+        scope.launch {
+            try {
+                val page = client.ledger(cursor, userId)
+                if (requestGeneration == movementsRequestGeneration && session?.user?.id == userId) {
+                    movements = if (cursor == null) page.ledger else movements + page.ledger
+                    movementCursor = page.nextCursor
+                    movementsUserId = userId
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (requestGeneration == movementsRequestGeneration && session?.user?.id == userId) movementsError = "No se pudieron cargar los movimientos."
+            } finally {
+                if (requestGeneration == movementsRequestGeneration) movementsLoading = false
+            }
+        }
+    }
 
     fun run(action: suspend () -> Unit) {
         if (busy) return
@@ -67,6 +102,7 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                 if (code == "unauthenticated") {
                     session = null
                     account = null
+                    clearMovements()
                     client.signOut()
                 }
                 error = when (code) {
@@ -88,7 +124,14 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
     }
 
     LifecycleResumeEffect(Unit) {
-        if (currentSession != null) run { account = client.account() }
+        if (currentSession != null) run {
+            val requestedUserId = currentSession!!.user.id
+            val loaded = client.account()
+            if (currentSession?.user?.id == requestedUserId && loaded.user.id == requestedUserId) {
+                clearMovements()
+                account = loaded
+            }
+        }
         onPauseOrDispose { }
     }
 
@@ -131,6 +174,7 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                         if (!codeSent) run { client.requestCode(email.trim()); codeSent = true; status = "Código enviado. Revisa tu correo." }
                         else run {
                             session = client.verifyCode(email.trim(), code.trim())
+                            clearMovements()
                             account = client.account()
                             status = "Sesión iniciada."
                         }
@@ -144,7 +188,7 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
             } else {
                 Text(session?.user?.email.orEmpty(), color = WowForeverDialogStyle.muted, style = MaterialTheme.typography.bodySmall)
                 TextButton(
-                    onClick = { run { session = null; account = null; client.signOut(); codeSent = false; code = ""; status = "Sesión cerrada." } },
+                    onClick = { run { session = null; account = null; clearMovements(); client.signOut(); codeSent = false; code = ""; status = "Sesión cerrada." } },
                     enabled = !busy,
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                     colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold),
@@ -152,9 +196,8 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                 if (account == null) {
                     Text(if (error == null) "Consultando saldo de créditos…" else "Saldo no disponible.", color = WowMuted, style = MaterialTheme.typography.bodySmall)
                 } else {
-                    val projection = account!!.eurProjection
                     Text(
-                        projection?.let { "Saldo del asistente: ${formatEUR(it.balance)} (no retirable)" }
+                        account!!.eurValues?.first?.let { "Saldo del asistente: ${formatEUR(it)} (no retirable)" }
                             ?: "Saldo del asistente: ${account!!.balance} créditos",
                         color = WowGold,
                         style = MaterialTheme.typography.titleSmall,
@@ -314,39 +357,37 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                                 ) { Text("${pack.label} · ${pack.credits} créditos") }
                             }
                         }
-                        var showUsage by remember { mutableStateOf(false) }
-                        val projection = data.eurProjection
+                        val eurBalance = data.eurValues?.first
+                        val eurConsumed = data.eurValues?.second
+                        val consumedPercent = data.consumedPercent
+                        val remainingPercent = data.remainingPercent
+                        LinearProgressIndicator(progress = { (consumedPercent / 100).toFloat() }, modifier = Modifier.fillMaxWidth().height(8.dp), color = WowGold, trackColor = WowGold.copy(alpha = 0.16f))
+                        Text("Consumido: ${String.format(Locale.getDefault(), "%.2f", consumedPercent)}% · Disponible: ${String.format(Locale.getDefault(), "%.2f", remainingPercent)}%${if (eurBalance == null || eurConsumed == null) " (de créditos)" else " (de euros)"}", color = WowForeverDialogStyle.muted, style = MaterialTheme.typography.labelSmall)
+                        Text(if (eurBalance != null && eurConsumed != null) "Uso: ${formatEUR(eurConsumed)} · Saldo: ${formatEUR(eurBalance)}" else "Uso: ${data.consumedCredits} · Saldo: ${data.balance} créditos", color = WowForeverDialogStyle.muted, style = MaterialTheme.typography.bodySmall)
                         TextButton(
-                            onClick = { showUsage = !showUsage },
+                            onClick = {
+                                val opening = !movementsExpanded
+                                movementsExpanded = opening
+                                if (opening && movementsUserId != data.user.id) {
+                                    movements = emptyList(); movementCursor = null
+                                    loadMovements(data.user.id)
+                                }
+                            },
                             contentPadding = PaddingValues(0.dp),
                             colors = ButtonDefaults.textButtonColors(contentColor = WowGold),
                         ) {
-                            val unit = if (projection == null) "créditos" else "euros"
-                            Text(if (showUsage) "Ocultar consumo de $unit" else "Ver consumo de $unit")
+                            Text(if (movementsExpanded) "Ocultar movimientos" else "Ver movimientos")
                         }
-                        if (showUsage) {
-                            val consumedPercent = projection?.consumedPercent ?: data.consumedPercent
-                            val remainingPercent = projection?.remainingPercent ?: data.remainingPercent
-                            val usageProgress = (consumedPercent / 100).toFloat()
-                            LinearProgressIndicator(
-                                progress = { usageProgress },
-                                modifier = Modifier.fillMaxWidth().height(8.dp),
-                                color = WowGold,
-                                trackColor = WowGold.copy(alpha = 0.16f),
-                            )
-                            Text(
-                                "Consumido: ${String.format(Locale.getDefault(), "%.2f", consumedPercent)}% · Disponible: ${String.format(Locale.getDefault(), "%.2f", remainingPercent)}%${if (projection == null) " (de créditos)" else " (de euros)"}",
-                                color = WowForeverDialogStyle.muted,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                            val usage = data.ledger.filter { it.kind == "usage" }
-                            if (usage.isEmpty()) Text("Todavía no hay consumos.", color = WowMuted, style = MaterialTheme.typography.bodySmall)
-                            usage.forEach { MovementRow(it, projection?.movementAmounts?.get(it.id)) }
+                        if (movementsExpanded) {
+                            movements.forEach { MovementRow(it) }
+                            if (movementsError != null) {
+                                Text(movementsError!!, color = WowError, style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = { loadMovements(data.user.id, if (movements.isEmpty()) null else movementCursor) }) { Text("Reintentar") }
+                            }
+                            if (movementsLoading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = WowForeverDialogStyle.gold, trackColor = WowForeverDialogStyle.panel)
+                            if (!movementsLoading && movements.isEmpty() && movementsError == null) Text("Todavía no hay movimientos.", color = WowMuted, style = MaterialTheme.typography.bodySmall)
+                            if (movementCursor != null && movementsError == null) TextButton(onClick = { loadMovements(data.user.id, movementCursor) }, enabled = !movementsLoading) { Text("Cargar más") }
                         }
-                        val otherMovements = data.ledger.filter { it.kind != "usage" }
-                        Text("Otros movimientos", color = WowGold, style = MaterialTheme.typography.titleSmall)
-                        if (otherMovements.isEmpty()) Text("Todavía no hay otros movimientos.", color = WowMuted, style = MaterialTheme.typography.bodySmall)
-                        otherMovements.forEach { MovementRow(it, projection?.movementAmounts?.get(it.id)) }
                     }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = WowForeverDialogStyle.gold, trackColor = WowForeverDialogStyle.panel)
                     if (status.isNotBlank()) Text(status, color = WowGold, style = MaterialTheme.typography.bodySmall)
@@ -359,10 +400,8 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun MovementRow(movement: AssistantMovement, eurAmount: BigDecimal?) {
-    val shownEUR = eurAmount ?: if (movement.kind == "manual" || movement.kind == "welcome") {
-        movement.nominalEUR?.let { runCatching { BigDecimal(it) }.getOrNull() }
-    } else null
+private fun MovementRow(movement: AssistantMovement) {
+    val shownEUR = movement.amountEUR?.let { runCatching { BigDecimal(it) }.getOrNull() }
     Text(
         "${formatMovementDate(movement.createdAt)} · ${movement.kind} · ${shownEUR?.let(::formatEUR) ?: "${movement.credits} créditos"}",
         color = WowForeverDialogStyle.muted,

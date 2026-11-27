@@ -50,20 +50,43 @@ internal class AssistantClient(context: Context) {
 
     suspend fun account(): AssistantAccount = withContext(Dispatchers.IO) {
         val current = currentSession()
-        val json = execute(Request.Builder().url(BASE + "account").header("Authorization", "Bearer ${current.accessToken}").get().build())
+        val json = accountGet("summary", current)
         val userJson = json.getJSONObject("user")
         val packs = json.getJSONArray("packs")
-        val ledger = json.getJSONArray("ledger")
+        synchronized(sessionLock) {
+            if (session?.user?.id != current.user.id) throw ApiException("session-invalidated")
+        }
         AssistantAccount(
             AssistantUser(userJson.getString("id"), userJson.getString("email")), json.getLong("balance"),
             (0 until packs.length()).map { packs.getJSONObject(it).let { p -> AssistantPack(p.getString("id"), p.getString("label"), p.getLong("credits")) } },
+            json.getLong("consumedCredits"),
+            json.optJSONObject("eur")?.let { AssistantEurSummary(it.getString("balance"), it.getString("consumed")) },
+        )
+    }
+
+    suspend fun ledger(cursor: String? = null, userId: String): AssistantLedgerPage = withContext(Dispatchers.IO) {
+        val current = currentSession()
+        if (current.user.id != userId) throw ApiException("session-invalidated")
+        val json = accountGet("ledger", current, cursor)
+        synchronized(sessionLock) {
+            if (session?.user?.id != userId) throw ApiException("session-invalidated")
+        }
+        val ledger = json.getJSONArray("ledger")
+        AssistantLedgerPage(
             (0 until ledger.length()).map { ledger.getJSONObject(it).let { m ->
                 AssistantMovement(
                     m.getString("id"), m.getString("kind"), m.getLong("credits"), m.getString("createdAt"),
                     if (m.has("nominalEUR") && !m.isNull("nominalEUR")) m.getString("nominalEUR") else null,
+                    if (m.has("amountEUR") && !m.isNull("amountEUR")) m.getString("amountEUR") else null,
                 )
             } },
+            if (json.has("nextCursor") && !json.isNull("nextCursor")) json.getString("nextCursor") else null,
         )
+    }
+
+    private suspend fun accountGet(view: String, current: AssistantSession, cursor: String? = null): JSONObject {
+        val url = BASE + "account?view=$view" + (cursor?.let { "&cursor=${java.net.URLEncoder.encode(it, Charsets.UTF_8.name())}" } ?: "")
+        return execute(Request.Builder().url(url).header("Authorization", "Bearer ${current.accessToken}").get().build())
     }
 
     suspend fun checkout(packId: String, requestId: String): String = withContext(Dispatchers.IO) {

@@ -214,11 +214,16 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                 val toolMemoryContext = actionMemory.context
                 actionMemory.rememberOrdinary(finalAnswer)
                 followUpContext = listOfNotNull(toolMemoryContext, actionMemory.context).distinct().joinToString("; ")
-                answer = finalAnswer.takeIf { responseMode == AssistantResponseMode.TEXT }
+                val audioUnavailable = responseMode == AssistantResponseMode.VOICE && !finalReply.audioStreamed && finalAnswer.audio == null
+                answer = finalAnswer.takeIf { responseMode == AssistantResponseMode.TEXT || audioUnavailable }
                 panelSources = finalAnswer.sources
                 showSources = false
                 trace.event("tool_continuation", "succeeded", JSONObject().put("type", "answer"))
-                if (responseMode == AssistantResponseMode.VOICE) {
+                if (audioUnavailable) {
+                    panelOpen = true
+                    hideVoiceResultPanel = false
+                    status = "Respuesta lista; el audio ya no está disponible."
+                } else if (responseMode == AssistantResponseMode.VOICE) {
                     if (finalReply.audioStreamed) {
                         if (streamAudioFailed.get()) error("No se pudo reproducir la respuesta.")
                         val audioSink = responseAudioSink ?: error("No se pudo preparar la reproducción.")
@@ -727,10 +732,16 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                         if (!isCurrentGame()) return@launch
                         actionMemory.rememberOrdinary(result)
                         followUpContext = actionMemory.context
-                        answer = result.takeIf { responseMode == AssistantResponseMode.TEXT }
+                        val audioUnavailable = responseMode == AssistantResponseMode.VOICE && !reply.audioStreamed && result.audio == null
+                        answer = result.takeIf { responseMode == AssistantResponseMode.TEXT || audioUnavailable }
                         panelSources = result.sources
                         showSources = false
-                        if (responseMode == AssistantResponseMode.VOICE) {
+                        if (audioUnavailable) {
+                            trace.event("response", "ready_text_audio_expired")
+                            hideVoiceResultPanel = false
+                            panelOpen = true
+                            status = "Respuesta lista; el audio ya no está disponible. Saldo: ${reply.balance}"
+                        } else if (responseMode == AssistantResponseMode.VOICE) {
                             if (reply.audioStreamed) {
                                 if (streamAudioFailed.get()) error("No se pudo reproducir la respuesta.")
                                 val audioSink = streamingAudio ?: error("No se pudo preparar la reproducción.")
