@@ -22,11 +22,11 @@ import org.json.JSONObject
 import timber.log.Timber
 import java.io.File
 
-private const val CONTAINER_ID = "wow_forever_droiddeck"
-private const val PROTON_VERSION = "proton-11.0-12.8-arm64ec"
-private const val PROTON_VERSION_CODE = 16
-private const val PROTON_ASSET = "DroidDeck-Proton-11.0-12.8-arm64ec.wcp"
-private const val DXVK_VERSION = "3.1.1-upstream-arm64-c6f453f"
+private const val CONTAINER_ID = "wow_forever"
+private const val PROTON_VERSION = "proton-11.0-14.1-arm64ec"
+private const val PROTON_VERSION_CODE = 18
+private const val PROTON_ASSET = "DroidDeck-proton-11.0-14.1-arm64ec.wcp"
+private const val DXVK_VERSION = "3.2-upstream-arm64-1011dd9"
 internal const val DEFAULT_CAMERA_ZOOM = 0.5f
 internal val CAMERA_ZOOM_RANGE = 0.25f..3.34f
 

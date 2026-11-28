@@ -136,7 +136,7 @@ fun WoWForeverScreen(
     val detectedGpu = remember { detectWowGpu(context) }
     var panvkVersion by remember {
         mutableStateOf(WowGraphicsProfile.panvkVersion(
-            WowGraphicsProfile.PANVK_BETA_DRIVER
+            prefs(context).getString("panvk_driver", null) ?: WowGraphicsProfile.PANVK_BETA_DRIVER
         ))
     }
     val gpu = remember(detectedGpu, panvkVersion) {

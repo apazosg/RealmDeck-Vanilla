@@ -5,8 +5,23 @@ REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="$REPO_DIR/app/src/main/assets/bundled_components"
 LLVM_MINGW_DIR="${LLVM_MINGW_DIR:?Set LLVM_MINGW_DIR to LLVM-MinGW 20261104}"
 mkdir -p "$DEST"
-REV=c6f453f710a6be3246e893068b44ec5136929d8e
-VERSION=3.1.1-upstream-arm64-c6f453f
+DXVK_RELEASE="${1:-3.2}"
+case "$DXVK_RELEASE" in
+    3.1.1)
+        REV=c6f453f710a6be3246e893068b44ec5136929d8e
+        VERSION=3.1.1-upstream-arm64-c6f453f
+        DESCRIPTION="DXVK upstream doitsujin/dxvk master commit $REV, built for Windows ARM64 with LLVM-MinGW 20261104."
+        ;;
+    3.2)
+        REV=1011dd97474a1c8c2608f3466429e4df45b36b7c
+        VERSION=3.2-upstream-arm64-1011dd9
+        DESCRIPTION="DXVK upstream doitsujin/dxvk release v3.2 commit $REV, built for Windows ARM64 with LLVM-MinGW 20261104."
+        ;;
+    *)
+        echo "Usage: $0 [3.1.1|3.2]" >&2
+        exit 2
+        ;;
+esac
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -47,7 +62,7 @@ cat > "$TMP/package/profile.json" <<EOF
   "type": "DXVK",
   "versionName": "$VERSION",
   "versionCode": 1,
-  "description": "DXVK upstream doitsujin/dxvk master commit $REV, built for Windows ARM64 with LLVM-MinGW 20261104.",
+  "description": "$DESCRIPTION",
   "files": [
     {"source": "system32/dxgi.dll", "target": "\${system32}/dxgi.dll"},
     {"source": "system32/d3d11.dll", "target": "\${system32}/d3d11.dll"}

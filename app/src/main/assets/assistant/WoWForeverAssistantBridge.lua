@@ -62,7 +62,11 @@ local function append(target, value)
 end
 
 local frame = CreateFrame("Frame")
-local edit = CreateFrame("EditBox", "WoWForeverAssistantBridgeEditBox", UIParent, "ChatFrameEditBoxTemplate")
+local edit = CreateFrame("EditBox", "WoWForeverAssistantBridgeEditBox", UIParent)
+edit:SetFontObject("ChatFontNormal")
+if ChatFrameEditBoxBaseMixin and ChatFrameEditBoxBaseMixin.ParseText then
+  Mixin(edit, ChatFrameEditBoxBaseMixin)
+end
 edit:SetSize(1, 1)
 edit:SetPoint("CENTER")
 edit:SetAutoFocus(false)
@@ -74,7 +78,8 @@ edit:EnableKeyboard(true)
 edit:SetAttribute("chatType", "SAY")
 edit:SetAttribute("stickyType", "SAY")
 edit:Hide()
-local hexEdit = CreateFrame("EditBox", "WoWForeverAssistantBridgeHexEditBox", UIParent, "ChatFrameEditBoxTemplate")
+local hexEdit = CreateFrame("EditBox", "WoWForeverAssistantBridgeHexEditBox", UIParent)
+hexEdit:SetFontObject("ChatFontNormal")
 hexEdit:SetSize(1, 1)
 hexEdit:SetPoint("CENTER")
 hexEdit:SetAutoFocus(false)
@@ -293,19 +298,6 @@ local allowedCommands = {
   uninvite = true, readycheck = true, roll = true, dismount = true,
   mountspecial = true, afk = true, dnd = true, reload = true, played = true, who = true,
 }
-local secureCommandAliases = {}
-if SecureCmdList then
-  for key in pairs(SecureCmdList) do
-    local index = 1
-    local alias = _G["SLASH_" .. key .. index]
-    while alias do
-      secureCommandAliases[string.upper(alias)] = true
-      index = index + 1
-      alias = _G["SLASH_" .. key .. index]
-    end
-  end
-end
-
 local function closeTransport()
   generation = generation + 1
   requestId, nonce, phase = nil, nil, nil
@@ -402,20 +394,15 @@ local function dispatchCommand(command, argument)
     if not ok then trace("sit_emote", "error", luaError(accepted)) end
     return true, not ok and "command_uncertain" or accepted == true and "ok" or accepted == false and "command_error" or "command_uncertain"
   end
-  if not ChatEdit_ParseText or not ChatFrame_ImportAllListsToHash then return false, "command_error" end
-  local slash = "/" .. command
-  local slashKey = string.upper(slash)
-  ChatFrame_ImportAllListsToHash()
-  if ChatFrame_ImportEmoteTokensToHash then ChatFrame_ImportEmoteTokensToHash() end
-  local registered = secureCommandAliases[slashKey] or
-    hash_SlashCmdList and hash_SlashCmdList[slashKey] or
-    hash_EmoteTokenList and hash_EmoteTokenList[slashKey]
-  if not registered then return false, "command_error" end
+  local parser = edit.ParseText
+  if not parser then parser = ChatEdit_ParseText end
+  if not parser then return false, "command_error" end
   local slashText = "/" .. command .. (argument ~= "" and (" " .. argument) or "")
   edit:SetText(slashText)
   processingCommand = true
-  local ok = pcall(ChatEdit_ParseText, edit, 1)
+  local ok, err = pcall(parser, edit, 1)
   processingCommand = false
+  if not ok then trace("command_dispatch", "error", luaError(err)) end
   return true, ok and "ok" or "command_uncertain"
 end
 
@@ -548,8 +535,13 @@ local function dispatch(fields)
   trace("command_dispatch", "requested", { command = action, argument = content })
   results[id] = entry
   local ok, dispatched, status = pcall(dispatchCommand, action, content)
-  if not ok or not dispatched then
+  if not ok then
     trace("command_dispatch", "error", luaError(dispatched))
+    results[id] = nil
+    acknowledge("command_error")
+    return
+  elseif not dispatched then
+    trace("command_dispatch", "rejected", { status = status })
     results[id] = nil
     acknowledge("command_error")
     return

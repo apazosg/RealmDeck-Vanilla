@@ -11,7 +11,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** A visual return to the login form grants one reconnect per appearance. */
+/** Retries the initial login after patch verification and reconnects on later form appearances. */
 internal object ClassicForeverReconnect {
     private class Session(val context: Context, val id: Long) {
         var watch: Job? = null
@@ -40,13 +40,15 @@ internal object ClassicForeverReconnect {
         session.loginAttempt = attempt
         session.watch?.cancel()
         session.watch = null
-        if (attempt == 1) return
         session.watch = CoroutineScope(Dispatchers.Main).launch {
             val watch = coroutineContext[Job] ?: return@launch
             var visibleSince: Long? = null
             var previous: ClassicForeverLoginForm.Match? = null
             while (isActive) {
-                val match = if (canSeeGame()) {
+                val patchVerified = ClassicForeverPatchDebug.snapshots.value.let {
+                    it.sessionId == id && it.phase == ClassicForeverPatchDebug.Phase.PATCHED
+                }
+                val match = if (canSeeGame() && (attempt != 1 || patchVerified)) {
                     withTimeoutOrNull(1_000L) { ClassicForeverLoginForm.inspect() }
                 } else null
                 if (match == null || match.surface !== previous?.surface || match.window !== previous.window) {
