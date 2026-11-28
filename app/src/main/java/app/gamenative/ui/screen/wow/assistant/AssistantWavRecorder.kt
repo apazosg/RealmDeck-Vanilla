@@ -6,11 +6,14 @@ import android.media.MediaRecorder
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.sqrt
 
-internal class AssistantWavRecorder(private val file: File) {
+internal class AssistantWavRecorder(
+    private val file: File,
+    private val onSpeechPause: (AssistantWavRecorder) -> Unit,
+) {
     private val stopping = AtomicBoolean(false)
-    private val maxAmplitude = AtomicInteger()
+    private val pauseDetector = SpeechPauseDetector()
     private val recorder: AudioRecord
     private val thread: Thread
     @Volatile private var recordingError: Exception? = null
@@ -42,8 +45,6 @@ internal class AssistantWavRecorder(private val file: File) {
         thread = Thread(::record, "assistant-wav-recorder").apply { start() }
     }
 
-    fun maxAmplitude(): Int = maxAmplitude.getAndSet(0)
-
     fun requestStop() {
         if (stopping.compareAndSet(false, true)) runCatching { recorder.stop() }
     }
@@ -54,6 +55,9 @@ internal class AssistantWavRecorder(private val file: File) {
         return recordingError
     }
 
+    // Read only after stopAndWait(), when the capture thread has finished updating it.
+    fun detectedSpeech(): Boolean = pauseDetector.heardSpeech
+
     private fun record() {
         var output: RandomAccessFile? = null
         var dataSize = 0L
@@ -63,22 +67,26 @@ internal class AssistantWavRecorder(private val file: File) {
             output.write(ByteArray(WAV_HEADER_SIZE))
             val samples = ShortArray(BUFFER_SAMPLES)
             val bytes = ByteArray(BUFFER_SAMPLES * 2)
+            var pauseReported = false
             while (!stopping.get()) {
                 val count = recorder.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
                 if (count < 0) {
                     if (!stopping.get()) error("No se pudo capturar audio ($count).")
                     break
                 }
-                var peak = 0
+                var energy = 0L
                 for (index in 0 until count) {
                     val sample = samples[index].toInt()
-                    peak = maxOf(peak, kotlin.math.abs(sample))
+                    energy += sample * sample
                     bytes[index * 2] = sample.toByte()
                     bytes[index * 2 + 1] = (sample shr 8).toByte()
                 }
-                maxAmplitude.updateAndGet { maxOf(it, peak) }
                 output.write(bytes, 0, count * 2)
                 dataSize += count * 2L
+                if (!pauseReported && count > 0 && pauseDetector.update(energy, count)) {
+                    pauseReported = true
+                    onSpeechPause(this)
+                }
             }
         } catch (error: Exception) {
             recordingError = error
@@ -113,9 +121,42 @@ internal class AssistantWavRecorder(private val file: File) {
         output.writeInt(Integer.reverseBytes(dataSize.toInt()))
     }
 
+    private class SpeechPauseDetector {
+        private var noiseRms = 0.0
+        private var voicedSamples = 0
+        private var samplesSinceVoice = 0
+        var heardSpeech = false
+            private set
+
+        fun update(energy: Long, count: Int): Boolean {
+            val rms = sqrt(energy.toDouble() / count)
+            val threshold = if (voicedSamples >= SPEECH_SAMPLES) {
+                maxOf(50.0, noiseRms * 2)
+            } else {
+                maxOf(80.0, noiseRms * 3)
+            }
+            if (rms >= threshold) {
+                voicedSamples = (voicedSamples + count).coerceAtMost(SPEECH_SAMPLES)
+            } else {
+                voicedSamples = 0
+                noiseRms += (rms - noiseRms) * 0.05
+            }
+            if (voicedSamples >= SPEECH_SAMPLES) {
+                heardSpeech = true
+                samplesSinceVoice = 0
+            } else if (heardSpeech) {
+                // Short peaks count toward the pause unless they turn into sustained speech.
+                samplesSinceVoice += count
+            }
+            return heardSpeech && voicedSamples == 0 && samplesSinceVoice >= PAUSE_SAMPLES
+        }
+    }
+
     private companion object {
         const val SAMPLE_RATE = 16_000
         const val BUFFER_SAMPLES = 320
         const val WAV_HEADER_SIZE = 44
+        const val SPEECH_SAMPLES = SAMPLE_RATE / 10 // 100 ms
+        const val PAUSE_SAMPLES = SAMPLE_RATE * 13 / 10 // 1.3 s
     }
 }

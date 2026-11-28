@@ -91,6 +91,7 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
@@ -137,9 +138,6 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
     var streamingAudio by remember { mutableStateOf<AssistantStreamingAudio?>(null) }
     var playbackFile by remember { mutableStateOf<File?>(null) }
     var speaking by remember { mutableStateOf(false) }
-    var voiceMonitorJob by remember { mutableStateOf<Job?>(null) }
-    var voiceDetected by remember { mutableStateOf(false) }
-    var lastVoiceAt by remember { mutableStateOf(0L) }
     var permissionGrantedPending by remember { mutableStateOf(false) }
     var requestJob by remember { mutableStateOf<Job?>(null) }
     var deliveryTimeoutJob by remember { mutableStateOf<Job?>(null) }
@@ -152,7 +150,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
     var downY by remember { mutableStateOf(0f) }
     var lastX by remember { mutableStateOf(0f) }
     var lastY by remember { mutableStateOf(0f) }
-    var finishCaptureAction: (() -> Unit)? = null
+    var pressedRecorder by remember { mutableStateOf<AssistantWavRecorder?>(null) }
     fun gameMic() = PluviaApp.xEnvironment?.getComponent(MicrophoneComponent::class.java)
 
     fun continueToolTurn(
@@ -305,34 +303,30 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         playbackFile = null
     }
 
-    fun stopCapture(keepFile: Boolean) {
-        voiceMonitorJob?.cancel()
-        voiceMonitorJob = null
-        voiceDetected = false
+    fun stopCapture() {
+        val file = activeFile
+        activeFile = null
+        // If finalization has started, it still owns the recorder and will discard the file.
+        if (!recording) return
+        recording = false
         val current = recorder
         if (current != null) {
-            val file = activeFile
             current.requestStop()
             Thread {
                 current.stopAndWait()
-                if (!keepFile) file?.delete()
+                file?.delete()
                 handler.post {
                     if (recorder === current) recorder = null
                     gameMic()?.resumeAfterAssistant()
                 }
             }.start()
         } else {
+            file?.delete()
             gameMic()?.resumeAfterAssistant()
         }
-        recording = false
-        if (!keepFile && current == null) {
-            activeFile?.delete()
-            activeFile = null
-        }
-        if (!keepFile) activeFile = null
     }
 
-    fun startCapture() {
+    fun startCapture(onSpeechPause: () -> Unit) {
         if (recording || recorder != null || processing || deliveryPending) return
         textEntryOpen = false
         hideVoiceResultPanel = false
@@ -358,36 +352,16 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         var createdRecorder: AssistantWavRecorder? = null
         try {
             gameMic()?.suspendForAssistant()
-            val audioRecorder = AssistantWavRecorder(path).also { createdRecorder = it }
+            val audioRecorder = AssistantWavRecorder(path) { source ->
+                handler.post {
+                    if (recording && lifecycleResumed && recorder === source) onSpeechPause()
+                }
+            }.also { createdRecorder = it }
             recorder = audioRecorder
             activeFile = path
             captureStartedAt = SystemClock.elapsedRealtime()
-            voiceDetected = false
-            lastVoiceAt = 0L
             recording = true
             status = "Escuchando…"
-            voiceMonitorJob?.cancel()
-            voiceMonitorJob = scope.launch {
-                var loudSamples = 0
-                while (recording && lifecycleResumed) {
-                    delay(100)
-                    val amplitude = runCatching { recorder?.maxAmplitude() ?: 0 }.getOrDefault(0)
-                    val now = SystemClock.elapsedRealtime()
-                    if (amplitude >= 1_200) {
-                        loudSamples++
-                        if (voiceDetected || loudSamples >= 2) {
-                            voiceDetected = true
-                            lastVoiceAt = now
-                        }
-                    } else if (voiceDetected && now - lastVoiceAt >= 1_300L) {
-                        voiceMonitorJob = null
-                        finishCaptureAction?.invoke()
-                        break
-                    } else {
-                        loudSamples = 0
-                    }
-                }
-            }
         } catch (error: Exception) {
             val failedRecorder = createdRecorder
             if (failedRecorder != null) {
@@ -866,48 +840,42 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
 
     fun finishCapture() {
         if (!recording) return
-        voiceMonitorJob?.cancel()
-        voiceMonitorJob = null
-        val detectedSpeech = voiceDetected
-        voiceDetected = false
         val elapsed = (SystemClock.elapsedRealtime() - captureStartedAt) / 1000.0
-        val file = activeFile
-        val started = recorder
+        val file = activeFile ?: return
+        val started = recorder ?: return
         recording = false
-        scope.launch {
+        // Claim finalization before disposal can cancel the scope.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val stopFailure = try {
-                withContext(NonCancellable + Dispatchers.IO) { started?.stopAndWait() }
+                withContext(NonCancellable + Dispatchers.IO) { started.stopAndWait() }
             } catch (error: Exception) {
                 error
             }
             if (recorder === started) recorder = null
             gameMic()?.resumeAfterAssistant()
+            if (activeFile !== file || !lifecycleResumed) {
+                file.delete()
+                return@launch
+            }
+            activeFile = null
             if (stopFailure != null) {
-                file?.delete()
-                activeFile = null
+                file.delete()
                 status = "No se pudo finalizar la grabación."
                 return@launch
             }
-            if (!lifecycleResumed) {
-                file?.delete()
-                activeFile = null
-                return@launch
-            }
-            if (!detectedSpeech) {
-                file?.delete()
-                activeFile = null
+            if (!started.detectedSpeech()) {
+                file.delete()
                 status = "No se detectó voz. Toca el asistente para intentarlo de nuevo."
                 return@launch
             }
-            if (file == null || !file.exists() || file.length() <= 44L) {
-                activeFile = null
+            if (file.length() <= 44L) {
+                file.delete()
                 status = "No se capturó audio."
                 return@launch
             }
             processAudio(file, UUID.randomUUID().toString(), elapsed.coerceAtLeast(1.0))
         }
     }
-    finishCaptureAction = { finishCapture() }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) permissionGrantedPending = true
@@ -916,7 +884,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
     LaunchedEffect(lifecycleResumed, permissionGrantedPending) {
         if (lifecycleResumed && permissionGrantedPending) {
             permissionGrantedPending = false
-            startCapture()
+            startCapture { finishCapture() }
         }
     }
     DisposableEffect(lifecycle) {
@@ -930,7 +898,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                 deliveryTimeoutJob = null
                 processing = false
                 deliveryPending = false
-                stopCapture(keepFile = false)
+                stopCapture()
                 stopPlayback()
                 status = ""
             } else if (event == Lifecycle.Event.ON_RESUME) {
@@ -947,7 +915,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
             requestJob = null
             deliveryTimeoutJob?.cancel()
             deliveryTimeoutJob = null
-            stopCapture(keepFile = false)
+            stopCapture()
             stopPlayback()
             retryAudio?.delete()
         }
@@ -983,10 +951,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         deliveryTimeoutJob = null
         processing = false
         deliveryPending = false
-        if (recording) {
-            stopCapture(keepFile = false)
-            status = ""
-        }
+        stopCapture()
         stopPlayback()
         panelOpen = false
         textEntryOpen = false
@@ -1046,6 +1011,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                     val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
+                            pressedRecorder = recorder
                             dragged = false
                             downX = event.rawX
                             downY = event.rawY
@@ -1077,9 +1043,11 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                             true
                         }
                         MotionEvent.ACTION_UP -> {
+                            val pressed = pressedRecorder
+                            pressedRecorder = null
                             if (!dragged) {
-                                if (recording) {
-                                    finishCapture()
+                                if (pressed != null) {
+                                    if (recorder === pressed) finishCapture()
                                 } else if (settings.responseMode == AssistantResponseMode.TEXT) {
                                     textEntryOpen = true
                                     panelOpen = true
@@ -1087,7 +1055,7 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                                 } else {
                                     stopPlayback()
                                     if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                        startCapture()
+                                        startCapture { finishCapture() }
                                     } else {
                                         permission.launch(Manifest.permission.RECORD_AUDIO)
                                     }
@@ -1096,10 +1064,11 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
                             true
                         }
                         MotionEvent.ACTION_CANCEL -> {
-                            if (recording) {
-                                stopCapture(keepFile = false)
+                            if (pressedRecorder != null && pressedRecorder === recorder) {
+                                stopCapture()
                                 status = ""
                             }
+                            pressedRecorder = null
                             true
                         }
                         else -> true
