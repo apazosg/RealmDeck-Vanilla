@@ -92,6 +92,8 @@
     <string name="cf_launcher_graphics_driver">Graphics driver</string>
     <string name="cf_launcher_graphics_quality">Graphics quality: %1$s</string>
     <string name="cf_launcher_graphics_quality_next_launch">Applied the next time you start WoW.</string>
+    <string name="cf_launcher_storage_limit">Game data limit (GB)</string>
+    <string name="cf_launcher_storage_limit_hint">Approximate limit. 0 = no limit. Applies the next time you start WoW.</string>
     <string name="cf_launcher_graphics_minimum">Minimum</string>
     <string name="cf_launcher_graphics_medium">Medium</string>
     <string name="cf_launcher_graphics_high">High</string>

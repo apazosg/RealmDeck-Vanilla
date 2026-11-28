@@ -31,6 +31,7 @@ internal const val DEFAULT_CAMERA_ZOOM = 0.5f
 internal val CAMERA_ZOOM_RANGE = 0.25f..3.34f
 
 internal fun prefs(context: Context) = context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
+internal const val CAS_SIZE_LIMIT = "casContainerSizeLimit"
 
 internal class StorageAccessDeniedException(cause: Throwable) : Exception(cause)
 
@@ -47,7 +48,8 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
 
     check(File(gameRoot, BUILD_INFO).exists()) { context.getString(R.string.cf_launcher_missing_build_info, BUILD_INFO, gameRoot.absolutePath) }
     try {
-        ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context), graphicsQuality)
+        val storageLimitGb = prefs(context).getInt(CAS_SIZE_LIMIT, 0)
+        ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context), graphicsQuality, storageLimitGb)
         installRealmDeckBridgeAddon(context, File(gameRoot, FLAVOR_DIR), prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM))
         if (classicForever) {
             val contract = File(context.filesDir, "forever/contract.json")
@@ -67,7 +69,7 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
             } catch (e: LinkageError) {
                 throw IllegalStateException(context.getString(R.string.cf_launcher_patch_unavailable), e)
             }
-            ensureClassicForeverConfig(gameRoot, screenSize, graphicsQuality)
+            ensureClassicForeverConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb)
         }
     } catch (e: Exception) {
         if (e.isPermissionDenied()) throw StorageAccessDeniedException(e)
@@ -223,7 +225,7 @@ private val CONFIG_DEFAULTS = linkedMapOf(
     "accessibilityScreenNarrationEnabled" to "\"0\"",
 )
 
-internal fun ensureGameConfig(root: File, screenSize: String, region: GameRegion?, graphicsQuality: WowGraphicsQuality? = null) {
+internal fun ensureGameConfig(root: File, screenSize: String, region: GameRegion?, graphicsQuality: WowGraphicsQuality? = null, storageLimitGb: Int = 0) {
     val flavorDir = File(root, FLAVOR_DIR)
     flavorDir.mkdirs()
     val flavorInfo = File(flavorDir, ".flavor.info")
@@ -250,7 +252,7 @@ internal fun ensureGameConfig(root: File, screenSize: String, region: GameRegion
         configWtf.writeText(CONFIG_DEFAULTS.entries.joinToString("\n") { "SET ${it.key} ${it.value}" } + "\n")
     }
 
-    val forced = mapOf("gxApi" to CONFIG_DEFAULTS.getValue("gxApi"), "portal" to "\"${region?.name ?: portalOf(root)}\"") +
+    val forced = mapOf("gxApi" to CONFIG_DEFAULTS.getValue("gxApi"), "portal" to "\"${region?.name ?: portalOf(root)}\"", CAS_SIZE_LIMIT to "\"$storageLimitGb\"") +
         (graphicsQuality?.settings?.mapValues { (_, value) -> "\"$value\"" } ?: emptyMap()) +
         RESOLUTION_KEYS.associateWith { "\"$screenSize\"" }
     val forcedLines = forced.map { (key, value) -> "SET $key $value" }
@@ -263,7 +265,7 @@ internal fun ensureGameConfig(root: File, screenSize: String, region: GameRegion
 
 internal fun classicForeverConfigArgs() = "-config ClassicForever.wtf"
 
-internal fun ensureClassicForeverConfig(root: File, screenSize: String, graphicsQuality: WowGraphicsQuality? = null) {
+internal fun ensureClassicForeverConfig(root: File, screenSize: String, graphicsQuality: WowGraphicsQuality? = null, storageLimitGb: Int = 0) {
     val classic = File(root, "$FLAVOR_DIR/WTF/ClassicForever.wtf")
     classic.parentFile?.mkdirs()
     require(!java.nio.file.Files.isSymbolicLink(classic.toPath())) {
@@ -273,7 +275,7 @@ internal fun ensureClassicForeverConfig(root: File, screenSize: String, graphics
         val defaults = CONFIG_DEFAULTS.filterKeys { it != "agentUID" }
         classic.writeText(defaults.entries.joinToString("\n") { (key, value) -> "SET $key $value" } + "\n")
     }
-    val forced = mapOf("gxApi" to "\"D3D11\"", "portal" to "\"auth.gpon.com.co\"") +
+    val forced = mapOf("gxApi" to "\"D3D11\"", "portal" to "\"auth.gpon.com.co\"", CAS_SIZE_LIMIT to "\"$storageLimitGb\"") +
         (graphicsQuality?.settings?.mapValues { (_, value) -> "\"$value\"" } ?: emptyMap()) +
         RESOLUTION_KEYS.associateWith { "\"$screenSize\"" }
     val forcedLines = forced.map { (key, value) -> "SET $key $value" }

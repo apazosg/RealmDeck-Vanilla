@@ -16,6 +16,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
@@ -45,6 +46,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -801,6 +803,7 @@ fun WoWForeverScreen(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         ControllerModalInput { showSettings = false }
+        var storageLimit by remember { mutableStateOf(prefs(context).getInt(CAS_SIZE_LIMIT, 0).toString()) }
         BoxWithConstraints(
             Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center,
@@ -834,6 +837,22 @@ fun WoWForeverScreen(
                     resolution = it
                 }
                 OptionMenu(stringResource(R.string.cf_launcher_region, region.localizedLabel(context)), Icons.Default.Public, GameRegion.entries, region, { it.localizedLabel(context) }, !isLaunching) { GameRegion.save(context, it); region = it }
+                OutlinedTextField(
+                    value = storageLimit,
+                    onValueChange = { input ->
+                        val gb = if (input.isEmpty()) 0 else input.toIntOrNull()
+                        if (gb != null && input.all { it in '0'..'9' }) {
+                            storageLimit = input
+                            prefs(context).edit().putInt(CAS_SIZE_LIMIT, gb).apply()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.cf_launcher_storage_limit)) },
+                    placeholder = { Text("0") },
+                    supportingText = { Text(stringResource(R.string.cf_launcher_storage_limit_hint), color = WowMuted) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                )
                 Text(stringResource(R.string.cf_launcher_camera_distance), color = WowGold)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(stringResource(R.string.cf_launcher_camera_nearer), color = Color.White, fontSize = 12.sp)
