@@ -2,6 +2,7 @@ package app.gamenative
 
 import android.content.Context
 import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
@@ -146,9 +147,108 @@ internal object Diagnostics {
         }
         runCatching {
             io.execute {
-                prune(app)
-                if (repeatDrafts(File(app.filesDir, "diagnostics")).isNotEmpty()) schedule(app)
+                runCatching { prune(app) }
+                runCatching { collectHistoricalAnrs(app) }
+                runCatching {
+                    val directory = File(app.filesDir, "diagnostics")
+                    if (uploadableFiles(directory).isNotEmpty() || repeatDrafts(directory).isNotEmpty()) schedule(app)
+                }
             }
+        }
+    }
+
+    private fun collectHistoricalAnrs(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+        val exits = runCatching {
+            activityManager.getHistoricalProcessExitReasons(context.packageName, 0, 0)
+        }.getOrNull() ?: return
+        val preferences = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
+        for (exit in exits) {
+            if (exit.reason != ApplicationExitInfo.REASON_ANR) continue
+            runCatching {
+                val processName = exit.processName.takeIf { it.isNotBlank() } ?: context.packageName
+                val installationId = installationId(context)
+                val identity = "${exit.timestamp}:${exit.pid}:$processName"
+                val reportId = UUID.nameUUIDFromBytes("$installationId:android.anr:$identity".toByteArray(Charsets.UTF_8)).toString()
+                val alreadyReported = synchronized(queueLock) {
+                    reportId in preferences.getStringSet("reportedHistoricalAnrs", emptySet()).orEmpty()
+                }
+                if (alreadyReported) return@runCatching
+
+                val traceResult = historicalAnrTrace(exit, exit.pid)
+                val occurredAt = Instant.ofEpochMilli(exit.timestamp).toString()
+                val reason = "ANR"
+                val report = JSONObject()
+                    .put("schemaVersion", 1)
+                    .put("reportId", reportId)
+                    .put("installationId", installationId)
+                    .put("sessionId", reportId)
+                    .put("occurredAt", occurredAt)
+                    .put("source", "crash")
+                    .put("error", JSONObject().put("code", "android.anr")
+                        .put("message", "Historical Android ANR; timestamp=$occurredAt; pid=${exit.pid}; process=$processName; reason=$reason (${exit.reason})"))
+                    .put("context", JSONObject()
+                        .put("app", context.packageName)
+                        .put("device", JSONObject()
+                            .put("manufacturer", Build.MANUFACTURER).put("brand", Build.BRAND)
+                            .put("model", Build.MODEL).put("device", Build.DEVICE)
+                            .put("androidVersion", Build.VERSION.RELEASE).put("sdkInt", Build.VERSION.SDK_INT))
+                        .put("game", JSONObject()))
+                    .put("events", JSONArray().put(JSONObject()
+                        .put("timestamp", occurredAt).put("pid", exit.pid)
+                        .put("processName", processName).put("reason", reason).put("reasonCode", exit.reason)
+                        .put("traceAvailability", if (traceResult == null) "unavailable" else "available")))
+                    .put("attachments", JSONObject().apply {
+                        traceResult?.let { (trace, truncated) ->
+                            val value = redact(trace) + if (truncated) "\n[trace truncated at 48 KiB]\n" else ""
+                            put("stackTrace", boundedUtf8(value, MAX_ATTACHMENT_BYTES, "[trace truncated at 48 KiB]\n"))
+                        }
+                    })
+                val bytes = report.toString().toByteArray(Charsets.UTF_8)
+                if (bytes.size > MAX_REPORT_BYTES) return@runCatching
+                val directory = File(context.filesDir, "diagnostics").apply { mkdirs() }
+                val destination = File(directory, "$reportId.json")
+                synchronized(queueLock) {
+                    val reported = preferences.getStringSet("reportedHistoricalAnrs", emptySet()).orEmpty()
+                    if (reportId in reported) return@synchronized
+                    if (!destination.isFile && !writeQueued(directory, reportId, "$reportId.json", bytes)) return@synchronized
+                    val updated = reported.toMutableSet().apply { add(reportId) }
+                    check(preferences.edit().putStringSet("reportedHistoricalAnrs", updated).commit())
+                }
+            }.onFailure { /* Leave this exit record unmarked so a later startup retries it. */ }
+        }
+    }
+
+    private fun historicalAnrTrace(exit: ApplicationExitInfo, pid: Int): Pair<String, Boolean>? = runCatching {
+        val raw = exit.traceInputStream?.use { input ->
+            val bytes = ByteArray(MAX_ATTACHMENT_BYTES)
+            var count = 0
+            while (count < bytes.size) {
+                val read = input.read(bytes, count, bytes.size - count)
+                if (read < 0) break
+                count += read
+            }
+            val truncated = count == bytes.size && input.read() >= 0
+            bytes.copyOf(count).toString(Charsets.UTF_8) to truncated
+        } ?: return null
+        if (raw.first.isBlank()) return null
+        val headers = Regex("(?m)^([=-])\\1{4,}\\s*pid\\s+(\\d+)\\s+at\\s+.*?\\1{4,}\\s*$")
+            .findAll(raw.first).toList()
+        val selected = if (headers.isEmpty()) raw.first else {
+            val matching = headers.indexOfFirst { it.groupValues[2].toIntOrNull() == pid }
+            if (matching < 0) return null
+            val start = headers[matching].range.first
+            val end = headers.getOrNull(matching + 1)?.range?.first ?: raw.first.length
+            raw.first.substring(start, end)
+        }
+        selected.takeIf { it.isNotBlank() }?.let { it to raw.second }
+    }.getOrNull()
+
+    private fun installationId(context: Context): String = synchronized(idLock) {
+        val preferences = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
+        preferences.getString("installationId", null) ?: UUID.randomUUID().toString().also {
+            check(preferences.edit().putString("installationId", it).commit())
         }
     }
 
