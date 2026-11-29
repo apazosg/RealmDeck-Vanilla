@@ -72,6 +72,7 @@
     <string name="cf_launcher_install_permission_body">Android requires permission to install apps from WoW Forever.\n\nPlease enable ‘Allow from this source’ on the next screen.</string>
     <string name="cf_launcher_quick_config">QUICK CONFIG.</string>
     <string name="cf_launcher_resolution">Resolution: %1$s</string>
+    <string name="cf_launcher_render_scale">Render scale: %1$d%%</string>
     <string name="cf_launcher_upgrade_card">WOW FOREVER HAS LAUNCHED</string>
     <string name="cf_launcher_install_title">INSTALL WORLD OF WARCRAFT</string>
     <string name="cf_launcher_upgrade_description">This folder has the Forever beta, which Blizzard is retiring. Upgrade to install the full release into %1$s/. Your existing game data is reused, so only the new client downloads (about 100 MB).</string>

@@ -29,16 +29,27 @@ private const val PROTON_ASSET = "DroidDeck-proton-11.0-14.1-arm64ec.wcp"
 private const val DXVK_VERSION = "3.2-upstream-arm64-1011dd9"
 internal const val DEFAULT_CAMERA_ZOOM = 0.5f
 internal val CAMERA_ZOOM_RANGE = 0.25f..3.34f
+internal const val DEFAULT_RENDER_SCALE_PERCENT = 100
 
 internal fun prefs(context: Context) = context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
 internal const val CAS_SIZE_LIMIT = "casContainerSizeLimit"
+internal const val RENDER_SCALE_PERCENT = "render_scale_percent"
 
 internal class StorageAccessDeniedException(cause: Throwable) : Exception(cause)
 
 internal fun Throwable.isPermissionDenied() =
     message?.let { "EPERM" in it || "Operation not permitted" in it } == true
 
-internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsProfile, screenSize: String, classicForever: Boolean = false, graphicsQuality: WowGraphicsQuality = WowGraphicsQuality.saved(context), onStatus: (String) -> Unit): String {
+internal fun prepareLaunch(
+    context: Context,
+    gameRoot: File,
+    gpu: WowGraphicsProfile,
+    screenSize: String,
+    classicForever: Boolean = false,
+    graphicsQuality: WowGraphicsQuality = WowGraphicsQuality.saved(context),
+    renderScalePercent: Int,
+    onStatus: (String) -> Unit,
+): String {
     app.gamenative.Diagnostics.recordLaunchPhase("runtime", "$PROTON_VERSION-$PROTON_VERSION_CODE")
     val addonStore = ForeverAddons.Store(File(gameRoot, FLAVOR_DIR))
     if (addonStore.hasPendingTransaction()) addonStore.recover()
@@ -49,7 +60,7 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
     check(File(gameRoot, BUILD_INFO).exists()) { context.getString(R.string.cf_launcher_missing_build_info, BUILD_INFO, gameRoot.absolutePath) }
     try {
         val storageLimitGb = prefs(context).getInt(CAS_SIZE_LIMIT, 0)
-        ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context), graphicsQuality, storageLimitGb)
+        ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context), graphicsQuality, storageLimitGb, renderScalePercent)
         installRealmDeckBridgeAddon(context, File(gameRoot, FLAVOR_DIR), prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM))
         if (classicForever) {
             val contract = File(context.filesDir, "forever/contract.json")
@@ -69,7 +80,7 @@ internal fun prepareLaunch(context: Context, gameRoot: File, gpu: WowGraphicsPro
             } catch (e: LinkageError) {
                 throw IllegalStateException(context.getString(R.string.cf_launcher_patch_unavailable), e)
             }
-            ensureClassicForeverConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb)
+            ensureClassicForeverConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent)
         }
     } catch (e: Exception) {
         if (e.isPermissionDenied()) throw StorageAccessDeniedException(e)
@@ -201,7 +212,6 @@ private val CONFIG_DEFAULTS = linkedMapOf(
     "gxMaximize" to "\"1\"",
     "graphicsQuality" to "\"0\"",
     "ResampleQuality" to "\"0\"",
-    "RenderScale" to "\"1\"",
     "farclip" to "\"1200\"",
     "horizonClip" to "\"1200\"",
     "RAIDfarclip" to "\"1200\"",
@@ -225,15 +235,22 @@ private val CONFIG_DEFAULTS = linkedMapOf(
     "accessibilityScreenNarrationEnabled" to "\"0\"",
 )
 
-internal fun ensureGameConfig(root: File, screenSize: String, region: GameRegion?, graphicsQuality: WowGraphicsQuality? = null, storageLimitGb: Int = 0) {
+internal fun ensureGameConfig(
+    root: File,
+    screenSize: String,
+    region: GameRegion?,
+    graphicsQuality: WowGraphicsQuality? = null,
+    storageLimitGb: Int = 0,
+    renderScalePercent: Int = DEFAULT_RENDER_SCALE_PERCENT,
+) {
     val flavorDir = File(root, FLAVOR_DIR)
     flavorDir.mkdirs()
     val flavorInfo = File(flavorDir, ".flavor.info")
     if (!flavorInfo.exists()) {
         flavorInfo.writeText("Product Flavor!STRING:0\n$TARGET_PRODUCT\n")
     }
-    // Handheld defaults are only written on first boot so in-game changes stick, with three exceptions that are
-    // forced on every launch. gxApi: DXVK only works with D3D11, and a config copied from a Mac would otherwise
+    // Handheld defaults are only written on first boot so in-game changes stick, except for launcher-managed
+    // settings forced on every launch. gxApi: DXVK only works with D3D11, and a config copied from a Mac would otherwise
     // select Metal. Resolutions match the container, which the launcher sizes: WoW's "auto" picks a 720p size
     // because it sees a low-end Intel GPU via Wine, and saves that size on exit as if the player chose it.
     // The portal is the region picked in the launcher, or kept as is (filled from the install's region when
@@ -254,7 +271,7 @@ internal fun ensureGameConfig(root: File, screenSize: String, region: GameRegion
 
     val forced = mapOf("gxApi" to CONFIG_DEFAULTS.getValue("gxApi"), "portal" to "\"${region?.name ?: portalOf(root)}\"", CAS_SIZE_LIMIT to "\"$storageLimitGb\"") +
         (graphicsQuality?.settings?.mapValues { (_, value) -> "\"$value\"" } ?: emptyMap()) +
-        RESOLUTION_KEYS.associateWith { "\"$screenSize\"" }
+        RESOLUTION_KEYS.associateWith { "\"$screenSize\"" } + ("RenderScale" to "\"${renderScalePercent / 100.0}\"")
     val forcedLines = forced.map { (key, value) -> "SET $key $value" }
     val original = configWtf.readLines()
     if (!original.containsAll(forcedLines)) {
@@ -265,7 +282,13 @@ internal fun ensureGameConfig(root: File, screenSize: String, region: GameRegion
 
 internal fun classicForeverConfigArgs() = "-config ClassicForever.wtf"
 
-internal fun ensureClassicForeverConfig(root: File, screenSize: String, graphicsQuality: WowGraphicsQuality? = null, storageLimitGb: Int = 0) {
+internal fun ensureClassicForeverConfig(
+    root: File,
+    screenSize: String,
+    graphicsQuality: WowGraphicsQuality? = null,
+    storageLimitGb: Int = 0,
+    renderScalePercent: Int = DEFAULT_RENDER_SCALE_PERCENT,
+) {
     val classic = File(root, "$FLAVOR_DIR/WTF/ClassicForever.wtf")
     classic.parentFile?.mkdirs()
     require(!java.nio.file.Files.isSymbolicLink(classic.toPath())) {
@@ -277,7 +300,7 @@ internal fun ensureClassicForeverConfig(root: File, screenSize: String, graphics
     }
     val forced = mapOf("gxApi" to "\"D3D11\"", "portal" to "\"auth.gpon.com.co\"", CAS_SIZE_LIMIT to "\"$storageLimitGb\"") +
         (graphicsQuality?.settings?.mapValues { (_, value) -> "\"$value\"" } ?: emptyMap()) +
-        RESOLUTION_KEYS.associateWith { "\"$screenSize\"" }
+        RESOLUTION_KEYS.associateWith { "\"$screenSize\"" } + ("RenderScale" to "\"${renderScalePercent / 100.0}\"")
     val forcedLines = forced.map { (key, value) -> "SET $key $value" }
     val original = classic.readLines()
     if (!original.containsAll(forcedLines)) {

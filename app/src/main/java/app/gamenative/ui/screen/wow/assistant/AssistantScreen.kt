@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -14,11 +15,13 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -38,7 +41,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AssistantScreen(onDismiss: () -> Unit) {
+internal fun AssistantScreen(visible: Boolean, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
@@ -46,9 +49,10 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
     val client = remember(context) { AssistantClient(context) }
     var enabled by remember { mutableStateOf(settings.enabled && client.savedSession() != null) }
     var responseMode by remember { mutableStateOf(settings.responseMode) }
-    var email by remember { mutableStateOf(client.savedSession()?.user?.email.orEmpty()) }
+    var email by rememberSaveable { mutableStateOf(client.savedSession()?.user?.email.orEmpty()) }
+    // Keep the draft across dialog closes, but do not save the OTP to instance state.
     var code by remember { mutableStateOf("") }
-    var codeSent by remember { mutableStateOf(false) }
+    var codeRequested by rememberSaveable { mutableStateOf(false) }
     var session by remember { mutableStateOf(client.savedSession()) }
     var account by remember { mutableStateOf<AssistantAccount?>(null) }
     var movements by remember { mutableStateOf<List<AssistantMovement>>(emptyList()) }
@@ -92,10 +96,10 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
         }
     }
 
-    fun run(action: suspend () -> Unit) {
+    fun run(failureMessage: ((String?) -> String)? = null, action: suspend () -> Unit) {
         if (busy) return
+        busy = true; error = null; status = ""
         scope.launch {
-            busy = true; error = null; status = ""
             try { action() } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 val code = (e as? AssistantClient.ApiException)?.code
@@ -111,10 +115,13 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                 "request-in-progress" -> "La solicitud sigue en curso."
                 "service-not-configured" -> "El servicio del asistente todavía no está configurado."
                 "session-invalidated" -> "La sesión cambió durante la solicitud. Inténtalo de nuevo."
-                else -> "No se pudo completar la operación: ${e.message ?: "error de red"}"
-             } } finally { busy = false }
+                else -> failureMessage?.invoke(code) ?: "No se pudo completar la operación: ${e.message ?: "error de red"}"
+              } } finally { busy = false }
         }
     }
+
+    // Only the dialog is removed on close; its login draft and in-flight operations stay in the launcher.
+    if (!visible) return
 
     LaunchedEffect(session) {
         if (session == null) {
@@ -150,7 +157,16 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
-                    email, { email = it }, label = { Text("Correo electrónico") }, singleLine = true,
+                    email, {
+                        if (it.trim() != email.trim()) {
+                            code = ""
+                            codeRequested = false
+                            status = ""
+                            error = null
+                        }
+                        email = it
+                    }, label = { Text("Correo electrónico") }, singleLine = true, enabled = !busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth(), textStyle = MaterialTheme.typography.bodySmall,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = WowForeverDialogStyle.gold,
@@ -159,8 +175,23 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                         cursorColor = WowForeverDialogStyle.gold,
                     ),
                 )
-                if (codeSent) OutlinedTextField(
-                    code, { code = it }, label = { Text("Código de un solo uso") }, singleLine = true,
+                OutlinedButton(
+                    onClick = {
+                        val address = email.trim()
+                        run(failureMessage = { "No se pudo confirmar el envío. Si ya tienes un código, puedes introducirlo aquí." }) {
+                            codeRequested = true
+                            client.requestCode(address)
+                            status = "Código solicitado. Revisa tu correo y la carpeta de spam."
+                        }
+                    },
+                    enabled = !busy && email.contains('@'),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = WowForeverDialogStyle.shape,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = WowGold),
+                ) { Text(if (codeRequested) "Reenviar código" else "Enviar código") }
+                OutlinedTextField(
+                    code, { code = it }, label = { Text("Código de un solo uso") }, singleLine = true, enabled = !busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(), textStyle = MaterialTheme.typography.bodySmall,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = WowForeverDialogStyle.gold,
@@ -171,24 +202,36 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                 )
                 Button(
                     onClick = {
-                        if (!codeSent) run { client.requestCode(email.trim()); codeSent = true; status = "Código enviado. Revisa tu correo." }
-                        else run {
-                            session = client.verifyCode(email.trim(), code.trim())
+                        val address = email.trim()
+                        val otp = code.trim()
+                        run(failureMessage = { failure ->
+                            when {
+                                session != null -> "No se pudo consultar el saldo de créditos."
+                                failure == "authentication-failed" -> "No se pudo verificar el código. Compruébalo o solicita otro."
+                                else -> "No se pudo verificar el código. Vuelve a intentarlo."
+                            }
+                        }) {
+                            session = client.verifyCode(address, otp)
+                            code = ""
+                            codeRequested = false
                             clearMovements()
-                            account = client.account()
                             status = "Sesión iniciada."
+                            account = client.account()
                         }
                     },
-                    enabled = !busy && email.contains('@') && (!codeSent || code.isNotBlank()),
+                    enabled = !busy && email.contains('@') && code.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = WowForeverDialogStyle.gold, contentColor = WowForeverDialogStyle.ink),
                     shape = WowForeverDialogStyle.shape,
-                ) { Text(if (codeSent) "Verificar código e iniciar sesión" else "Enviar código") }
+                ) { Text("Verificar código e iniciar sesión") }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = WowGold, trackColor = WowForeverDialogStyle.panel)
+                if (status.isNotBlank()) Text(status, color = WowGold, style = MaterialTheme.typography.bodySmall)
+                error?.let { Text(it, color = WowError, style = MaterialTheme.typography.bodySmall) }
             } else {
                 Text(session?.user?.email.orEmpty(), color = WowForeverDialogStyle.muted, style = MaterialTheme.typography.bodySmall)
                 TextButton(
-                    onClick = { run { session = null; account = null; clearMovements(); client.signOut(); codeSent = false; code = ""; status = "Sesión cerrada." } },
+                    onClick = { run { session = null; account = null; clearMovements(); client.signOut(); codeRequested = false; code = ""; status = "Sesión cerrada." } },
                     enabled = !busy,
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                     colors = ButtonDefaults.textButtonColors(contentColor = WowForeverDialogStyle.gold),
@@ -389,9 +432,11 @@ internal fun AssistantScreen(onDismiss: () -> Unit) {
                             if (movementCursor != null && movementsError == null) TextButton(onClick = { loadMovements(data.user.id, movementCursor) }, enabled = !movementsLoading) { Text("Cargar más") }
                         }
                     }
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = WowForeverDialogStyle.gold, trackColor = WowForeverDialogStyle.panel)
-                    if (status.isNotBlank()) Text(status, color = WowGold, style = MaterialTheme.typography.bodySmall)
-                    error?.let { Text(it, color = WowError, style = MaterialTheme.typography.bodySmall) }
+                    if (session != null) {
+                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = WowForeverDialogStyle.gold, trackColor = WowForeverDialogStyle.panel)
+                        if (status.isNotBlank()) Text(status, color = WowGold, style = MaterialTheme.typography.bodySmall)
+                        error?.let { Text(it, color = WowError, style = MaterialTheme.typography.bodySmall) }
+                    }
                 }
             }
             }

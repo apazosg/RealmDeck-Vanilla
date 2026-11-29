@@ -44,6 +44,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -165,6 +167,7 @@ fun WoWForeverScreen(
     var region by remember(gamePath, files) { mutableStateOf(GameRegion.current(context, gamePath)) }
     var resolution by remember { mutableStateOf(RenderResolution.current(context, gpu.screenSize)) }
     var graphicsQuality by remember { mutableStateOf(WowGraphicsQuality.saved(context)) }
+    var renderScalePercent by remember { mutableIntStateOf(prefs(context).getInt(RENDER_SCALE_PERCENT, DEFAULT_RENDER_SCALE_PERCENT)) }
     var cameraZoom by remember {
         mutableFloatStateOf(prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM).coerceIn(CAMERA_ZOOM_RANGE))
     }
@@ -366,8 +369,9 @@ fun WoWForeverScreen(
         launchJob = scope.launch {
             try {
                 val screenSize = if (gpu.mali) "960x424" else fitScreenSizeToWindow(context, resolution.size)
+                val launchRenderScalePercent = renderScalePercent
                 val containerId = withContext(Dispatchers.IO) {
-                    prepareLaunch(context, File(gamePath), gpu, screenSize, classicForever, graphicsQuality) { msg ->
+                    prepareLaunch(context, File(gamePath), gpu, screenSize, classicForever, graphicsQuality, launchRenderScalePercent) { msg ->
                         scope.launch(Dispatchers.Main) { statusText = msg }
                     }
                 }
@@ -796,7 +800,7 @@ fun WoWForeverScreen(
     }
 
     if (showAddons) ForeverAddonsScreen(gamePath = gamePath, onDismiss = { showAddons = false })
-    if (BuildConfig.ASSISTANT_ENABLED && showAssistant) AssistantScreen(onDismiss = { showAssistant = false })
+    if (BuildConfig.ASSISTANT_ENABLED) AssistantScreen(visible = showAssistant, onDismiss = { showAssistant = false })
 
     if (showSettings) Dialog(
         onDismissRequest = { showSettings = false },
@@ -836,6 +840,22 @@ fun WoWForeverScreen(
                     RenderResolution.save(context, it)
                     resolution = it
                 }
+                val renderScaleLabel = stringResource(R.string.cf_launcher_render_scale, renderScalePercent)
+                Text(renderScaleLabel, color = WowGold)
+                Slider(
+                    value = renderScalePercent.toFloat(),
+                    onValueChange = {
+                        val percent = it.roundToInt()
+                        if (percent != renderScalePercent) {
+                            renderScalePercent = percent
+                            prefs(context).edit().putInt(RENDER_SCALE_PERCENT, percent).apply()
+                        }
+                    },
+                    modifier = Modifier.focusHighlight(RoundedCornerShape(5.dp)).semantics { contentDescription = renderScaleLabel },
+                    valueRange = 33f..200f,
+                    colors = SliderDefaults.colors(thumbColor = WowGold, activeTrackColor = WowGold, inactiveTrackColor = WowBronze),
+                )
+                Text(stringResource(R.string.cf_launcher_graphics_quality_next_launch), color = WowMuted, fontSize = 10.sp)
                 OptionMenu(stringResource(R.string.cf_launcher_region, region.localizedLabel(context)), Icons.Default.Public, GameRegion.entries, region, { it.localizedLabel(context) }, !isLaunching) { GameRegion.save(context, it); region = it }
                 OutlinedTextField(
                     value = storageLimit,
