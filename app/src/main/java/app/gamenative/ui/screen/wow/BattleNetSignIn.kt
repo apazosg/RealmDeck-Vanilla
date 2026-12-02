@@ -52,6 +52,7 @@ object BattleNetSignIn {
     data class Login(val email: String, val password: String)
     enum class ServerMode(val prefsName: String, val label: String) {
         OFFICIAL("battle_net_login", "Battle.net"), CLASSIC_FOREVER("classic_forever_login", "Classic Forever"),
+        FOREVER_PLUS("forever_plus_login", "Forever Plus"),
     }
 
     fun load(context: Context, mode: ServerMode = ServerMode.OFFICIAL): Login? {
@@ -221,7 +222,8 @@ fun BattleNetCredentialDialog(
                     value = email,
                     onValueChange = { email = it },
                     readOnly = ControllerNavigation.isController,
-                    label = { Text(context.getString(if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) R.string.cf_wow_username_email else R.string.cf_wow_email)) },
+                    label = { Text(context.getString(if (serverMode != BattleNetSignIn.ServerMode.OFFICIAL) R.string.cf_wow_username_email else R.string.cf_wow_email)) },
+                    placeholder = { if (serverMode == BattleNetSignIn.ServerMode.FOREVER_PLUS) Text("usuario@forever.plus") },
                     singleLine = true,
                     modifier = Modifier.focusRequester(emailFocus).controllerTextInput(email, { email = it }),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -233,7 +235,7 @@ fun BattleNetCredentialDialog(
                         unfocusedTextColor = WowForeverDialogStyle.muted,
                     ),
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) KeyboardType.Text else KeyboardType.Email,
+                        keyboardType = if (serverMode == BattleNetSignIn.ServerMode.OFFICIAL) KeyboardType.Email else KeyboardType.Text,
                         showKeyboardOnFocus = !ControllerNavigation.isController,
                     ),
                 )

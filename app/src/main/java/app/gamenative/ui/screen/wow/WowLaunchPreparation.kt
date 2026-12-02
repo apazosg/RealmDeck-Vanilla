@@ -45,7 +45,7 @@ internal fun prepareLaunch(
     gameRoot: File,
     gpu: WowGraphicsProfile,
     screenSize: String,
-    classicForever: Boolean = false,
+    serverMode: BattleNetSignIn.ServerMode = BattleNetSignIn.ServerMode.OFFICIAL,
     graphicsQuality: WowGraphicsQuality = WowGraphicsQuality.saved(context),
     renderScalePercent: Int,
     onStatus: (String) -> Unit,
@@ -62,7 +62,7 @@ internal fun prepareLaunch(
         val storageLimitGb = prefs(context).getInt(CAS_SIZE_LIMIT, 0)
         ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context), graphicsQuality, storageLimitGb, renderScalePercent)
         installRealmDeckBridgeAddon(context, File(gameRoot, FLAVOR_DIR), prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM))
-        if (classicForever) {
+        if (serverMode != BattleNetSignIn.ServerMode.OFFICIAL) {
             val contract = File(context.filesDir, "forever/contract.json")
             contract.parentFile?.mkdirs()
             require(!java.nio.file.Files.isSymbolicLink(contract.toPath())) { context.getString(R.string.cf_launcher_unsafe_contract_path) }
@@ -80,7 +80,11 @@ internal fun prepareLaunch(
             } catch (e: LinkageError) {
                 throw IllegalStateException(context.getString(R.string.cf_launcher_patch_unavailable), e)
             }
-            ensureClassicForeverConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent)
+            if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) {
+                ensureClassicForeverConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent)
+            } else {
+                ensureForeverPlusConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent)
+            }
         }
     } catch (e: Exception) {
         if (e.isPermissionDenied()) throw StorageAccessDeniedException(e)
@@ -91,7 +95,7 @@ internal fun prepareLaunch(
     BattleNetSignIn.removeLoginFile(gameRoot)
     if (!arm64Exe.exists()) {
         try {
-            WowClientDownloader.download(gameRoot, useLatest = !classicForever, onStatus = onStatus)
+            WowClientDownloader.download(gameRoot, useLatest = serverMode != BattleNetSignIn.ServerMode.CLASSIC_FOREVER, onStatus = onStatus)
         } catch (e: Exception) {
             if (!arm64Exe.exists()) throw IllegalStateException(context.getString(R.string.cf_launcher_download_client_failed, EXE_NAME, e.message ?: ""), e)
             Timber.w(e, "Client update check failed, launching the existing $EXE_NAME")
@@ -101,7 +105,11 @@ internal fun prepareLaunch(
     onStatus(context.getString(R.string.cf_launcher_configuring_container, gpu.label))
     val containerManager = ContainerManager(context)
     val config = containerConfig(context, gameRoot, gpu, screenSize).apply {
-        put("execArgs", if (classicForever) "-d3d11 ${classicForeverConfigArgs()}" else "-d3d11")
+        put("execArgs", when (serverMode) {
+            BattleNetSignIn.ServerMode.OFFICIAL -> "-d3d11"
+            BattleNetSignIn.ServerMode.CLASSIC_FOREVER -> "-d3d11 ${classicForeverConfigArgs()}"
+            BattleNetSignIn.ServerMode.FOREVER_PLUS -> "-d3d11 ${foreverPlusConfigArgs()}"
+        })
     }
     val container = containerManager.getContainerById(WOW_CONTAINER_ID)
     val prefixState: String
@@ -116,8 +124,7 @@ internal fun prepareLaunch(
     }
     check(containerManager.hasContainer(WOW_CONTAINER_ID)) { context.getString(R.string.cf_launcher_container_failed) }
     app.gamenative.Diagnostics.recordLaunchPhase("prefix", prefixState)
-    val loginMode = if (classicForever) BattleNetSignIn.ServerMode.CLASSIC_FOREVER else BattleNetSignIn.ServerMode.OFFICIAL
-    BattleNetSignIn.load(context, loginMode)?.let { login ->
+    BattleNetSignIn.load(context, serverMode)?.let { login ->
         BattleNetSignIn.stageLoginFile(gameRoot, login)
     }
     return WOW_CONTAINER_ID
@@ -281,6 +288,7 @@ internal fun ensureGameConfig(
 }
 
 internal fun classicForeverConfigArgs() = "-config ClassicForever.wtf"
+internal fun foreverPlusConfigArgs() = "-config ForeverPlus.wtf"
 
 internal fun ensureClassicForeverConfig(
     root: File,
@@ -306,6 +314,31 @@ internal fun ensureClassicForeverConfig(
     if (!original.containsAll(forcedLines)) {
         val kept = original.filterNot { line -> forced.keys.any { line.startsWith("SET $it ", ignoreCase = true) } }
         classic.writeText((kept + forcedLines).joinToString("\n") + "\n")
+    }
+}
+
+internal fun ensureForeverPlusConfig(
+    root: File,
+    screenSize: String,
+    graphicsQuality: WowGraphicsQuality? = null,
+    storageLimitGb: Int = 0,
+    renderScalePercent: Int = DEFAULT_RENDER_SCALE_PERCENT,
+) {
+    val config = File(root, "$FLAVOR_DIR/WTF/ForeverPlus.wtf")
+    config.parentFile?.mkdirs()
+    if (!config.exists()) {
+        config.writeText(CONFIG_DEFAULTS.entries.joinToString("\n") { (key, value) -> "SET $key $value" } + "\n")
+    }
+    val forced = mapOf("gxApi" to "\"D3D11\"", "portal" to "\"play.wowforeverplus.net\"", CAS_SIZE_LIMIT to "\"$storageLimitGb\"") +
+        (graphicsQuality?.settings?.mapValues { (_, value) -> "\"$value\"" } ?: emptyMap()) +
+        RESOLUTION_KEYS.associateWith { "\"$screenSize\"" } + ("RenderScale" to "\"${renderScalePercent / 100.0}\"")
+    val forcedLines = forced.map { (key, value) -> "SET $key $value" }
+    val original = config.readLines()
+    val hasTextLocale = original.any { Regex("^\\s*SET\\s+textLocale(\\s|$)", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+    if (!original.containsAll(forcedLines) || !hasTextLocale) {
+        val kept = original.filterNot { line -> forced.keys.any { line.startsWith("SET $it ", ignoreCase = true) } }
+        val updated = kept + forcedLines + if (hasTextLocale) emptyList() else listOf("SET textLocale \"enUS\"")
+        config.writeText(updated.joinToString("\n") + "\n")
     }
 }
 

@@ -12,6 +12,7 @@
     <string name="cf_launcher_maintenance">Maintenance</string>
     <string name="cf_launcher_online">Realm online</string>
     <string name="cf_launcher_offline">Realm offline</string>
+    <string name="cf_launcher_forever_plus_players_online">Players online: %1$s</string>
     <string name="cf_launcher_update_account">Update account</string>
     <string name="cf_launcher_setup_account">Set up account</string>
     <string name="cf_launcher_allow_files">ALLOW FILE ACCESS</string>

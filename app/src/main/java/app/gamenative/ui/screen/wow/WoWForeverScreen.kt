@@ -153,7 +153,12 @@ fun WoWForeverScreen(
     var gameFilesSizeRevision by remember { mutableIntStateOf(0) }
     var isLaunching by remember { mutableStateOf(false) }
     var launchJob by remember { mutableStateOf<Job?>(null) }
-    var classicForever by remember { mutableStateOf(context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).getBoolean("classic_forever", false)) }
+    var serverMode by remember {
+        val saved = context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
+        mutableStateOf(saved.getString("server_mode", null)?.let { runCatching { BattleNetSignIn.ServerMode.valueOf(it) }.getOrNull() }
+            ?: if (saved.getBoolean("classic_forever", false)) BattleNetSignIn.ServerMode.CLASSIC_FOREVER else BattleNetSignIn.ServerMode.OFFICIAL)
+    }
+    val classicForever = serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER
     var launcherBackground by remember {
         mutableStateOf(
             LauncherBackground.fromPreference(
@@ -162,8 +167,7 @@ fun WoWForeverScreen(
             )
         )
     }
-    val serverMode = if (classicForever) BattleNetSignIn.ServerMode.CLASSIC_FOREVER else BattleNetSignIn.ServerMode.OFFICIAL
-    var hasSavedLogin by remember(classicForever) { mutableStateOf(BattleNetSignIn.load(context, serverMode) != null) }
+    var hasSavedLogin by remember(serverMode) { mutableStateOf(BattleNetSignIn.load(context, serverMode) != null) }
     var region by remember(gamePath, files) { mutableStateOf(GameRegion.current(context, gamePath)) }
     var resolution by remember { mutableStateOf(RenderResolution.current(context, gpu.screenSize)) }
     var graphicsQuality by remember { mutableStateOf(WowGraphicsQuality.saved(context)) }
@@ -179,6 +183,7 @@ fun WoWForeverScreen(
     var isCheckingVersion by remember { mutableStateOf(false) }
     val classicStatusStore = remember(context) { ClassicForeverStatusStore(context) }
     var classicStatus by remember { mutableStateOf<ClassicForeverStatusSnapshot?>(null) }
+    var foreverPlusPlayers by remember { mutableStateOf<Int?>(null) }
     var statusClock by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var classicLocalBuild by remember(gamePath, classicForever) { mutableStateOf<String?>(null) }
     var classicBuildRevision by remember { mutableIntStateOf(0) }
@@ -317,6 +322,16 @@ fun WoWForeverScreen(
         }
     }
 
+    LaunchedEffect(serverMode) {
+        foreverPlusPlayers = null
+        if (serverMode == BattleNetSignIn.ServerMode.FOREVER_PLUS) {
+            while (isActive) {
+                foreverPlusPlayers = ForeverPlusStatus.fetchPlayers()
+                delay(30_000)
+            }
+        }
+    }
+
     LaunchedEffect(classicStatus) {
         statusClock = System.currentTimeMillis()
         while (classicStatus?.isCurrent(statusClock) == true) {
@@ -358,7 +373,11 @@ fun WoWForeverScreen(
         }
         isLaunching = true
         val diagnosticsSessionId = app.gamenative.Diagnostics.beginGameSession(
-            context, File(gamePath), region.name, if (classicForever) "private" else "official",
+            context, File(gamePath), region.name, when (serverMode) {
+                BattleNetSignIn.ServerMode.OFFICIAL -> "official"
+                BattleNetSignIn.ServerMode.CLASSIC_FOREVER -> "private"
+                BattleNetSignIn.ServerMode.FOREVER_PLUS -> "forever_plus"
+            },
             GPUInformation.getRenderer(context), gpu.driver,
         )
         ForeverPatchWorker.stop()
@@ -366,17 +385,18 @@ fun WoWForeverScreen(
         errorMessage = null
         statusText = context.getString(R.string.cf_launcher_preparing)
 
+        val launchMode = serverMode
         launchJob = scope.launch {
             try {
                 val screenSize = if (gpu.mali) "960x424" else fitScreenSizeToWindow(context, resolution.size)
                 val launchRenderScalePercent = renderScalePercent
                 val containerId = withContext(Dispatchers.IO) {
-                    prepareLaunch(context, File(gamePath), gpu, screenSize, classicForever, graphicsQuality, launchRenderScalePercent) { msg ->
+                    prepareLaunch(context, File(gamePath), gpu, screenSize, launchMode, graphicsQuality, launchRenderScalePercent) { msg ->
                         scope.launch(Dispatchers.Main) { statusText = msg }
                     }
                 }
                 // Watch for login before Wine can submit the saved credentials.
-                if (classicForever) ForeverPatchWorker.start(context, File(gamePath), diagnosticsSessionId)
+                if (launchMode != BattleNetSignIn.ServerMode.OFFICIAL) ForeverPatchWorker.start(context, File(gamePath), diagnosticsSessionId, launchMode)
                 statusText = context.getString(R.string.cf_launcher_booting)
                 onLaunch(containerId)
             } catch (e: CancellationException) {
@@ -474,7 +494,11 @@ fun WoWForeverScreen(
         val root = File(gamePath)
         isUpdating = true
         app.gamenative.Diagnostics.setGameContext(
-            context, root, region.name, if (classicForever) "private" else "official",
+            context, root, region.name, when (serverMode) {
+                BattleNetSignIn.ServerMode.OFFICIAL -> "official"
+                BattleNetSignIn.ServerMode.CLASSIC_FOREVER -> "private"
+                BattleNetSignIn.ServerMode.FOREVER_PLUS -> "forever_plus"
+            },
             GPUInformation.getRenderer(context), gpu.driver,
         )
         updateStatusText = context.getString(R.string.cf_launcher_connecting)
@@ -583,10 +607,10 @@ fun WoWForeverScreen(
                 checkVersionStatus()
             }
             else -> {
-                if (!classicForever) fetchVersionStatus() else checkVersionStatus()
+                if (serverMode == BattleNetSignIn.ServerMode.OFFICIAL) fetchVersionStatus() else checkVersionStatus()
                 Timber.i("WoWForeverScreen LaunchedEffect: isOutdated=${versionStatus?.isOutdated}")
                 WoWLauncherState.shouldAutoLaunch = false
-                if (!classicForever && versionStatus?.isOutdated == true) {
+                if (serverMode == BattleNetSignIn.ServerMode.OFFICIAL && versionStatus?.isOutdated == true) {
                     PluviaApp.events.emit(AndroidEvent.ClearBootingSplash)
                 } else {
                     launchGame()
@@ -610,19 +634,29 @@ fun WoWForeverScreen(
                     var showServers by remember { mutableStateOf(false) }
                     Box {
                         OutlinedButton(onClick = { showServers = true }, enabled = !isLaunching && !isUpdating, modifier = Modifier.height(36.dp).focusHighlight(RoundedCornerShape(5.dp)), contentPadding = PaddingValues(horizontal = 10.dp), shape = RoundedCornerShape(5.dp)) {
-                            Text(stringResource(R.string.cf_launcher_server, if (classicForever) stringResource(R.string.cf_launcher_classic_forever) else stringResource(R.string.cf_launcher_official)), color = WowGold, fontSize = 12.sp, maxLines = 1)
+                            Text(stringResource(R.string.cf_launcher_server, when (serverMode) {
+                                BattleNetSignIn.ServerMode.OFFICIAL -> stringResource(R.string.cf_launcher_official)
+                                BattleNetSignIn.ServerMode.CLASSIC_FOREVER -> stringResource(R.string.cf_launcher_classic_forever)
+                                BattleNetSignIn.ServerMode.FOREVER_PLUS -> serverMode.label
+                            }), color = WowGold, fontSize = 12.sp, maxLines = 1)
                             Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = WowGold)
                         }
                         DropdownMenu(expanded = showServers, onDismissRequest = { showServers = false }, modifier = Modifier.controllerPopupInput { showServers = false }) {
                             BattleNetSignIn.ServerMode.entries.forEach { mode ->
                                 DropdownMenuItem(
                                     modifier = Modifier.focusHighlight(RoundedCornerShape(5.dp)),
-                                    text = { Text(stringResource(if (mode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) R.string.cf_launcher_classic_forever else R.string.cf_launcher_official)) },
+                                     text = { Text(when (mode) {
+                                         BattleNetSignIn.ServerMode.OFFICIAL -> stringResource(R.string.cf_launcher_official)
+                                         BattleNetSignIn.ServerMode.CLASSIC_FOREVER -> stringResource(R.string.cf_launcher_classic_forever)
+                                         BattleNetSignIn.ServerMode.FOREVER_PLUS -> mode.label
+                                     }) },
                                     trailingIcon = { if (serverMode == mode) Icon(Icons.Default.Check, contentDescription = null, tint = WowGold) },
                                     onClick = {
                                         showServers = false
-                                        classicForever = mode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER
-                                        context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putBoolean("classic_forever", classicForever).apply()
+                                        serverMode = mode
+                                        context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit()
+                                            .putString("server_mode", mode.name)
+                                            .putBoolean("classic_forever", mode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER).apply()
                                         hasSavedLogin = BattleNetSignIn.load(context, mode) != null
                                     },
                                 )
@@ -632,6 +666,7 @@ fun WoWForeverScreen(
                 }
                 TextButton(onClick = { showAddons = true }, modifier = Modifier.height(36.dp).focusHighlight(ButtonDefaults.textShape)) { Text("ADDONS", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
                 if (classicForever) TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/mjVnZdKYX"))) }, modifier = Modifier.height(36.dp).focusHighlight(ButtonDefaults.textShape)) { Text("DISCORD", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
+                if (serverMode == BattleNetSignIn.ServerMode.FOREVER_PLUS) TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wowforeverplus.net/"))) }, modifier = Modifier.height(36.dp).focusHighlight(ButtonDefaults.textShape)) { Text("WEB", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 36.dp, vertical = 10.dp)) {
                 val compact = maxHeight < 560.dp || maxWidth < 760.dp
@@ -659,6 +694,10 @@ fun WoWForeverScreen(
                                 Row(Modifier.weight(1f).fillMaxHeight().border(1.dp, goldLine, RoundedCornerShape(4.dp)).background(panel).then(if (classicForever) Modifier.clickable { refreshClassicStatus() } else Modifier).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                          Text(statusLabel, color = if (fresh && classicStatus?.feed?.let { it.login == true && it.world == true } == true) Color(0xFF85D54A) else Color(0xFFE4D5B8), fontSize = 10.sp, maxLines = 1)
+                                         if (serverMode == BattleNetSignIn.ServerMode.FOREVER_PLUS) Text(
+                                             stringResource(R.string.cf_launcher_forever_plus_players_online, foreverPlusPlayers?.toString() ?: "—"),
+                                             color = Color(0xFFE4D5B8), fontSize = 9.sp, maxLines = 1,
+                                         )
                                     }
                                     if (classicForever) Text(if (isRefreshingClassicStatus) "…" else "↻", color = WowGold, fontSize = 14.sp)
                                 }
@@ -735,7 +774,13 @@ fun WoWForeverScreen(
                                 feed.login == false || feed.world == false -> context.getString(R.string.cf_launcher_offline)
                                 else -> context.getString(R.string.cf_launcher_unconfirmed)
                             }
-                            Text("●  $status", Modifier.weight(1f), color = if (classicForever && feed?.let { it.login == true && it.world == true } == true) Color(0xFF85D54A) else Color(0xFFE4D5B8), fontSize = 11.sp, maxLines = 1)
+                            Column(Modifier.weight(1f)) {
+                                Text("●  $status", color = if (classicForever && feed?.let { it.login == true && it.world == true } == true) Color(0xFF85D54A) else Color(0xFFE4D5B8), fontSize = 11.sp, maxLines = 1)
+                                if (serverMode == BattleNetSignIn.ServerMode.FOREVER_PLUS) Text(
+                                    stringResource(R.string.cf_launcher_forever_plus_players_online, foreverPlusPlayers?.toString() ?: "—"),
+                                    color = Color(0xFFE4D5B8), fontSize = 10.sp, maxLines = 1,
+                                )
+                            }
                             if (classicForever) Text(stringResource(if (isRefreshingClassicStatus) R.string.cf_launcher_checking else R.string.cf_launcher_check_status), color = WowGold, fontSize = 10.sp)
                         }
                         Spacer(Modifier.height(8.dp))
@@ -1560,10 +1605,10 @@ private object ForeverPatchWorker {
         worker = null
     }
 
-    @Synchronized fun start(context: Context, root: File, diagnosticsSessionId: String) {
+    @Synchronized fun start(context: Context, root: File, diagnosticsSessionId: String, serverMode: BattleNetSignIn.ServerMode) {
         stop()
         val session = Session()
-        session.debugId = ClassicForeverPatchDebug.begin()
+        session.debugId = ClassicForeverPatchDebug.begin(serverMode)
         active = session
         ClassicForeverReconnect.start(context, session.debugId)
         val loginSignal = ClassicForeverLoginSignal(

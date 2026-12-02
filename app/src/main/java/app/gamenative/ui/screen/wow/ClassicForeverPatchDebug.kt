@@ -35,6 +35,7 @@ internal object ClassicForeverPatchDebug {
     data class TimedLoginMark(val elapsedMillis: Long, val monotonicNanos: Long, val outcome: String)
     data class Snapshot(
         val sessionId: Long? = null,
+        val serverMode: BattleNetSignIn.ServerMode = BattleNetSignIn.ServerMode.CLASSIC_FOREVER,
         val originNanos: Long = 0L,
         val entries: List<Entry> = emptyList(),
         val latestLoginError: Int? = null,
@@ -51,11 +52,16 @@ internal object ClassicForeverPatchDebug {
     val snapshots = state.asStateFlow()
 
     @Synchronized fun begin(nowNanos: Long = System.nanoTime()): Long {
+        return begin(BattleNetSignIn.ServerMode.CLASSIC_FOREVER, nowNanos)
+    }
+
+    @Synchronized fun begin(serverMode: BattleNetSignIn.ServerMode, nowNanos: Long = System.nanoTime()): Long {
         ClassicForeverLoginRetry.reset()
         ClassicForeverLoginFlow.reset()
         val id = ids.incrementAndGet()
         state.value = Snapshot(
             sessionId = id,
+            serverMode = serverMode,
             originNanos = nowNanos,
             entries = listOf(Entry(0L, "Waiting for login; memory scan not started")),
             phase = Phase.WAITING_FOR_LOGIN,

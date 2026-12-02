@@ -164,7 +164,8 @@ internal fun sendClassicForeverSavedLogin(context: Context, id: Long, form: Clas
     var accountStrokes: MutableList<Pair<Int, Int>>? = null
     var passwordStrokes: MutableList<Pair<Int, Int>>? = null
     try {
-        val login = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.CLASSIC_FOREVER) ?: return false
+        val mode = ClassicForeverPatchDebug.snapshots.value.serverMode
+        val login = BattleNetSignIn.load(context, mode) ?: return false
         val account = login.email.toCharArray()
         val password = login.password.toCharArray()
         try {
@@ -250,7 +251,8 @@ private fun sendCredential(context: Context, snapshot: ClassicForeverPatchDebug.
     val id = snapshot.sessionId ?: return localize("Retry unavailable.", "Reintento no disponible.")
     val target = activeTarget(context) ?: return localize("Retry unavailable: the game window is not safely focused.", "Reintento no disponible: la ventana del juego no está enfocada de forma segura.")
     if (!livePatched(id)) return localize("Retry stopped: the patched session changed.", "Reintento detenido: la sesión parcheada cambió.")
-    val login = BattleNetSignIn.load(context, BattleNetSignIn.ServerMode.CLASSIC_FOREVER) ?: return localize("No saved Classic Forever login is available.", "No hay un login de Classic Forever guardado.")
+    val mode = ClassicForeverPatchDebug.snapshots.value.serverMode
+    val login = BattleNetSignIn.load(context, mode) ?: return localize("No saved login is available for ${mode.label}.", "No hay un login guardado para ${mode.label}.")
     val chars = (if (account) login.email else login.password).toCharArray()
     val strokes = try { encode(chars) } finally { chars.fill('\u0000') }
     if (strokes == null || strokes.isEmpty()) return localize("Saved credential contains unsupported characters; nothing was sent.", "La credencial guardada contiene caracteres no admitidos; no se envió nada.")

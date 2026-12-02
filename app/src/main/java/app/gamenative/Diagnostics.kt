@@ -669,7 +669,11 @@ internal object Diagnostics {
             val durationMs = (durationNs / 1_000_000).coerceAtLeast(1L)
             val started = Instant.parse(bank.startedAt)
             val ended = started.plusNanos(durationNs)
-            val settingsName = if (game.optString("mode") == "private") "ClassicForever.wtf" else "Config.wtf"
+            val settingsName = when (game.optString("mode")) {
+                "private" -> "ClassicForever.wtf"
+                "forever_plus" -> "ForeverPlus.wtf"
+                else -> "Config.wtf"
+            }
             val settings = reportContext.gameRoot?.let { File(it, "${WowClientDownloader.FLAVOR_DIR}/WTF/$settingsName") }
             val settingsHash = runCatching {
                 val modified = settings?.lastModified() ?: 0L
