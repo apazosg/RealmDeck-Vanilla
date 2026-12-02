@@ -800,7 +800,7 @@ fun WoWForeverScreen(
     }
 
     if (showAddons) ForeverAddonsScreen(gamePath = gamePath, onDismiss = { showAddons = false })
-    if (BuildConfig.ASSISTANT_ENABLED) AssistantScreen(visible = showAssistant, onDismiss = { showAssistant = false })
+    if (BuildConfig.ASSISTANT_ENABLED) AssistantScreen(visible = showAssistant, onDismiss = { showAssistant = false }, chatAccount = true)
 
     if (showSettings) Dialog(
         onDismissRequest = { showSettings = false },

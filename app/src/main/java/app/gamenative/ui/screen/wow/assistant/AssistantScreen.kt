@@ -41,7 +41,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AssistantScreen(visible: Boolean, onDismiss: () -> Unit) {
+internal fun AssistantScreen(visible: Boolean, onDismiss: () -> Unit, chatAccount: Boolean = false) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
@@ -312,23 +312,52 @@ internal fun AssistantScreen(visible: Boolean, onDismiss: () -> Unit) {
         }
     }
 
+    @Composable
+    fun DonationPanel(modifier: Modifier) {
+        Column(modifier.border(1.dp, WowForeverDialogStyle.border, WowForeverDialogStyle.shape).padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Donaciones", color = WowGold, style = MaterialTheme.typography.titleSmall)
+            Text("Apoya el desarrollo de RealmDeck con una donación voluntaria. Usa el mismo correo que en tu cuenta del asistente.", color = WowForeverDialogStyle.muted, style = MaterialTheme.typography.bodySmall)
+            Button(onClick = {
+                runCatching { uriHandler.openUri("https://ko-fi.com/realmdeck") }
+                    .onFailure { error = "No se pudo abrir Ko-fi." }
+            }, modifier = Modifier.fillMaxWidth(), shape = WowForeverDialogStyle.shape,
+                colors = ButtonDefaults.buttonColors(containerColor = WowGold, contentColor = WowForeverDialogStyle.ink)) {
+                Text("Donar en Ko-fi ↗")
+            }
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Surface(
-                Modifier.widthIn(max = 640.dp).fillMaxWidth(0.94f)
+                Modifier.widthIn(max = if (chatAccount) 840.dp else 640.dp).fillMaxWidth(0.94f)
                     .heightIn(max = minOf(760.dp, maxHeight * 0.92f)).frameBorder(),
                 shape = WowForeverDialogStyle.shape,
                 color = WowForeverDialogStyle.background,
             ) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Asistente IA", Modifier.weight(1f), color = WowGold, style = MaterialTheme.typography.titleMedium)
+                    Text(if (chatAccount) "Asistente de chat de WoW" else "Asistente IA", Modifier.weight(1f), color = WowGold, style = MaterialTheme.typography.titleMedium)
                     IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Close, "Cerrar", tint = WowGold) }
                 }
                 HorizontalDivider(color = WowForeverDialogStyle.border)
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    if (chatAccount) {
+                        Text("Toca el robot en partida y pulsa «Dictar y enviar». Por ejemplo, «Dile a Ana que no voy» envía «no voy» por susurro.", color = WowForeverDialogStyle.muted, style = MaterialTheme.typography.bodyMedium)
+                    }
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        if (maxWidth >= 560.dp) {
+                        if (chatAccount && maxWidth >= 520.dp) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                AccountPanel(Modifier.weight(1f))
+                                DonationPanel(Modifier.weight(1f))
+                            }
+                        } else if (chatAccount) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                DonationPanel(Modifier.fillMaxWidth())
+                                AccountPanel(Modifier.fillMaxWidth())
+                            }
+                        } else if (maxWidth >= 560.dp) {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
                                 AccountPanel(Modifier.weight(1f))
                                 ConfigurationPanel(Modifier.weight(1f))
@@ -340,7 +369,7 @@ internal fun AssistantScreen(visible: Boolean, onDismiss: () -> Unit) {
                             }
                         }
                     }
-                    Column {
+                    if (!chatAccount) Column {
                         OutlinedButton(
                             onClick = {
                                 runCatching { uriHandler.openUri("https://ko-fi.com/realmdeck") }
@@ -355,7 +384,9 @@ internal fun AssistantScreen(visible: Boolean, onDismiss: () -> Unit) {
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (chatAccount) {
+                        Text("La cuenta del asistente es independiente de tu cuenta de WoW.", color = WowForeverDialogStyle.muted, style = MaterialTheme.typography.bodySmall)
+                    } else Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         TextButton(
                             onClick = { showHelp = !showHelp },
                             contentPadding = PaddingValues(0.dp),

@@ -3,9 +3,10 @@ import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { routeAssistant } from "../dist/src/assistant.js";
 
-async function invoke(text, agentReply, context, outcome, characterContext, creditsPerUsd = "1", logCharacterContext) {
+async function invoke(text, agentReply, context, outcome, characterContext, creditsPerUsd = "1", logCharacterContext, chatContext, audio, inputRate = "0") {
   const priorFetch = globalThis.fetch;
   const requests = [];
+  const starts = [];
   const completions = [];
   const diagnostics = [];
   Object.assign(process.env, {
@@ -15,14 +16,14 @@ async function invoke(text, agentReply, context, outcome, characterContext, cred
     ASSISTANT_SAFETY_SALT: "test-salt",
     OPENROUTER_API_KEY: "mock-provider-key",
     ASSISTANT_CREDITS_PER_USD: creditsPerUsd,
-    ASSISTANT_INPUT_USD_PER_MILLION_TOKENS: "0",
+    ASSISTANT_INPUT_USD_PER_MILLION_TOKENS: inputRate,
     ASSISTANT_OUTPUT_USD_PER_MILLION_TOKENS: "0",
     ASSISTANT_TRANSCRIPTION_USD_PER_MINUTE: "0",
   });
   globalThis.fetch = async (input, init = {}) => {
     const url = String(input);
     if (url.endsWith("/auth/v1/user")) return Response.json({ id: "00000000-0000-4000-8000-000000000001", email: "test@example.invalid" });
-    if (url.includes("/rest/v1/rpc/assistant_request_start")) return Response.json({ status: "started", attempt_id: "00000000-0000-4000-8000-000000000002" });
+    if (url.includes("/rest/v1/rpc/assistant_request_start")) { starts.push(JSON.parse(init.body)); return Response.json({ status: "started", attempt_id: "00000000-0000-4000-8000-000000000002" }); }
     if (url.includes("/rest/v1/rpc/assistant_request_complete")) { completions.push(JSON.parse(init.body)); return Response.json(JSON.parse(init.body).p_response); }
     if (url.includes("/rest/v1/rpc/assistant_request_fail")) return Response.json({ ok: true });
     if (url.includes("/rest/v1/assistant_diagnostics")) { if (init.method === "POST") diagnostics.push(JSON.parse(init.body)); return Response.json(null); }
@@ -35,10 +36,55 @@ async function invoke(text, agentReply, context, outcome, characterContext, cred
   };
   const response = { statusCode: 200, body: undefined, status(code) { this.statusCode = code; return this; }, setHeader() {}, json(body) { this.body = body; } };
   try {
-    await routeAssistant("requests", { method: "POST", headers: { authorization: "Bearer test-token" }, body: { requestId: randomUUID(), responseMode: "text", text, ...(context ? { context } : {}), ...(outcome ? { outcome } : {}), ...(characterContext ? { characterContext } : {}), ...(logCharacterContext !== undefined ? { logCharacterContext } : {}) } }, response);
-     return { response, requests, completions, diagnostics };
+    await routeAssistant("requests", { method: "POST", headers: { authorization: "Bearer test-token" }, body: { requestId: randomUUID(), responseMode: "text", ...(audio ? { audio } : { text }), ...(chatContext ? { scope: "chat", chatContext } : {}), ...(context ? { context } : {}), ...(outcome ? { outcome } : {}), ...(characterContext ? { characterContext } : {}), ...(logCharacterContext !== undefined ? { logCharacterContext } : {}) } }, response);
+     return { response, requests, starts, completions, diagnostics };
   } finally { globalThis.fetch = priorFetch; }
 }
+
+test("conversational chat preserves the exact model-provided body while measuring prefixed lines", async () => {
+  const chatContext = { defaultChannel: "general", generalChannelId: 7, contacts: [] };
+  const fixture = (channel, recipient, text) => ({ output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ type: "send_chat", channel, recipient, text, language: "es" }) }] }], usage: { input_tokens: 10, output_tokens: 2 } });
+  const { response } = await invoke("dile a Ana que no voy", fixture("whisper", "Ana", "no voy"), undefined, undefined, undefined, "1", undefined, chatContext);
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body.result, { type: "send_chat", channel: "whisper", text: "no voy", recipient: "Ana" });
+
+  const general = await invoke("di hola", fixture("general", null, "hola"), undefined, undefined, undefined, "1", undefined, chatContext);
+  assert.equal(general.response.body.result.text, "hola");
+  const fallback = await invoke("di hola", fixture("general", null, "hola"), undefined, undefined, undefined, "1", undefined, { defaultChannel: "general", contacts: [] });
+  assert.equal(fallback.response.body.result.text, "hola");
+});
+
+test("conversational chat enforces the 255-byte UTF-8 limit without truncating", async () => {
+  const chatContext = { defaultChannel: "say", contacts: [] };
+  const message = "á".repeat(126);
+  const fixture = { output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ type: "send_chat", channel: "say", recipient: null, text: message, language: "es" }) }] }], usage: { input_tokens: 10, output_tokens: 2 } };
+  const { response } = await invoke(message, fixture, undefined, undefined, undefined, "1", undefined, chatContext);
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.result.type, "answer");
+  assert.match(response.body.result.text, /255 bytes UTF-8/);
+});
+
+test("audio conversational chat classifies native audio once and supports audio-based /who follow-up", async () => {
+  const audio = { base64: Buffer.from("wav fixture").toString("base64"), mimeType: "audio/wav", durationSeconds: 2 };
+  const firstContext = { defaultChannel: "say", contacts: [] };
+  const findPlayer = { output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ type: "find_player", channel: null, recipient: "Ana", text: "", language: "es", transcript: "busca a Ana" }) }] }], usage: { input_tokens: 10, output_tokens: 2, cost: 0.02 } };
+  const first = await invoke("", findPlayer, undefined, undefined, undefined, "1000000", undefined, firstContext, audio, "1");
+  assert.equal(first.response.statusCode, 200);
+  assert.deepEqual(first.response.body.result, { type: "find_player", recipient: "Ana" });
+  assert.equal(first.requests.length, 1);
+  assert.equal(first.requests[0].model, "google/gemini-2.5-flash");
+  assert.deepEqual(first.requests[0].input.at(-1).content.at(-1), { type: "input_audio", input_audio: { data: audio.base64, format: "wav" } });
+  assert.equal(first.completions[0].p_actual, 20000);
+  const contextTokens = Math.ceil(Buffer.byteLength(JSON.stringify(firstContext), "utf8") / 4);
+  assert.equal(first.starts[0].p_reserve, 3000 + Math.ceil(audio.durationSeconds * 32) + contextTokens + 1000);
+
+  const whoContext = { defaultChannel: "say", contacts: [{ name: "Ana", sources: ["who"], online: true }], whoQuery: "Ana" };
+  const whoAnswer = { output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ type: "answer", channel: null, recipient: null, text: "Ana está conectada.", language: "es", transcript: "¿Está conectada?" }) }] }], usage: { input_tokens: 10, output_tokens: 2, cost: 0.02 } };
+  const second = await invoke("", whoAnswer, undefined, undefined, undefined, "100", undefined, whoContext, audio);
+  assert.deepEqual(second.response.body.result, { type: "answer", text: "Ana está conectada.", language: "es" });
+  assert.equal(second.requests.length, 1);
+  assert.deepEqual(second.requests[0].input.at(-1).content.at(-1), { type: "input_audio", input_audio: { data: audio.base64, format: "wav" } });
+});
 
 test("provider request requires a protocol tool and exposes the existing catalog without preselecting an action", async () => {
   const fixture = { output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ type: "answer", text: "Puedo enviar chat y usar comandos compatibles.", language: "es" }) }] }], usage: { input_tokens: 20, output_tokens: 10 } };

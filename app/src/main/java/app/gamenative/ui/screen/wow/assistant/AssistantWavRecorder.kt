@@ -17,6 +17,8 @@ internal class AssistantWavRecorder(
     private val recorder: AudioRecord
     private val thread: Thread
     @Volatile private var recordingError: Exception? = null
+    @Volatile var reachedSizeLimit: Boolean = false
+        private set
 
     init {
         val bufferSize = AudioRecord.getMinBufferSize(
@@ -74,18 +76,31 @@ internal class AssistantWavRecorder(
                     if (!stopping.get()) error("No se pudo capturar audio ($count).")
                     break
                 }
+                if (count == 0) continue
+                val remainingSamples = ((MAX_WAV_SIZE_BYTES - WAV_HEADER_SIZE - dataSize) / 2L).toInt()
+                val acceptedCount = minOf(count, remainingSamples)
+                if (acceptedCount <= 0) {
+                    reachedSizeLimit = true
+                    if (!pauseReported) onSpeechPause(this)
+                    break
+                }
                 var energy = 0L
-                for (index in 0 until count) {
+                for (index in 0 until acceptedCount) {
                     val sample = samples[index].toInt()
                     energy += sample * sample
                     bytes[index * 2] = sample.toByte()
                     bytes[index * 2 + 1] = (sample shr 8).toByte()
                 }
-                output.write(bytes, 0, count * 2)
-                dataSize += count * 2L
-                if (!pauseReported && count > 0 && pauseDetector.update(energy, count)) {
+                output.write(bytes, 0, acceptedCount * 2)
+                dataSize += acceptedCount * 2L
+                if (!pauseReported && acceptedCount > 0 && pauseDetector.update(energy, acceptedCount)) {
                     pauseReported = true
                     onSpeechPause(this)
+                }
+                if (dataSize >= MAX_WAV_SIZE_BYTES - WAV_HEADER_SIZE) {
+                    reachedSizeLimit = true
+                    if (!pauseReported) onSpeechPause(this)
+                    break
                 }
             }
         } catch (error: Exception) {
@@ -156,6 +171,7 @@ internal class AssistantWavRecorder(
         const val SAMPLE_RATE = 16_000
         const val BUFFER_SAMPLES = 320
         const val WAV_HEADER_SIZE = 44
+        const val MAX_WAV_SIZE_BYTES = 3 * 1024 * 1024
         const val SPEECH_SAMPLES = SAMPLE_RATE / 10 // 100 ms
         const val PAUSE_SAMPLES = SAMPLE_RATE * 13 / 10 // 1.3 s
     }

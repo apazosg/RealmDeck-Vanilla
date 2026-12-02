@@ -1,5 +1,14 @@
 # Tareas de 008 — Asistente IA
 
+## Chat de voz especializado
+
+| ID / estado | Resultado y alcance | Fuentes | AC cubiertos | Verificación y finalización |
+|---|---|---|---|---|
+| T-14 / implementada; verificada parcialmente | Panel de WoW y consulta obligatoria al agente con la lista social; sin sesión no hay envío local | `XServerScreen.kt`, `AssistantChatOverlay.kt`, `AssistantScreen.kt`, `AssistantClient.kt`, backend `assistant.ts` | AC-10, AC-11 | Inspección del flujo, APK y sonda backend con dobles; pendiente verificar UI, cuenta, dictado y modelo en uso real. |
+| T-15 / implementada; verificada parcialmente | Captura social por colores, entrega nativa y segunda petición para `/who`; sin TTS ni contenido recibido | `AssistantChatWorld.lua`, `AssistantChatRead.kt`, `AssistantChatContacts.kt`, `AssistantChatSend.kt`, manifiesto Android | AC-12, AC-13 | Sonda Lua→Kotlin y revisión de APK; pendiente ensayar PixelCopy, envío y `/who` en WoW. |
+
+Las tareas del asistente general que siguen son antecedentes; sus escenarios no son criterios del panel activo.
+
 ## Plan de corrección del flujo agéntico
 
 En curso; basado en las peticiones y trazas del Xiaomi del 22/11. Implementado localmente: selección de herramientas en Responses, lectura de contexto y continuación de las acciones **en el mismo turno**. Android envía el resultado observado o la falta de confirmación y puede reintentar la respuesta sin reenviar la acción; el backend reanuda sin herramientas y genera texto o voz. CI incluye memoria, continuación, lectura de las celdas del arnés Lua y regresión del asistente. Verificados backend y launcher por separado con dobles; pendientes la prueba integrada previa al despliegue y las correcciones de ejecución en el juego.
@@ -46,6 +55,8 @@ Estados reflejan evidencia disponible, no una afirmación de aceptación integra
 | T-13 / implementada; verificada localmente con límites | Icono del robot con estático y animaciones breves periódicas (giro a cada lado, destello y parpadeo de ojos) | T-12 | `AssistantRobotIcon.kt`, `AssistantOverlay.kt`, `app/src/main/res/drawable-nodpi/wow_ai_assistant_robot_*` | AC-03, AC-06 | Cinco assets generados y revisados fotograma a fotograma fuera del repositorio; `:app:assembleModernDebug` pasó y el APK empaqueta los cinco recursos. Reproducción periódica no verificada en ejecución: el overlay exige estar dentro del mundo. |
 
 ## Evidencia de ejecución
+
+- **Chat especializado, T-14/T-15 (29-11-2026):** desde la raíz, `./gradlew --offline :app:mergeModernDebugAssets --rerun :app:assembleModernDebug` terminó con `BUILD SUCCESSFUL` (`/tmp/opencode/wow-chat-no-incoming-build.log`). El Lua del APK se comparó byte a byte con la fuente; `aapt dump xmltree` mostró `RecognitionService` y no `TTS_SERVICE`. Sonda temporal `/tmp/opencode/social-no-tts-1Ep6OA/`: WoW simulado no emite paquetes al recibir chat; la captura posterior conserva el orden de remitentes, grupo, objetivo, placas, amigos y 80 miembros de hermandad en varios frames, además del encuadre de `/who`. En `services/backend/` pasaron `npm run typecheck`, `npm run build` y las 15 pruebas de `assistant-agent.test.mjs`; una sonda con proveedor simulado cubrió destinatarios con reino tomados del contexto, rechazo de alias no respaldados, respuesta obligatoria al devolver `/who` y exclusión del contenido de los diagnósticos. No se probó el modelo real para chat ni se desplegó el backend. Tampoco se abrió WoW para comprobar foco, APIs, micrófono o envío efectivo.
 
 - **Giro suave y orden aleatorio, T-13 (26-11-2026):** la generación original tenía 12 poses a 100 ms y la salida del giro ocupaba 4 fotogramas (saltos de hasta 32 px del centro ocular a 512 px). Se interpolaron los 12 clave a 24 fotogramas (mezcla al 50 %) y se reprodujo a 50 ms, sin regenerar y conservando el personaje: el paso baja a ~5 px a 160 px y el ciclo sigue en 1,2 s; el giro derecho es el espejo. La API limita `frame_count` a 2–16 (24 devuelve 400 `Invalid 'frame_count'`), comprobado contra el proveedor; el bloque `openai-gif` de la configuración quedó como estaba (12/100). En `AssistantRobotIcon.kt` la selección pasa a bolsa barajada sin repetición inmediata. `./gradlew :app:assembleModernDebug` → `BUILD SUCCESSFUL`; SHA-256 del APK: `ee7e7c5a27e9ca42a9e03b01bbbed95797b76ea0b7c402dd13688cb12910f989`. Sin verificar en ejecución (mismo límite que T-13).
 

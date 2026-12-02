@@ -77,7 +77,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.gamenative.R
-import app.gamenative.ui.screen.wow.assistant.AssistantOverlay
+import app.gamenative.ui.screen.wow.WOW_CONTAINER_ID
+import app.gamenative.ui.screen.wow.assistant.AssistantChatOverlay
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.ui.util.applyScreenEffectsConfig
 import app.gamenative.ui.util.loadScreenEffectsConfig
@@ -2551,10 +2552,9 @@ fun XServerScreen(
     )
         }
 
-        AssistantOverlay(
-            xServer = xServerView?.getxServer(),
-            winHandler = xServerView?.getxServer()?.winHandler,
-        )
+        if (appId == WOW_CONTAINER_ID) {
+            AssistantChatOverlay(xServer = xServerView?.getxServer())
+        }
 
         if (context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
                 .getString("overlay_access", "gesture") == "button") {

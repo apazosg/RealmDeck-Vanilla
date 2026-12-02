@@ -1,7 +1,6 @@
 ## Title: RealmDeck Bridge
 ## Interface: 16001
-## Notes: TomTom waypoint acknowledgement bridge
-## SavedVariables: WoWForeverAssistantBridgeDB
+## Notes: Camera zoom and voice chat integration
 Config.lua
 CameraZoom.lua
-WoWForeverAssistantBridge.lua
+AssistantChatWorld.lua

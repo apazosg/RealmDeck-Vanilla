@@ -40,6 +40,12 @@ internal fun rememberAssistantWorldState(xServer: XServer?): Boolean {
 
 private const val POLL_INTERVAL_MS = 500L
 
+internal suspend fun assistantGeneralChannel(xServer: XServer): Int? = AssistantWorldState.sample(xServer, true) { pixel ->
+    val high = rgbSymbol(pixel(-1, 0)) ?: return@sample null
+    val low = rgbSymbol(pixel(-1, 1)) ?: return@sample null
+    (8 * high + low).takeIf { it > 0 }
+}
+
 private object AssistantWorldState {
     private const val MARKER_SIZE = 9
     private val expected = intArrayOf(
@@ -48,26 +54,28 @@ private object AssistantWorldState {
         0xFFFFFF, 0x000000, 0xFF8000,
     )
 
-    suspend fun read(xServer: XServer?): Boolean {
-        val surface = PluviaApp.xServerView as? SurfaceView ?: return false
-        if (PluviaApp.xServerView?.getxServer() !== xServer || !usable(surface)) return false
+    suspend fun read(xServer: XServer?): Boolean = sample(xServer, false) { true } ?: false
+
+    suspend fun <T> sample(xServer: XServer?, includeChannel: Boolean, read: ((Int, Int) -> Int) -> T): T? {
+        val surface = PluviaApp.xServerView as? SurfaceView ?: return null
+        if (PluviaApp.xServerView?.getxServer() !== xServer || !usable(surface)) return null
         val width = surface.width
         val height = surface.height
-        val screenInfo = runCatching { xServer?.screenInfo }.getOrNull() ?: return false
+        val screenInfo = xServer?.screenInfo ?: return null
         val screenWidth = screenInfo.width.toInt()
         val screenHeight = screenInfo.height.toInt()
-        if (screenWidth <= 0 || screenHeight <= 0) return false
+        if (screenWidth <= 0 || screenHeight <= 0) return null
         val sourceLeft = screenWidth - 1 - MARKER_SIZE
         val sourceTop = 1
         val scale = minOf(width.toDouble() / screenWidth, height.toDouble() / screenHeight)
         val viewportLeft = (width - screenWidth * scale) * 0.5
         val viewportTop = (height - screenHeight * scale) * 0.5
-        val left = floor(viewportLeft + sourceLeft * scale).toInt()
+        val left = floor(viewportLeft + (sourceLeft - if (includeChannel) 3 else 0) * scale).toInt()
         val top = floor(viewportTop + sourceTop * scale).toInt()
         val right = ceil(viewportLeft + (sourceLeft + MARKER_SIZE) * scale).toInt()
         val bottom = ceil(viewportTop + (sourceTop + MARKER_SIZE) * scale).toInt()
         val rect = Rect(left, top, right, bottom)
-        if (rect.width() < 3 || rect.height() < 3) return false
+        if (rect.width() < 3 || rect.height() < 3) return null
         val bitmap = Bitmap.createBitmap(rect.width(), rect.height(), Bitmap.Config.ARGB_8888)
         return suspendCancellableCoroutine { continuation ->
             try {
@@ -76,42 +84,27 @@ private object AssistantWorldState {
                         if (!bitmap.isRecycled) bitmap.recycle()
                         return@request
                     }
-                    val matches = try {
-                        status == PixelCopy.SUCCESS && usable(surface) && surface.width == width && surface.height == height &&
-                            PluviaApp.xServerView?.getxServer() === xServer &&
-                            matchesMarker(bitmap, sourceLeft, sourceTop, viewportLeft, viewportTop, scale, left, top)
+                    val result = try {
+                        if (status != PixelCopy.SUCCESS || !usable(surface) || surface.width != width || surface.height != height ||
+                            PluviaApp.xServerView?.getxServer() !== xServer
+                        ) null else {
+                            val pixel = { column: Int, row: Int ->
+                                val x = floor(viewportLeft + (sourceLeft + (column + 0.5) * 3) * scale - left).toInt()
+                                val y = floor(viewportTop + (sourceTop + (row + 0.5) * 3) * scale - top).toInt()
+                                bitmap.getPixel(x.coerceIn(0, bitmap.width - 1), y.coerceIn(0, bitmap.height - 1))
+                            }
+                            if (expected.indices.all { matchesColor(pixel(it % 3, it / 3), expected[it]) }) read(pixel) else null
+                        }
                     } finally {
                         if (!bitmap.isRecycled) bitmap.recycle()
                     }
-                    if (continuation.isActive) continuation.resume(matches)
+                    if (continuation.isActive) continuation.resume(result)
                 }, Handler(Looper.getMainLooper()))
             } catch (_: Exception) {
                 if (!bitmap.isRecycled) bitmap.recycle()
-                if (continuation.isActive) continuation.resume(false)
+                if (continuation.isActive) continuation.resume(null)
             }
         }
-    }
-
-    private fun matchesMarker(
-        bitmap: Bitmap,
-        sourceLeft: Int,
-        sourceTop: Int,
-        viewportLeft: Double,
-        viewportTop: Double,
-        scale: Double,
-        rectLeft: Int,
-        rectTop: Int,
-    ): Boolean {
-        for (index in expected.indices) {
-            val column = index % 3
-            val row = index / 3
-            val sourceX = sourceLeft + (column + 0.5) * 3
-            val sourceY = sourceTop + (row + 0.5) * 3
-            val x = floor(viewportLeft + sourceX * scale - rectLeft).toInt().coerceIn(0, bitmap.width - 1)
-            val y = floor(viewportTop + sourceY * scale - rectTop).toInt().coerceIn(0, bitmap.height - 1)
-            if (!matchesColor(bitmap.getPixel(x, y), expected[index])) return false
-        }
-        return true
     }
 
     private fun matchesColor(actual: Int, expected: Int): Boolean {

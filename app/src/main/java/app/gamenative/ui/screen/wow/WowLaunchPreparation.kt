@@ -22,7 +22,7 @@ import org.json.JSONObject
 import timber.log.Timber
 import java.io.File
 
-private const val CONTAINER_ID = "wow_forever"
+internal const val WOW_CONTAINER_ID = "wow_forever"
 private const val PROTON_VERSION = "proton-11.0-14.1-arm64ec"
 private const val PROTON_VERSION_CODE = 18
 private const val PROTON_ASSET = "DroidDeck-proton-11.0-14.1-arm64ec.wcp"
@@ -103,24 +103,24 @@ internal fun prepareLaunch(
     val config = containerConfig(context, gameRoot, gpu, screenSize).apply {
         put("execArgs", if (classicForever) "-d3d11 ${classicForeverConfigArgs()}" else "-d3d11")
     }
-    val container = containerManager.getContainerById(CONTAINER_ID)
+    val container = containerManager.getContainerById(WOW_CONTAINER_ID)
     val prefixState: String
     if (container == null) {
         onStatus(context.getString(R.string.cf_launcher_create_prefix))
-        containerManager.createContainer(CONTAINER_ID, config)
+        containerManager.createContainer(WOW_CONTAINER_ID, config)
         prefixState = "created"
     } else {
         container.loadData(config)
         container.saveData()
         prefixState = "reused"
     }
-    check(containerManager.hasContainer(CONTAINER_ID)) { context.getString(R.string.cf_launcher_container_failed) }
+    check(containerManager.hasContainer(WOW_CONTAINER_ID)) { context.getString(R.string.cf_launcher_container_failed) }
     app.gamenative.Diagnostics.recordLaunchPhase("prefix", prefixState)
     val loginMode = if (classicForever) BattleNetSignIn.ServerMode.CLASSIC_FOREVER else BattleNetSignIn.ServerMode.OFFICIAL
     BattleNetSignIn.load(context, loginMode)?.let { login ->
         BattleNetSignIn.stageLoginFile(gameRoot, login)
     }
-    return CONTAINER_ID
+    return WOW_CONTAINER_ID
 }
 
 internal fun migrateLegacyRealmDeckAddons(context: Context, flavorRoot: File) {
@@ -141,8 +141,8 @@ private fun installRealmDeckBridgeAddon(context: Context, flavorRoot: File, zoom
     val disabledAddon = File(disabled, "RealmDeckBridge")
     val addon = if (disabledAddon.exists()) disabledAddon else File(interfaceDir, "AddOns/RealmDeckBridge")
     addon.mkdirs()
-    context.assets.open("assistant/WoWForeverAssistantBridge.lua").use { input ->
-        File(addon, "WoWForeverAssistantBridge.lua").outputStream().use(input::copyTo)
+    context.assets.open("assistant/AssistantChatWorld.lua").use { input ->
+        File(addon, "AssistantChatWorld.lua").outputStream().use(input::copyTo)
     }
     context.assets.open("assistant/CameraZoom.lua").use { input ->
         File(addon, "CameraZoom.lua").outputStream().use(input::copyTo)
@@ -178,7 +178,7 @@ private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsPr
         "version=${gpu.driver},adrenotoolsTurnip=1,resourceType=buffer,bcnEmulation=auto,quality=high"
     }
     return JSONObject().apply {
-        put("id", CONTAINER_ID)
+        put("id", WOW_CONTAINER_ID)
         put("name", "WoW Forever")
         put("screenSize", screenSize)
         put("envVars", envVars)

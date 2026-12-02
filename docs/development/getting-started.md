@@ -22,7 +22,7 @@ tools/build_forever_patcher.sh app/src/main/jniLibs/arm64-v8a/libforever_patcher
 
 Los scripts preparan componentes externos fijados/verificados y la biblioteca JNI ARM64, y Gradle genera la variante `modernDebug`. La ruta de salida de APK queda bajo `app/build/outputs/apk/modern/debug/`. El proyecto también contiene `.so` versionadas en `app/src/main/jniLibs/arm64-v8a/`; el script nativo construye `forever_patcher_jni`, que corresponde a la función de modo privado descrita en el [README nativo](../../native/forever-patcher/README.md). No se ha comprobado aquí la compilación ni la presencia de artefactos generados.
 
-La UI del asistente se incluye por defecto. Para compilar sin sus botones del launcher ni su overlay en juego, usa `./gradlew assembleModernDebug -PassistantEnabled=false`; para incluirla explícitamente, usa `./gradlew assembleModernDebug -PassistantEnabled=true`. La preferencia enabled del usuario continúa guardada entre APKs; con la UI incluida, controla la aparición del overlay, no el acceso desde el launcher.
+El panel **Chat de voz** se incluye por defecto. Para compilar sin él, usa `./gradlew assembleModernDebug -PassistantEnabled=false`; con `-PassistantEnabled=true` se incluye explícitamente. El robot aparece dentro del mundo de WoW Forever, no en el launcher. No depende de la preferencia de activación del asistente anterior.
 
 Para usar componentes de runtime ya descargados, `tools/fetch_components.sh /ruta/componentes` acepta un directorio local. La preparación Mali y sus hashes están implementados en `tools/fetch_mali_components.sh`, `tools/stage_mali_components.py` y `tools/components.sha256`; no se requiere añadir archivos de juego al repositorio.
 
@@ -36,6 +36,13 @@ adb shell am start -n app.wowforever.mali/app.gamenative.MainActivity
 ```
 
 La identidad procede de `applicationId`/`namespace` en Gradle y de `.MainActivity` en el [manifiesto](../../app/src/main/AndroidManifest.xml#L48). Son instrucciones derivadas de configuración, no un ensayo realizado. Instala la app o actualiza una instalación con firma compatible; si las firmas difieren, consulta [las consecuencias de desinstalar](deployment.md#apk-android) antes de elegir esa alternativa. La ruta de instalación, permisos y cuenta se configuran en el launcher; abrir la actividad no valida gráficos, login ni entrada al mundo.
+
+### Usar el chat de voz en WoW
+
+1. Inicia sesión desde **Asistente IA** en el launcher. Dentro del mundo, toca el robot de la esquina inferior derecha. No hace falta elegir canal: «grita hola» indica Yell, mientras que «hola» usa el canal por defecto.
+2. Pulsa **Dictar y enviar**. El asistente recibe el dictado y la lista social disponible del juego: puedes decir «Dile a Ana que ya llegué», «Respóndele al último: voy» o «¿Está Ana conectada?». El asistente decide el destinatario y el canal, pide aclaración si falta información o consulta `/who` si hace falta.
+
+Sin sesión se indica dónde iniciar sesión y no se manda nada. El texto del chat entrante no se lee en voz alta ni se envía al agente. De los susurros solo se conservan los nombres de los remitentes, que se incluyen en el contexto de tu siguiente dictado. La compilación y las sondas locales están registradas en la [spec 008](../../specs/008-ai-assistant/spec.md); aún no se ha validado el flujo dentro de WoW ni desplegado el backend de este cambio.
 
 ## Backend
 

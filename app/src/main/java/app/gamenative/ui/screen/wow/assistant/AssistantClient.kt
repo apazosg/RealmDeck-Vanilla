@@ -20,8 +20,15 @@ import okio.BufferedSource
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
+
+internal sealed interface AssistantChatProposal {
+    data class Send(val channel: String, val recipient: String, val text: String) : AssistantChatProposal
+    data class Find(val recipient: String) : AssistantChatProposal
+    data class Answer(val text: String) : AssistantChatProposal
+}
 
 internal class AssistantClient(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("wow_ai_assistant_session", Context.MODE_PRIVATE)
@@ -133,6 +140,53 @@ internal class AssistantClient(context: Context) {
             .apply { characterContext?.let { put("logCharacterContext", it) } }
         val json = post("requests", body, current.accessToken)
         parseReply(json, requestId, current, revision)
+    }
+
+    suspend fun requestChatProposal(
+        audio: File,
+        durationSeconds: Double,
+        defaultChannel: String?,
+        defaultRecipient: String,
+        contacts: List<AssistantChatContact>,
+        whoQuery: String? = null,
+        generalChannelId: Int? = null,
+    ): AssistantChatProposal = withContext(Dispatchers.IO) {
+        val current = currentSession()
+        val revision = synchronized(sessionLock) { generation }
+        val requestId = UUID.randomUUID().toString()
+        val chatContext = JSONObject()
+            .apply { defaultChannel?.let { put("defaultChannel", it.lowercase(Locale.ROOT)) } }
+            .put("contacts", JSONArray().apply {
+                contacts.forEach { contact ->
+                    put(JSONObject()
+                        .put("name", contact.name)
+                        .put("sources", JSONArray(contact.source.split(',')))
+                        .put("online", contact.online ?: JSONObject.NULL))
+                }
+            })
+            .apply { defaultRecipient.takeIf { it.isNotBlank() }?.let { put("defaultRecipient", it) } }
+            .apply { whoQuery?.let { put("whoQuery", it) } }
+            .apply { generalChannelId?.takeIf { it > 0 }?.let { put("generalChannelId", it) } }
+        val json = post("requests", JSONObject()
+            .put("requestId", requestId)
+            .put("responseMode", "text")
+            .put("scope", "chat")
+            .put("audio", JSONObject()
+                .put("base64", Base64.encodeToString(audio.readBytes(), Base64.NO_WRAP))
+                .put("mimeType", "audio/wav")
+                .put("durationSeconds", durationSeconds))
+            .put("chatContext", chatContext), current.accessToken)
+        synchronized(sessionLock) {
+            if (revision != generation || session?.user?.id != current.user.id) throw ApiException("session-invalidated")
+        }
+        if (json.optString("requestId") != requestId) throw ApiException("invalid-response")
+        val result = json.getJSONObject("result")
+        when (result.getString("type")) {
+            "send_chat" -> AssistantChatProposal.Send(result.getString("channel"), result.optString("recipient", ""), result.getString("text"))
+            "find_player" -> AssistantChatProposal.Find(result.getString("recipient"))
+            "answer" -> AssistantChatProposal.Answer(result.getString("text"))
+            else -> throw ApiException("invalid-response")
+        }
     }
 
     suspend fun continueAction(

@@ -1,14 +1,16 @@
 # 008 — Asistente IA
 
-**Estado:** requisitos confirmados e implementación observada; validación integrada en juego/dispositivo pendiente. El historial de implementación y las decisiones se registran en [el plan](../../.agents/planning/wow-voice-assistant-plan.md). Esta spec caracteriza el resultado autorizado; no es una aprobación de compatibilidad integral.
+**Estado (29-11-2026):** chat de voz especializado implementado localmente (FR-16–19), pendiente de validación en juego y despliegue. FR-01–15, AC-01–09 y AG-01 se conservan como antecedentes del asistente general; no describen el panel activo.
 
 ## Objetivo y alcance
 
-**Cambio propuesto tras las pruebas del 22/11 (AG-01):** un único agente debe poder explicar y utilizar las herramientas reales del launcher. Preguntar por una capacidad no ejecuta una acción; pedir una acción sí puede invocar su herramienta. La respuesta visible, la voz y el contexto del siguiente turno deben distinguir resultado observado, fallo y ausencia de confirmación. Véanse el [contrato propuesto](design.md#un-agente-con-herramientas) y el [plan de corrección](tasks.md#plan-de-corrección-del-flujo-agéntico). No describe la implementación actual.
+El asistente activo se especializa en conversación de WoW: dictar mensajes, encontrar jugadores y resolver destinatarios mediante el contexto social del juego. Todo dictado pasa por el agente autenticado, sin alternativa local, y no hay lectura del chat entrante.
 
-Desde el launcher y durante una sesión WoW Forever, permitir consultar información con voz, dictar mensajes o acciones estructuradas y, en modo voz, escuchar respuestas. Incluye cuenta y saldo independientes de las credenciales del juego, backend OpenAI/Supabase, acciones limitadas, navegación TomTom y streaming de voz. La ampliación FR-15 autoriza contexto del personaje. Stripe permanece aplazado; TomTom está integrado localmente, no validado en juego.
+**Alcance anterior:** asistente general de voz y texto, investigación, catálogo de acciones, navegación TomTom y síntesis de voz. El [plan histórico](../../.agents/planning/wow-voice-assistant-plan.md) y la [propuesta AG-01](design.md#un-agente-con-herramientas) no se aplican al panel actual; no se retiran aquí los antecedentes ni las rutas generales del backend.
 
-## Probar el asistente y el puente sin abrir WoW
+## Laboratorio histórico del asistente general
+
+Estas pruebas corresponden al puente general anterior; no ejercitan el panel de chat activo ni el addon que carga su `.toc`.
 
 Desde la raíz (Node 26, `lua` o `texlua` en PATH y las dependencias de `services/backend` instaladas con `npm ci` en ese directorio):
 
@@ -26,7 +28,25 @@ Para comprobar por separado el transporte Android: `./gradlew :app:testModernDeb
 
 **Comandos y argumentos:** «Ejecuta /PvP» debe despachar exactamente `/pvp`, incluso si el modelo repite `/PvP` como argumento; «Ejecuta /roll 1-100» debe conservar el rango. Una pregunta como «¿Qué hace /pvp?» debe producir una respuesta, no una acción. Las tres consultas se verificaron contra el backend local con modelo real; esto no verifica el estado JcJ del personaje en partida.
 
-## Requisitos confirmados y comportamiento
+## Requisitos vigentes: chat de voz especializado
+
+Para FR-17–18, el modelo distingue instrucción y cuerpo sin reglas de extracción; «dile a Ana que no voy» conserva «no voy». El límite de 255 bytes UTF-8 se aplica a la línea de salida completa, no al dictado. Si no cabe, se informa sin truncar ni enviar. Una captura de contactos o de `/who` fallida se comunica como fallo de lectura, nunca como lista vacía.
+
+- **FR-16 — Acceso y sesión:** el robot **Chat de voz** aparece dentro del mundo de WoW Forever cuando el APK incluye el asistente (`assistantEnabled=true`). El launcher ofrece **Asistente IA** para iniciar sesión, consultar saldo y acceder a Ko-fi sin abrir el juego. El dictado sigue dentro de la partida; el canal seleccionado se usa si no se indica destinatario o canal. No se usa la preferencia histórica de activación. **Dictar y enviar** transcribe con el servicio de reconocimiento de Android; sin sesión, indica que hay que iniciar sesión desde el launcher y no envía nada. «Grita hola» debe producir Yell con cuerpo «hola» aunque el canal por defecto sea Say. Se reutilizan la cuenta OTP y el saldo independientes de las credenciales de WoW.
+- **FR-17 — Decisión del agente:** Android envía la transcripción, el canal predeterminado, el destinatario opcional y toda la lista social capturada, sin filtrar candidatos por el dictado. El agente decide si enviar, buscar o responder con texto (por ejemplo, para pedir aclaración). Conoce amigos de personaje, hermandad, grupo/banda, objetivo, jugadores con placa visible y hasta 20 remitentes recientes de susurros, con nombre/reino y conexión cuando se conoce. Los canales se muestran como **Say**, **Yell**, **Whisper**, **General**, **Party**, **Guild** y **Raid**. El cuerpo del mensaje se conserva tal como se transcribió; el modelo puede resolver el nombre del destinatario, pero no inventarlo.
+- **FR-18 — Búsqueda y entrega:** si la lista basta para contestar sobre presencia, el agente la usa. Si solicita una búsqueda, Android ejecuta `/who` en WoW y envía los resultados junto con el dictado original y la lista. La segunda decisión solo puede ser una respuesta textual; no encontrar coincidencias no prueba que el jugador esté desconectado. Android valida y ejecuta la propuesta de envío por el chat nativo, sin confirmación adicional ni garantía de recepción. Investigación general, comandos arbitrarios y navegación quedan fuera de este panel.
+- **FR-19 — Sin lectura entrante:** no hay control de lectura en voz alta, TTS ni exportación del cuerpo de mensajes recibidos. Para «respóndele al último» se conserva únicamente el nombre del remitente del susurro, no el mensaje; esos nombres se incluyen como contexto del dictado, no se envían al llegar cada susurro.
+
+| ID | Requisito | Criterio y estado |
+|---|---|---|
+| AC-10 | FR-16 | El robot aparece solo dentro del mundo; con sesión se consulta al agente y, sin sesión, se remite al launcher sin abrir la cuenta ni enviar al juego. Integración inspeccionada y APK compilado; comprobación visual y de micrófono pendientes. |
+| AC-11 | FR-17 | El agente recibe la lista completa capturada y puede devolver un nombre con reino que no aparezca literalmente en el dictado si está en el contexto. No puede alterar el cuerpo ni inventar destinatarios. Comprobado con datos y proveedor simulados; calidad del modelo real pendiente. |
+| AC-12 | FR-18 | Si se solicita `/who`, los resultados se remiten al agente y la segunda respuesta no dispara otro envío ni otra búsqueda. La ausencia de coincidencias no se interpreta como desconexión. Contrato y transporte comprobados con dobles; recorrido en WoW pendiente. |
+| AC-13 | FR-19 | Recibir chat no genera audio ni exporta texto. Una captura posterior conserva los nombres recientes en orden para resolver «respóndele al último». Sonda Lua→Kotlin y manifiesto del APK comprobados; no ensayado en WoW. |
+
+Véanse el [diseño del chat activo](design.md#chat-de-voz-especializado-fr-1619) y la [evidencia local](tasks.md#evidencia-de-ejecución).
+
+## Requisitos anteriores del asistente general (histórico)
 
 ### Acceso, cuenta y créditos
 
@@ -61,7 +81,7 @@ Para comprobar por separado el transporte Android: `./gradlew :app:testModernDeb
 
 - **FR-15:** Consultar al realizar cada petición el contexto disponible del personaje: clase, raza, nivel, especialización, profesiones y habilidad, recetas conocidas, mapa/zona/subzona/coordenadas, vida/recursos/combate/grupo, misiones activas con objetivos, equipo y contenido de las bolsas. Usar las APIs del addon; lo no disponible se distingue de una colección vacía, sin inventar datos. Enviar JSON compacto con filas para colecciones, recetas agrupadas por profesión, cantidades de bolsas agrupadas por ID y diccionario compartido de nombres de objetos; sin narración ni duplicación. Pasarlo a la investigación/respuesta, no a las llamadas de clasificación o extracción de chat/comandos. Capturar una vez por solicitud lógica y conservar la instantánea al reintentar; cancelar/cambiar sesión invalida el transporte. Si falta el puente, la consulta del asistente continúa sin afirmar que conoce al personaje. Sin nuevas confirmaciones, persistencia, dependencias ni despliegue. Esta ampliación sustituye las exclusiones anteriores de contexto de partida.
 
-## Criterios de aceptación
+## Criterios de aceptación del asistente general (histórico)
 
 - Para chat (incluido responder al último susurro), comandos y waypoints, Android escribe la acción en el campo privado de RealmDeck Bridge por teclado, sin portapapeles. Enviar teclas no equivale a ejecutar la acción: solo se confirma con el resultado visual de esa petición. El intento, la recepción en Lua y el resultado o timeout deben poder correlacionarse en diagnósticos. La lectura del contexto del personaje mantiene su transporte anterior.
 
@@ -81,7 +101,7 @@ Para comprobar por separado el transporte Android: `./gradlew :app:testModernDeb
 | AC-08 | FR-07, FR-14 | Chat y comandos atraviesan el puente sin depender de un envío manual. Disponibilidad no equivale a envío: eco de chat propio o despacho de comando producen sus acuses específicos. Ausencia del puente, eco ajeno/obsoleto, error y cancelación no producen éxito falso; un reintento con nuevo nonce no repite el despacho ya registrado. Verificar contrato Lua con dobles, compilación y recorrido real por separado. |
 | AC-09 | FR-15 | Capturar todas las secciones disponibles sin efectos de juego; conservar Unicode, posiciones desconocidas y datos incompletos explícitos. Bolsas/objetos/recetas compactos, transporte superior a 4 KiB sin truncar, contexto una vez en investigación y ausente de clasificación/extracción. Reintento conserva instantánea y petición nueva la actualiza; cancelación descarta respuestas obsoletas y falta de puente no bloquea la consulta. Verificar con dobles y compilación, distinguiendo APIs/modelo/cliente reales pendientes. |
 
-## Evidencias y pendientes
+## Evidencias y pendientes del asistente general (histórico)
 
 - **Visibilidad en el mundo y robot transparente (25-11-2026):** implementados el marcador permanente del addon, su lectura Android cada 500 ms y el robot de 40 dp sin fondo/marco. Sonda temporal Lua comprobó inicio oculto, entrada/reentrada, salida/logout y parentesco con `WorldFrame`. Los registros locales acreditan `AssistantBridgeLabTest` (1 prueba, 0 fallos/errores/omitidas) y el build del APK final; el asset empaquetado coincide con la fuente. Comandos, logs y SHA-256 en [tasks](tasks.md#evidencia-de-ejecución). La prueba JVM es una regresión del transporte, no de PixelCopy; no acredita la visibilidad ni el aspecto final en partida.
 - **Implementado (inspección estática):** fuentes enlazadas arriba, incluidas migración/RPC, handlers de auth/account/requests y lógica compartida. Reglas y alcance detallados en [plan, secciones de producto, acciones, UI, crédito y optimización](../../.agents/planning/wow-voice-assistant-plan.md).
