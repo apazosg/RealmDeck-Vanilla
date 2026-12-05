@@ -1,6 +1,6 @@
 # Entrada para agentes
 
-WoW Forever Mali es un launcher Android para el cliente Windows ARM64 de WoW Forever sobre Wine/Proton y DXVK, con perfiles Mali/PanVK y Adreno/Turnip, modo opcional Classic Forever y backend Vercel. El soporte de dispositivos es experimental: configuración implementada no significa juego verificado.
+Realmdeck (WoW Forever Mali) es un launcher Android para el cliente Windows ARM64 de WoW Forever sobre Wine/Proton y DXVK, con perfiles Mali/PanVK y Adreno/Turnip, modos opcionales Classic Forever y Forever Plus, backend Vercel y web pública en [realmdeck.fyi](https://realmdeck.fyi). El soporte de dispositivos es experimental: configuración implementada no significa juego verificado.
 
 ## Mapa y contexto mínimo
 
@@ -10,7 +10,8 @@ WoW Forever Mali es un launcher Android para el cliente Windows ARM64 de WoW For
 | `app/src/main/java/app/gamenative/ui/screen/xserver/`, `app/src/main/java/com/winlator/` | Sesión, contenedores, entrada y presentación; [componentes](docs/architecture/components.md) |
 | `app/src/main/cpp/`, `app/src/{main,modern}/jniLibs/` | Fuentes nativas y binarios empaquetados; [runtime](docs/architecture/runtime-native.md) |
 | `native/forever-patcher/` | Rust JNI/core y contrato Classic Forever; [instrucciones locales](native/forever-patcher/AGENTS.md) |
-| `services/backend/` | Addons, informes y retención de telemetría en Supabase; [instrucciones locales](services/backend/AGENTS.md) |
+| `services/backend/` | APIs de addons, asistente e informes, con Supabase; [instrucciones locales](services/backend/AGENTS.md) |
+| `services/backend/public/index.html` | Landing pública, descarga APK y Ko-fi; proyecto estático Vercel `realmdeck-website`, separado del backend; [spec 009](specs/009-public-website/spec.md) y [despliegue](docs/development/deployment.md#web-pública) |
 | `tools/` | Preparación de runtime, build JNI y sincronización ADB |
 | `app/src/test/`, `app/src/androidTest/` | Pruebas JVM e instrumentadas; [pruebas](docs/development/testing.md) |
 | `specs/` | [Catálogo, plantillas y procedimiento SDD](specs/README.md) |

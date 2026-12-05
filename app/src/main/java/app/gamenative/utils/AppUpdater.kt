@@ -16,7 +16,7 @@ import org.json.JSONObject
 import timber.log.Timber
 
 object AppUpdater {
-    private const val RELEASES_URL = "https://api.github.com/repos/apazosg/ClassicForever-android/releases/latest"
+    private const val RELEASES_URL = "https://api.github.com/repos/apazosg/Realmdeck-Android/releases/latest"
     private val checkHttp by lazy { Net.http.newBuilder().callTimeout(8, TimeUnit.SECONDS).build() }
 
     data class Release(

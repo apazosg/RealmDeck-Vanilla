@@ -10,9 +10,23 @@ Desde la raíz, configura JDK 17 y Android SDK 36 conforme a [puesta en marcha](
 ./gradlew assembleModernRelease
 ```
 
-Gradle declara la variante `modern` ARM64 en `app/build.gradle.kts`; el README anuncia `app/build/outputs/apk/modern/release/app-modern-release.apk` como salida esperada. **Pendiente:** verificar el artefacto en un build real. Para una compilación depurable existe `./gradlew assembleModernDebug`.
+Gradle declara la variante `modern` ARM64 en `app/build.gradle.kts`. **Primera compilación verificada (2 de diciembre de 2026):** `./gradlew assembleModernRelease` terminó `BUILD SUCCESSFUL` (55 tareas, 11 ejecutadas y 44 actualizadas). El APK inicial Gradle `app/build/outputs/apk/modern/release/app-modern-release.apk` medía 403.842.183 bytes, SHA-256 `d1e51fd84864c581fc49f738ac7c38dd9871abe53fe25fc87f8c16a4a4c2301a`; `aapt2` confirmó paquete `app.wowforever.mali`, versionCode 240, versionName 0.0.4, etiqueta `Realmdeck` y ausencia de `debuggable`. El asset público `Realmdeck-Android-0.0.4.apk` es una copia manual del artefacto, renombrada con Python `shutil`; no se cambió `outputFileName` de Gradle. No se instaló ni probó visualmente en un móvil.
 
-Tanto debug como release usan la firma `release` de `app/keystores/keystore.properties` si existe; contiene `storeFile`, `storePassword`, `keyAlias` y `keyPassword`. No publiques ese archivo ni sus valores. Si no existe, ambas variantes usan la clave debug: no es una firma de publicación estable ([configuración](../../app/build.gradle.kts#L91-L102)). APKs firmados con claves distintas no pueden actualizarse entre sí sin desinstalación, con pérdida de datos locales potencial. Revisa identidad de paquete, versión y firma del APK antes de distribuirlo.
+**Regeneración limpia del mismo 0.0.4 (2 de diciembre de 2026):** se eliminaron únicamente los intermediarios de merge/compress de assets de `modernRelease`, que conservaban dos Proton ya ausentes de las fuentes. `./gradlew --no-build-cache assembleModernRelease` terminó `BUILD SUCCESSFUL` (55 tareas, 4 ejecutadas). El APK resultante mide **183.435.791 bytes (174,94 MiB)**, SHA-256 `d2d7eb2269bb6abef2e0a141a8ec18178a8552808a75f668a0c6bc9ebd907c80`. Comparado con el original, solo faltan `assets/bundled_components/proton-11.0-90624-arm64ec.wcp` y `assets/bundled_components/proton-11.0-2-arm64ec-sdk28.wcp`; las 731 entradas restantes conservan su contenido. `apksigner verify` y `aapt2` confirmaron la misma firma, paquete, versión 0.0.4, versionCode 240 y ABI ARM64, sin `debuggable`. No se cambiaron fuentes ni se probó en un móvil.
+
+Para repetir esa regeneración desde la raíz cuando los WCP eliminados aún estén en los intermediarios de `modernRelease`, se limpiaron únicamente estos directorios antes de construir:
+
+```bash
+rm -rf app/build/intermediates/assets/modernRelease/mergeModernReleaseAssets/ \
+  app/build/intermediates/compressed_assets/modernRelease/compressModernReleaseAssets/
+./gradlew --no-build-cache assembleModernRelease
+```
+
+Tanto debug como release usan la firma `release` de `app/keystores/keystore.properties` si existe; contiene `storeFile`, `storePassword`, `keyAlias` y `keyPassword`. No publiques ese archivo ni sus valores. Si no existe, ambas variantes usan la clave debug: no es una firma de publicación estable ([configuración](../../app/build.gradle.kts#L91-L102)). APKs firmados con claves distintas no pueden actualizarse entre sí sin desinstalación, con pérdida de datos locales potencial. Revisa identidad de paquete, versión y firma del APK antes de distribuirlo. **Para 0.0.4:** al no existir ese archivo de propiedades se usó la clave debug existente. `apksigner verify` fue correcto y el certificado SHA-256 `2b082e8200e066e665f73e71f547f827d6674634298024cb0b823be22adb242b` coincidió con el APK público 0.0.3 comprobado; no se configuró ni se debe describir como firma release independiente.
+
+La publicación pública de APK se realiza en el repositorio separado [apazosg/Realmdeck-Android](https://github.com/apazosg/Realmdeck-Android), no desde este repositorio privado. **Verificado el 2 de diciembre de 2026:** se publicó el release regular `v0.0.4`, [Realmdeck 0.0.4](https://github.com/apazosg/Realmdeck-Android/releases/tag/v0.0.4), con el asset [Realmdeck-Android-0.0.4.apk](https://github.com/apazosg/Realmdeck-Android/releases/download/v0.0.4/Realmdeck-Android-0.0.4.apk). La API `latest` del repositorio Realmdeck y su alias histórico devolvieron 0.0.4 y el asset esperado; nombre, tamaño y digest SHA-256 coincidieron, y la descarga pública anónima respondió HTTP 206 a una petición Range. El tag apunta al repositorio público de documentación/releases, no al código fuente privado. Esto verifica publicación y descarga, no instalación ni funcionamiento en dispositivo.
+
+**Sustitución del asset verificada el mismo día:** se reemplazó el APK por el artefacto limpio de 174,94 MiB, sin crear 0.0.5. El nuevo asset tiene ID `824107032`; la API del release y `latest` devuelven su tamaño y digest correctos. Se conservaron el release ID `466807263`, el tag y su referencia, las notas, fecha de publicación, nombre y enlace de descarga. La descarga anónima completa devolvió HTTP 200 y SHA-256 idéntico al APK limpio. Al mantenerse la versión, las instalaciones que ya tengan 0.0.4 no recibirán un aviso de actualización nuevo.
 
 ## Backend en Vercel
 
@@ -68,10 +82,24 @@ El proyecto Supabase global `pelele` está conectado a Resend por SMTP: `smtp.re
 
 Las plantillas de confirmación y magic link usan el asunto «Código de acceso» y el marcador `{{ .Token }}`. Auth y estas plantillas son comunes a todo el proyecto Supabase. No se modificaron la longitud (8) ni la expiración (3600 s) del código, los límites de envío ni otros flags de Auth. No se enviaron correos reales.
 
+## Web pública
+
+La landing pública está en **https://realmdeck.fyi**. Su fuente es `services/backend/public/index.html` y su alcance se especifica en [spec 009](../../specs/009-public-website/spec.md). Para previsualizarla localmente: `python3 -m http.server 4180 --bind 127.0.0.1 --directory services/backend/public` desde la raíz.
+
+La publicación usa el proyecto estático **`realmdeck-website`** del equipo Vercel `pelele`, separado de `wow-forever-mali-backend`. Se copia únicamente el HTML a `/tmp/opencode/realmdeck-website/` y se ejecuta Vercel CLI desde ese staging, con `deploy --prod --project realmdeck-website --scope team_M2INh0gFsnaiDqpfqVOHqz97 --yes`. Para actualizar la web debe copiarse otra vez el HTML antes del deploy; no se despliega `services/backend/` ni se incluyen sus archivos de entorno. Alias público alternativo: https://realmdeck-website.vercel.app.
+
+**Publicación inicial verificada el 2 de diciembre de 2026:** despliegue `dpl_H4MSiP6Ch1oHmwfB4eY8cKBAVyPJ` en estado `READY`, dominio confirmado por Vercel como `configured-correctly`, acceso HTTPS anónimo HTTP 200 y certificado válido (`Verify return code: 0`). El HTML de esa publicación coincidió con el local, SHA-256 `c15c5fe34b0e4dd965ece739064a711f8583eb14aeb5d5140568e23080eb7a5c`; incluía la descarga 0.0.4 y el disclaimer independiente/no oficial, sin las menciones excluidas. La URL inmutable específica del deployment exige autenticación Vercel; los dos dominios públicos anteriores no.
+
+**Actualización del mismo día:** se añadió «Support on Ko-fi» junto a la descarga, con destino `https://ko-fi.com/realmdeck`. Despliegue `dpl_8XSbdMKTUTrFJyXww8NDWF4UDiET`, `READY`; HTTPS anónimo HTTP 200 y HTML idéntico al local, SHA-256 `01396d1125b4d6dde6fd978477475ebbc01f727b94b89022c7a9556eab21d61f`. Chromium/CDP contra el dominio público a 390×844 y 1440×1000 confirmó enlace visible, URL correcta y ausencia de desbordamiento horizontal.
+
+**Ajuste tras sustituir el APK:** se cambió únicamente el tamaño mostrado, de ~385 a ~175 MiB. Despliegue `dpl_7p4fCKS5BD9BKR6TYN2a9S5M9hhy`, `READY`; HTTPS anónimo HTTP 200 y HTML idéntico al local, SHA-256 `9d926b7fa3323d853f2f6587bb77746be74da37bdbaa3a6b29e22bfbe0be39a8`. Los enlaces de descarga 0.0.4 y Ko-fi permanecen intactos; no se desplegó el backend.
+
+En Porkbun se sustituyó únicamente el ALIAS de parking del dominio raíz por los registros A recomendados por Vercel, `216.198.79.1` y `64.29.17.1`, TTL 600. La comparación de las capturas `/tmp/opencode/realmdeck-dns-before.json` y `realmdeck-dns-after.json` confirma que NS, wildcard y registros de correo permanecieron idénticos. No se añadió `www`, no se desplegaron las API y no se cambió la configuración del backend.
+
 ## Sincronización de datos con dispositivo
 
 `tools/sync_wow_to_device.sh` no es un paso de publicación de APK. Inspección estática de sus líneas 25–50 muestra que sincroniza el contenido de `Data/` vía ADB y **elimina del dispositivo los archivos de `Data/` que no existen en el origen**; luego copia `.build.info`, `.flavor.info` y, según versión/`FORCE_EXE`, el ejecutable ARM64. `WOW_SRC` y `WOW_DST` cambian las rutas. No se ejecutó. Verifica origen, dispositivo seleccionado y destino antes de usarlo: una ruta equivocada puede eliminar datos del juego del dispositivo.
 
 ## Evidencia
 
-**Verificado:** backend de telemetría en producción y compilación `modernDebug` de prueba con la misma firma que el APK de prueba anterior. **Pendiente:** prueba de ese APK en un móvil y publicación de una versión Android de entrega.
+**Verificado:** backend de telemetría en producción, compilación y publicación del APK Android 0.0.4 y web pública por HTTPS (evidencia arriba). **Pendiente:** prueba del APK 0.0.4 en un móvil y comprobación de voz de extremo a extremo.

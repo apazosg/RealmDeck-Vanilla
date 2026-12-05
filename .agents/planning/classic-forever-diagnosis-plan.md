@@ -6,7 +6,7 @@ date: 2026-11-07
 
 ## Carácter histórico
 
-Este plan conserva sus fechas, metadatos y resultados de noviembre de 2026, incluido el estado original `in_progress`; no constituye instrucciones vigentes ni autorización para ejecutar sus propuestas. Sus referencias al envío manual como requisito y a la ausencia de staging/escaneo automático corresponden a aquella revisión. El flujo actual prepara `login.txt` también para Classic Forever e inicia el scan al arrancar la sesión; véanse la [spec 003](../../specs/003-login-classic-forever/spec.md) y el [README](../../README.md#controls-and-signing-in). El control manual es una alternativa, no un requisito de arranque. Esta delimitación no cambia ni da por completadas las pruebas históricas del plan.
+Este plan conserva sus fechas, metadatos y resultados de noviembre de 2026, incluido el estado original `in_progress`; no constituye instrucciones vigentes ni autorización para ejecutar sus propuestas. Sus referencias al envío manual como requisito y a la ausencia de staging/escaneo automático corresponden a aquella revisión. El flujo actual prepara `login.txt` también para Classic Forever y activa el scan al detectar visualmente el login, no al arrancar la sesión; véanse la [spec 003](../../specs/003-login-classic-forever/spec.md) y el [README](../../README.md#controls-and-signing-in). El control manual envía las credenciales guardadas, pero no dispara el scan. Esta delimitación no cambia ni da por completadas las pruebas históricas del plan.
 
 ## Summary
 

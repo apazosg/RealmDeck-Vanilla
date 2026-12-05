@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10110f">
+  <meta name="description" content="Realmdeck is an independent Android ARM64 project for playing WoW Forever. Work in progress; device compatibility varies.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M20 2 38 12v16L20 38 2 28V12z' fill='%2310110f' stroke='%23e2bb70'/%3E%3Cpath d='M20 10v20m-7-16 14 8m0-8-14 8' fill='none' stroke='%23e2bb70'/%3E%3C/svg%3E">
+  <title>Realmdeck — WoW Forever on Android</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f3f0e8;
+      --muted: #a7a69d;
+      --dim: #77786f;
+      --gold: #e2bb70;
+      --line: rgba(232, 224, 204, .14);
+      --panel: #171815;
+      --page: #10110f;
+      --serif: Georgia, "Times New Roman", serif;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--page);
+      color: var(--ink);
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; background: var(--page); }
+    a { color: inherit; }
+    .wrap { width: min(1120px, calc(100% - 64px)); margin-inline: auto; }
+    .topbar { height: 82px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
+    .brand { display: inline-flex; align-items: center; gap: 12px; text-decoration: none; font-size: 15px; font-weight: 700; letter-spacing: .045em; }
+    .brand-mark { width: 31px; height: 31px; display: grid; place-items: center; color: var(--gold); border: 1px solid rgba(226,187,112,.5); transform: rotate(45deg); }
+    .brand-mark svg { transform: rotate(-45deg); }
+    .nav { display: flex; align-items: center; gap: 30px; color: #c2c0b7; font-size: 13px; }
+    .nav a { text-decoration: none; transition: color .18s ease; }
+    .nav a:hover, .text-link:hover { color: var(--gold); }
+    .nav .nav-download { color: var(--gold); }
+    .hero { display: grid; grid-template-columns: 1.02fr .98fr; align-items: center; gap: 54px; min-height: 590px; padding-block: 76px 83px; }
+    .eyebrow { display: flex; align-items: center; gap: 10px; color: var(--gold); text-transform: uppercase; letter-spacing: .18em; font-size: 10px; font-weight: 700; }
+    .eyebrow::before { content: ""; width: 24px; height: 1px; background: var(--gold); }
+    h1 { margin: 22px 0 20px; font: 400 clamp(50px, 6.2vw, 78px)/.98 var(--serif); letter-spacing: -.055em; }
+    h1 span { color: var(--gold); font-style: italic; }
+    .lead { max-width: 490px; margin: 0; color: #b8b7ae; font-size: 16px; line-height: 1.75; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 21px; margin-top: 31px; }
+    .button { min-height: 50px; display: inline-flex; align-items: center; justify-content: center; gap: 11px; padding: 0 19px; background: var(--gold); color: #17150f; text-decoration: none; font-size: 13px; font-weight: 750; border: 1px solid var(--gold); transition: background .18s ease, transform .18s ease; }
+    .button:hover { background: #f0cd89; transform: translateY(-2px); }
+    .text-link { color: #d3d0c7; text-decoration: none; font-size: 13px; transition: color .18s ease; }
+    .release-note { margin: 13px 0 0; color: var(--dim); font-size: 11px; letter-spacing: .025em; }
+    .release-note a { color: #aaa99f; text-underline-offset: 3px; }
+    .art { position: relative; min-height: 390px; display: grid; place-items: center; isolation: isolate; }
+    .art::before { content: ""; position: absolute; width: min(390px, 90%); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, rgba(174,130,54,.17), rgba(174,130,54,.04) 48%, transparent 70%); z-index: -2; }
+    .art::after { content: ""; position: absolute; inset: 5% 0; z-index: -1; opacity: .31; background-image: linear-gradient(rgba(230,220,195,.08) 1px, transparent 1px), linear-gradient(90deg, rgba(230,220,195,.08) 1px, transparent 1px); background-size: 40px 40px; mask-image: radial-gradient(ellipse, black, transparent 73%); }
+    .orbit { position: absolute; width: 350px; max-width: 85%; aspect-ratio: 1; border: 1px solid rgba(226,187,112,.24); border-radius: 50%; transform: rotate(-24deg) scaleY(.42); }
+    .orbit::before, .orbit::after { content: ""; position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 18px 5px rgba(226,187,112,.22); }
+    .orbit::before { top: 10%; left: 18%; } .orbit::after { right: 12%; bottom: 20%; width: 4px; height: 4px; }
+    .sigil { position: absolute; width: 235px; height: 270px; display: grid; place-items: center; opacity: .88; }
+    .sigil svg { width: 100%; height: 100%; overflow: visible; }
+    .app-card { position: absolute; right: 0; bottom: 23px; width: 205px; padding: 15px; background: rgba(23,24,21,.94); border: 1px solid rgba(226,187,112,.33); box-shadow: 0 18px 55px rgba(0,0,0,.4); }
+    .card-label { color: var(--dim); text-transform: uppercase; letter-spacing: .14em; font-size: 8px; }
+    .card-title { margin-top: 8px; font: 19px var(--serif); }
+    .card-rule { height: 1px; margin: 12px 0; background: var(--line); }
+    .card-meta { display: flex; justify-content: space-between; color: #a7a69d; font-size: 9px; }
+    .card-meta b { color: var(--gold); font-weight: 600; }
+    .status { position: absolute; top: 45px; left: 6px; display: flex; align-items: center; gap: 8px; color: #cbc9bf; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
+    .status i { width: 6px; height: 6px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 12px var(--gold); }
+    .section { border-top: 1px solid var(--line); padding-block: 65px 72px; }
+    .section-head { display: flex; justify-content: space-between; align-items: end; gap: 30px; margin-bottom: 31px; }
+    h2 { margin: 9px 0 0; font: 400 clamp(30px, 4vw, 42px)/1.1 var(--serif); letter-spacing: -.03em; }
+    .section-intro { max-width: 360px; margin: 0 0 3px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+    .features { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); }
+    .feature { min-height: 170px; padding: 22px 20px; border-right: 1px solid var(--line); }
+    .feature:last-child { border-right: 0; }
+    .feature-icon { height: 25px; color: var(--gold); }
+    .feature h3 { margin: 18px 0 8px; font-size: 14px; font-weight: 650; }
+    .feature p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.65; }
+    .details { display: grid; grid-template-columns: 1fr 1fr; gap: 70px; border-top: 1px solid var(--line); padding-block: 61px 67px; }
+    .detail h2 { margin-bottom: 20px; font-size: 34px; }
+    .steps { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+    .steps li { position: relative; display: grid; grid-template-columns: 30px 1fr; gap: 12px; padding: 13px 0; border-top: 1px solid var(--line); counter-increment: step; color: #dedbd2; font-size: 13px; line-height: 1.55; }
+    .steps li::before { content: "0" counter(step); color: var(--gold); font-size: 10px; letter-spacing: .08em; padding-top: 3px; }
+    .steps a { text-underline-offset: 3px; }
+    .requirements { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+    .requirements li { display: flex; justify-content: space-between; gap: 18px; padding: 14px 0; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+    .requirements b { color: #e4e0d6; text-align: right; font-weight: 550; }
+    .caveat { margin: 16px 0 0; color: var(--dim); font-size: 11px; line-height: 1.65; }
+    .footer { border-top: 1px solid var(--line); padding-block: 25px 31px; display: flex; align-items: center; justify-content: space-between; gap: 20px; color: var(--dim); font-size: 10px; line-height: 1.6; }
+    .footer p { max-width: 650px; margin: 0; }
+    .footer .disclaimer { margin-top: 12px; color: var(--muted); font-size: 12px; }
+    .footer-links { display: flex; gap: 19px; white-space: nowrap; }
+    .footer a { color: #c7c4ba; text-underline-offset: 3px; }
+    @media (max-width: 760px) {
+      .wrap { width: min(100% - 40px, 560px); }
+      .topbar { height: 70px; }
+      .nav { gap: 17px; font-size: 11px; }
+      .nav a:first-child { display: none; }
+      .hero { grid-template-columns: 1fr; gap: 4px; min-height: auto; padding-block: 68px 48px; }
+      h1 { font-size: clamp(54px, 13vw, 72px); }
+      .lead { font-size: 14px; }
+      .art { min-height: 320px; margin-top: 6px; }
+      .sigil { width: 195px; height: 225px; }
+      .app-card { right: 2px; bottom: 10px; width: 180px; }
+      .status { top: 25px; left: 0; }
+      .section { padding-block: 48px 52px; }
+      .section-head { display: block; margin-bottom: 23px; }
+      .section-intro { margin-top: 14px; }
+      .features { grid-template-columns: repeat(2, 1fr); }
+      .feature { min-height: 155px; padding: 19px 16px; }
+      .feature:nth-child(2) { border-right: 0; }
+      .feature:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+      .details { grid-template-columns: 1fr; gap: 44px; padding-block: 48px; }
+      .detail h2 { font-size: 31px; }
+      .footer { align-items: flex-start; flex-direction: column; }
+    }
+    @media (max-width: 390px) {
+      .wrap { width: calc(100% - 32px); }
+      .brand { gap: 9px; font-size: 13px; }
+      .nav { gap: 12px; font-size: 10px; }
+      .actions { gap: 16px; }
+      .button { padding-inline: 14px; font-size: 12px; }
+      .requirements li { font-size: 11px; }
+      .footer-links { gap: 14px; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
+  </style>
+</head>
+<body>
+  <header class="topbar wrap">
+    <a class="brand" href="#home" aria-label="Realmdeck home">
+      <span class="brand-mark" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M12 2.8 20 7v10l-8 4.2L4 17V7l8-4.2Z" stroke="currentColor" stroke-width="1.3"/><path d="M12 7v10m-4.5-7.5 9 5m0-5-9 5" stroke="currentColor" stroke-width="1.1"/></svg></span>
+      <span>REALMDECK</span>
+    </a>
+    <nav class="nav" aria-label="Main navigation">
+      <a href="#features">The project</a>
+      <a href="https://github.com/apazosg/Realmdeck-Android">GitHub</a>
+      <a class="nav-download" href="https://github.com/apazosg/Realmdeck-Android/releases/download/v0.0.4/Realmdeck-Android-0.0.4.apk">Download APK <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main id="home">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div>
+        <div class="eyebrow">A personal Android project</div>
+        <h1 id="hero-title">A world<br>in your <span>hands.</span></h1>
+        <p class="lead">Realmdeck is an independent Android ARM64 app exploring a new way to play WoW Forever on mobile. Made for the adventure—and very much a work in progress.</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/apazosg/Realmdeck-Android/releases/download/v0.0.4/Realmdeck-Android-0.0.4.apk" aria-label="Download Realmdeck version 0.0.4 APK">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v3h16v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Download Realmdeck 0.0.4
+          </a>
+          <a class="text-link" href="https://github.com/apazosg/Realmdeck-Android">Read the project README <span aria-hidden="true">↗</span></a>
+          <a class="text-link" href="https://ko-fi.com/realmdeck">Support on Ko-fi <span aria-hidden="true">↗</span></a>
+        </div>
+        <p class="release-note">Latest release · December 2, 2026 · APK ~175 MiB · <a href="https://github.com/apazosg/Realmdeck-Android/releases/tag/v0.0.4">Release notes</a></p>
+      </div>
+      <div class="art" aria-hidden="true">
+        <div class="orbit"></div>
+        <div class="status"><i></i> Built for the journey</div>
+        <div class="sigil"><svg viewBox="0 0 240 280" fill="none"><path d="M120 12 211 64v105l-91 99-91-99V64L120 12Z" stroke="#d5ad61" stroke-opacity=".67" stroke-width="1.2"/><path d="m120 34 71 41v83l-71 77-71-77V75l71-41Z" stroke="#d5ad61" stroke-opacity=".3"/><circle cx="120" cy="137" r="53" stroke="#d5ad61" stroke-opacity=".55"/><path d="m120 75 13 43 43 19-43 18-13 44-13-44-43-18 43-19 13-43Z" stroke="#f1d08d" stroke-width="1.6"/><path d="M120 12v63m91-11-48 38m48 67-46-24m-45 123v-70m-91-29 46-24M29 64l48 38" stroke="#d5ad61" stroke-opacity=".45"/></svg></div>
+        <div class="app-card">
+          <div class="card-label">A different kind of quest</div>
+          <div class="card-title">Your world, on the go.</div>
+          <div class="card-rule"></div>
+          <div class="card-meta"><span>ANDROID · ARM64</span><b>IN PROGRESS</b></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <div class="section-head">
+          <div><div class="eyebrow">What it brings together</div><h2>Built around the way you play.</h2></div>
+          <p class="section-intro">A growing launcher experience, tuned for the variety of Android hardware and the people who play on it.</p>
+        </div>
+        <div class="features">
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M5 5h14v14H5zM9 9h6v6H9zM2 9h3m14 0h3M2 15h3m14 0h3M9 2v3m6-3v3m-6 14v3m6-3v3" stroke="currentColor" stroke-width="1.3"/></svg></div><h3>Graphics profiles</h3><p>Mali/PanVK and Adreno/Turnip paths for different graphics hardware.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M7 9h10a4 4 0 0 1 3.8 5.2l-.8 2.6a2 2 0 0 1-3.2 1l-2.1-1.6H9.3l-2.1 1.6a2 2 0 0 1-3.2-1l-.8-2.6A4 4 0 0 1 7 9Z" stroke="currentColor" stroke-width="1.3"/><path d="M8 11v4m-2-2h4m6-1h.01M18 14h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div><h3>Controller friendly</h3><p>Play with a connected gamepad, with controls designed for mobile.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M4 4h16v16H4zM8 8h8v8H8zM2 8h2m16 0h2M2 16h2m16 0h2" stroke="currentColor" stroke-width="1.3"/></svg></div><h3>Addons</h3><p>Discover and manage supported addons from your launcher.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M12 3v3m0 12v3M3 12h3m12 0h3m-2.6-6.4-2.1 2.1m-8.6 8.6-2.1 2.1m0-12.8 2.1 2.1m8.6 8.6 2.1 2.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.3"/></svg></div><h3>Optional AI assistant</h3><p>An experimental extra with its own separate account and credits.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="details wrap" id="getting-started">
+      <div class="detail">
+        <div class="eyebrow">Your first steps</div><h2>Ready to explore?</h2>
+        <ol class="steps">
+          <li><span>Download and install the <a href="https://github.com/apazosg/Realmdeck-Android/releases/download/v0.0.4/Realmdeck-Android-0.0.4.apk">Realmdeck APK</a>.</span></li>
+          <li><span>Install the game files you are entitled to use, then let Realmdeck set things up.</span></li>
+          <li><span>Choose your account and enter the game. The <a href="https://github.com/apazosg/Realmdeck-Android">project README</a> has the full setup guide.</span></li>
+        </ol>
+      </div>
+      <div class="detail" id="requirements">
+        <div class="eyebrow">Before you begin</div><h2>Know your setup.</h2>
+        <ul class="requirements">
+          <li><span>Android</span><b>Android 10 or later</b></li>
+          <li><span>Device architecture</span><b>ARM64</b></li>
+          <li><span>Storage</span><b>About 60 GB + 4 GB</b></li>
+          <li><span>Graphics</span><b>Compatible GPU required</b></li>
+        </ul>
+        <p class="caveat">The game needs roughly 60 GB; allow another 4 GB for the runtime. Compatibility and performance vary by device. Mali support is experimental, and Android 10+ alone does not guarantee compatibility. Realmdeck does not include game files.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer wrap">
+    <div>
+      <p>Realmdeck is an independent personal project. It began as a way for my wife and me to play WoW Forever on Android. It is a work in progress, not a polished product or universal device support.</p>
+      <p class="disclaimer"><strong>Independent, unofficial project.</strong> Realmdeck is not affiliated with, endorsed by, sponsored by, or supported by Blizzard Entertainment. World of Warcraft and Blizzard Entertainment are trademarks or registered trademarks of Blizzard Entertainment, Inc.</p>
+    </div>
+    <div class="footer-links"><a href="https://github.com/apazosg/Realmdeck-Android">GitHub</a><a href="https://github.com/apazosg/Realmdeck-Android/releases">Releases</a><a href="#home">Back to top ↑</a></div>
+  </footer>
+</body>
+</html>

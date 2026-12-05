@@ -32,6 +32,12 @@ local function publishWorldState(inWorld)
   end
 end
 
+local worldState, worldStateElapsed, worldStateHeartbeatElapsed = nil, 0, 0
+local function currentWorldState()
+  return UnitExists and UnitExists("player") == true
+    and UnitIsConnected and UnitIsConnected("player") == true
+end
+
 -- Read-only, short-lived pixels. No chat logs, saved variables or calls to send chat.
 local width, height = 72, 24
 local relay = CreateFrame("Frame", nil, UIParent)
@@ -209,6 +215,45 @@ if SetOverrideBindingClick then
   SetOverrideBindingClick(marker, true, "CTRL-F10", "WoWForeverAssistantChatWorldSnapshotButton")
 end
 
+local closeAfterNextChatEnter = false
+local closeRequest = 0
+local function hookChatEditBox(editBox)
+  if not editBox or editBox.assistantCloseHooked or not editBox.HookScript then return end
+  editBox.assistantCloseHooked = true
+  editBox:HookScript("OnEnterPressed", function(self)
+    if not closeAfterNextChatEnter then return end
+    closeAfterNextChatEnter = false
+    C_Timer.After(0, function()
+      if not self:HasFocus() then return end
+      local deactivate = ChatEdit_DeactivateChat or (ChatFrameUtil and ChatFrameUtil.DeactivateChat)
+      if deactivate then deactivate(self) end
+    end)
+  end)
+end
+
+for _, chatFrameName in pairs(CHAT_FRAMES or {}) do
+  local chatFrame = _G[chatFrameName]
+  hookChatEditBox(chatFrame and chatFrame.editBox)
+end
+hookChatEditBox(DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.editBox)
+hookChatEditBox(ChatFrame1 and ChatFrame1.editBox)
+hookChatEditBox(ChatFrame1EditBox)
+hookChatEditBox(ChatFrame1Editbox)
+
+local closeChatButton = CreateFrame("Button", "WoWForeverAssistantChatWorldCloseButton", UIParent, "SecureActionButtonTemplate")
+closeChatButton:RegisterForClicks("AnyDown")
+closeChatButton:SetScript("OnClick", function()
+  closeRequest = closeRequest + 1
+  local request = closeRequest
+  closeAfterNextChatEnter = true
+  C_Timer.After(2, function()
+    if closeRequest == request then closeAfterNextChatEnter = false end
+  end)
+end)
+if SetOverrideBindingClick then
+  SetOverrideBindingClick(marker, true, "CTRL-F11", "WoWForeverAssistantChatWorldCloseButton")
+end
+
 local function resize()
   if #pixels ~= 0 then resizeRelay() end
   local width, height = parent:GetWidth(), parent:GetHeight()
@@ -242,8 +287,38 @@ marker:RegisterEvent("WHO_LIST_UPDATE")
 marker:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 marker:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 marker:RegisterEvent("CHAT_MSG_WHISPER")
+local worldStatePoller = CreateFrame("Frame", nil, UIParent)
+worldStatePoller:SetScript("OnUpdate", function(_, elapsed)
+  worldStateElapsed = worldStateElapsed + elapsed
+  if worldStateElapsed < 1 then return end
+  worldStateElapsed = 0
+  local inWorld = currentWorldState()
+  if inWorld ~= worldState then
+    worldState = inWorld
+    worldStateHeartbeatElapsed = 0
+    publishWorldState(inWorld)
+  elseif inWorld then
+    worldStateHeartbeatElapsed = worldStateHeartbeatElapsed + 1
+    if worldStateHeartbeatElapsed >= 5 then
+      -- Reconcile missed world-entry events and renew Android's expiring state.
+      worldStateHeartbeatElapsed = 0
+      publishWorldState(true)
+    end
+  end
+  if inWorld and not marker:IsShown() then
+    resize()
+    updateGeneral()
+    marker:Show()
+  elseif not inWorld and marker:IsShown() then
+    marker:Hide()
+    relay:Hide()
+    pending = {}
+    recentWhispers, nameplates = {}, {}
+  end
+end)
 marker:SetScript("OnEvent", function(self, event, ...)
   if event == "PLAYER_LEAVING_WORLD" then
+    worldState = false
     publishWorldState(false)
     self:Hide()
     relay:Hide()
@@ -276,6 +351,11 @@ marker:SetScript("OnEvent", function(self, event, ...)
     if self:IsShown() then rememberWhisperSender(...) end
   else
     resize()
-    if event == "PLAYER_ENTERING_WORLD" then publishWorldState(true); updateGeneral(); self:Show() end
+    if event == "PLAYER_ENTERING_WORLD" then
+      worldState = true
+      publishWorldState(true)
+      updateGeneral()
+      self:Show()
+    end
   end
 end)

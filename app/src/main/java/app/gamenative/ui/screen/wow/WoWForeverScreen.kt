@@ -672,6 +672,9 @@ fun WoWForeverScreen(
                 val compact = maxHeight < 560.dp || maxWidth < 760.dp
                 val mainPanelWidth = (maxWidth * if (compact) 0.52f else 0.58f).coerceAtMost(if (compact) 390.dp else 480.dp)
                 val quickPanelWidth = (maxWidth * 0.25f).coerceAtMost(if (compact) 190.dp else 210.dp)
+                val playersSuffix = if (serverMode == BattleNetSignIn.ServerMode.FOREVER_PLUS) {
+                    " · ${stringResource(R.string.cf_launcher_forever_plus_players_online, foreverPlusPlayers?.toString() ?: "—")}"
+                } else ""
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Bottom) {
                     if (compact) {
                         Column(Modifier.width(mainPanelWidth), verticalArrangement = Arrangement.Center) {
@@ -692,13 +695,7 @@ fun WoWForeverScreen(
                                     }
                                 }
                                 Row(Modifier.weight(1f).fillMaxHeight().border(1.dp, goldLine, RoundedCornerShape(4.dp)).background(panel).then(if (classicForever) Modifier.clickable { refreshClassicStatus() } else Modifier).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                         Text(statusLabel, color = if (fresh && classicStatus?.feed?.let { it.login == true && it.world == true } == true) Color(0xFF85D54A) else Color(0xFFE4D5B8), fontSize = 10.sp, maxLines = 1)
-                                         if (serverMode == BattleNetSignIn.ServerMode.FOREVER_PLUS) Text(
-                                             stringResource(R.string.cf_launcher_forever_plus_players_online, foreverPlusPlayers?.toString() ?: "—"),
-                                             color = Color(0xFFE4D5B8), fontSize = 9.sp, maxLines = 1,
-                                         )
-                                    }
+                                    Text(statusLabel, Modifier.weight(1f), color = if (fresh && classicStatus?.feed?.let { it.login == true && it.world == true } == true) Color(0xFF85D54A) else Color(0xFFE4D5B8), fontSize = 10.sp, maxLines = 1)
                                     if (classicForever) Text(if (isRefreshingClassicStatus) "…" else "↻", color = WowGold, fontSize = 14.sp)
                                 }
                                 Row(Modifier.weight(1f).fillMaxHeight().border(1.dp, goldLine, RoundedCornerShape(4.dp)).background(panel).clickable { showLoginDialog = true }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -736,8 +733,8 @@ fun WoWForeverScreen(
                                         Text(stringResource(R.string.cf_launcher_app_update_available, update.version) + " · " + stringResource(R.string.cf_launcher_app_update_whats_new), color = WowGold, fontSize = 10.sp)
                                     }
                                 }
-                                Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(stringResource(R.string.cf_launcher_server, serverMode.label), Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp, maxLines = 1)
+                                Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(stringResource(R.string.cf_launcher_server, serverMode.label) + playersSuffix, Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp, lineHeight = 14.sp)
                                 }
                             }
                             if (isUpdating) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = WowGold)
@@ -774,13 +771,7 @@ fun WoWForeverScreen(
                                 feed.login == false || feed.world == false -> context.getString(R.string.cf_launcher_offline)
                                 else -> context.getString(R.string.cf_launcher_unconfirmed)
                             }
-                            Column(Modifier.weight(1f)) {
-                                Text("●  $status", color = if (classicForever && feed?.let { it.login == true && it.world == true } == true) Color(0xFF85D54A) else Color(0xFFE4D5B8), fontSize = 11.sp, maxLines = 1)
-                                if (serverMode == BattleNetSignIn.ServerMode.FOREVER_PLUS) Text(
-                                    stringResource(R.string.cf_launcher_forever_plus_players_online, foreverPlusPlayers?.toString() ?: "—"),
-                                    color = Color(0xFFE4D5B8), fontSize = 10.sp, maxLines = 1,
-                                )
-                            }
+                            Text("●  $status", Modifier.weight(1f), color = if (classicForever && feed?.let { it.login == true && it.world == true } == true) Color(0xFF85D54A) else Color(0xFFE4D5B8), fontSize = 11.sp, maxLines = 1)
                             if (classicForever) Text(stringResource(if (isRefreshingClassicStatus) R.string.cf_launcher_checking else R.string.cf_launcher_check_status), color = WowGold, fontSize = 10.sp)
                         }
                         Spacer(Modifier.height(8.dp))
@@ -809,7 +800,7 @@ fun WoWForeverScreen(
                         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                             if (!isUpdating && !isLaunching) downgradeResult?.let { Text(it, color = WowGold, fontSize = 11.sp, lineHeight = 15.sp) }
                             if (classicForever) ClassicForeverBuildNotices(classicLocalBuild, availableGameUpdate?.remoteVersion, classicStatus, statusClock)
-                            Text(stringResource(R.string.cf_launcher_selected, serverMode.label), color = Color(0xFFE9DCC6), fontSize = 10.sp)
+                            Text(stringResource(R.string.cf_launcher_selected, serverMode.label) + playersSuffix, color = Color(0xFFE9DCC6), fontSize = 10.sp, lineHeight = 14.sp)
                             if (isUpdating) Text(updateStatusText, color = WowGold, fontSize = 11.sp)
                             errorMessage?.let { Text(it, color = WowError, fontSize = 11.sp) }
                         }
@@ -1843,6 +1834,14 @@ private object ForeverPatchWorker {
             var loginVisible = false
             var attempt = 0
             while (isActive && active === session && !session.cancelled.get()) {
+                // A fresh in-world signal rules out the login form. Avoid GPU readback during play.
+                if (app.gamenative.ui.screen.wow.assistant.AssistantWorldState.values.value) {
+                    if (loginVisible) ClassicForeverReconnect.onLoginScreenLeft(session.debugId, attempt)
+                    loginVisible = false
+                    previous = null
+                    delay(250L)
+                    continue
+                }
                 val observation = if (PluviaApp.isActivityInForeground) ClassicForeverLoginForm.inspectState() else null
                 if (!isActive || active !== session || session.cancelled.get()) break
                 if (observation != null) {

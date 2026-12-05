@@ -18,8 +18,9 @@ El código y configuración son la fuente principal de lo implementado; una peti
 | [004](004-input-controls/spec.md) | Teclado/IME, táctil, gamepad y controles de sesión | `XServerScreen`, `IMEInputReceiver`, `PhysicalControllerHandler`; tests de controles |
 | [005](005-addons/spec.md) | Inventario e instalación local, CurseForge y WowUp | `ForeverAddons`, `ForeverAddonsService`, `services/backend/src/addons.ts`; `addons-search.test.mjs` cubre solo búsqueda backend |
 | [006](006-diagnostics-performance/spec.md) | Captura, colas, envío, consulta y retención de informes | `Diagnostics`, handlers de reportes/purge, `lib/performance.ts`; sin suite específica de diagnósticos/performance |
-| [007](007-apk-update/spec.md) | Comprobación y descarga de APK mediante releases | `AppUpdater`, callbacks del launcher; `AppUpdaterTest` |
+| [007](007-apk-update/spec.md) | Comprobación y descarga de APK mediante releases | `AppUpdater`, callbacks del launcher; release 0.0.4 y asset corregido verificados; instalación Android pendiente; `AppUpdaterTest` |
 | [008](008-ai-assistant/spec.md) | Chat de voz en WoW: agente con contexto social, búsquedas de jugadores, cuenta y saldo; sin lectura entrante | `wow/assistant`, `services/backend/src/assistant.ts`; compilación y sondas locales, validación en juego y despliegue pendientes |
+| [009](009-public-website/spec.md) | Web pública Realmdeck | Landing estática publicada en `realmdeck.fyi`, proyecto Vercel separado y HTTPS verificado |
 
 Las specs enlazan fuentes y pruebas concretas. El mapa transversal está en [arquitectura](../docs/architecture/overview.md), [datos](../docs/architecture/data-model.md), [integraciones](../docs/architecture/integrations.md) y [reglas observadas](../docs/domain/business-rules.md).
 

@@ -26,14 +26,14 @@
     <string name="cf_launcher_launch_without_update">LAUNCH WITHOUT UPDATING</string>
     <string name="cf_launcher_server">Server: %1$s</string>
     <string name="cf_launcher_world_of_warcraft">WORLD OF WARCRAFT</string>
-    <string name="cf_launcher_return_azeroth">Return to Azeroth with Classic Forever.</string>
+    <string name="cf_launcher_return_azeroth">Return to Azeroth with Realmdeck.</string>
     <string name="cf_launcher_checking">Checking…</string>
     <string name="cf_launcher_check_status">Check status ↻</string>
     <string name="cf_launcher_account_server">%1$s account</string>
     <string name="cf_launcher_update_access">Update login</string>
     <string name="cf_launcher_setup_access">Set up login</string>
     <string name="cf_launcher_selected">Selected: %1$s</string>
-    <string name="cf_launcher_app_version">Classic Forever   |   App %1$s</string>
+    <string name="cf_launcher_app_version">Realmdeck   |   App %1$s</string>
     <string name="cf_launcher_server_title">Server</string>
     <string name="cf_launcher_classic_forever">Classic Forever</string>
     <string name="cf_launcher_official">Official</string>

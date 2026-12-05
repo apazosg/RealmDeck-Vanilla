@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.SurfaceView
 import androidx.compose.runtime.Composable
@@ -33,12 +34,36 @@ internal suspend fun assistantGeneralChannel(xServer: XServer): Int? = Assistant
 internal fun resetAssistantWorldState() = AssistantWorldState.reset()
 internal fun updateAssistantWorldState(inWorld: Boolean) = AssistantWorldState.update(inWorld)
 
-private object AssistantWorldState {
+internal object AssistantWorldState {
     private val mutableValues = MutableStateFlow(false)
     val values = mutableValues.asStateFlow()
+    private val handler = Handler(Looper.getMainLooper())
+    private var lastUpdateMs = 0L
+    private val expireWorldState = Runnable {
+        synchronized(this) {
+            if (SystemClock.elapsedRealtime() - lastUpdateMs >= WORLD_STATE_TIMEOUT_MS) {
+                mutableValues.value = false
+            }
+        }
+    }
 
-    fun reset() { mutableValues.value = false }
-    fun update(value: Boolean) { mutableValues.value = value }
+    @Synchronized
+    fun reset() {
+        handler.removeCallbacks(expireWorldState)
+        mutableValues.value = false
+    }
+
+    @Synchronized
+    fun update(value: Boolean) {
+        handler.removeCallbacks(expireWorldState)
+        mutableValues.value = value
+        if (value) {
+            lastUpdateMs = SystemClock.elapsedRealtime()
+            handler.postDelayed(expireWorldState, WORLD_STATE_TIMEOUT_MS)
+        }
+    }
+
+    private const val WORLD_STATE_TIMEOUT_MS = 15_000L
 
     private const val MARKER_SIZE = 9
     private val expected = intArrayOf(

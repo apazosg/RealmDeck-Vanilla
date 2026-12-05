@@ -1,5 +1,11 @@
 # Classic Forever / Mali: pruebas y problemas
 
+**Registro histórico:** el «funcionamiento actual» y los pendientes de este documento
+corresponden a las revisiones de noviembre indicadas, no al estado de la release 0.0.4.
+El flujo mantenido está en la [spec 003](specs/003-login-classic-forever/spec.md),
+los resultados posteriores en [evidencia de compatibilidad](docs/domain/compatibility-evidence.md)
+y el APK corregido y la web pública en [despliegue](docs/development/deployment.md).
+
 Actualizado: **9 de noviembre de 2026**. Registro resumido; el historial técnico
 completo está en [MALI_PORT.md](MALI_PORT.md).
 

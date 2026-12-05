@@ -170,7 +170,7 @@ fun BootingSplash(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "CLASSIC FOREVER",
+                        text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.displaySmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Serif,

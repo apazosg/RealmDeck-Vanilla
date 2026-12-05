@@ -2,6 +2,10 @@
 
 Esta página resume las rutas implementadas y sus errores/configuración visibles; no acredita disponibilidad remota. No incluye valores de secretos. Baselines funcionales: [specs de addons](../../specs/005-addons/spec.md), [diagnóstico/rendimiento](../../specs/006-diagnostics-performance/spec.md) y [actualización APK](../../specs/007-apk-update/spec.md).
 
+## Web pública y backend
+
+La landing pública [realmdeck.fyi](https://realmdeck.fyi) es HTML estático cuya fuente está en [`services/backend/public/index.html`](../../services/backend/public/index.html). Aunque comparte el árbol del repositorio con el backend, se publica desde el proyecto Vercel independiente `realmdeck-website`, copiando solo ese HTML; no despliega las API ni incluye secretos. La web enlaza la descarga APK 0.0.4 y el soporte en [Ko-fi](https://ko-fi.com/realmdeck). El proyecto `wow-forever-mali-backend` sirve las API descritas abajo y su publicación es independiente. Procedimiento y evidencia vigentes: [despliegue](../development/deployment.md#web-pública).
+
 ## Servicios de addons
 
 Rutas del cliente apuntan a `https://wow-forever-mali-backend.vercel.app/api/addons/`. El cliente no suministra credencial de CurseForge. El backend usa `CURSEFORGE_API_KEY` como secreto de servicio al llamar a CurseForge; la descarga pública validada no reenvía esa clave a la URL de archivo.

@@ -1,5 +1,11 @@
 # RealmDeck Mali graphics port
 
+This is a historical port and device-trial log. Runtime versions, hashes and
+pending checks below belong to their recorded revisions, not necessarily the
+current release. For the selected DroidDeck Proton 11.0-14.1 / DXVK 3.2 pair, see
+[current runtime documentation](docs/architecture/runtime-native.md); for the
+corrected 0.0.4 APK and public website, see [deployment](docs/development/deployment.md).
+
 ## Scope
 
 The initial port covered the functional RealmDeck graphics route, not its

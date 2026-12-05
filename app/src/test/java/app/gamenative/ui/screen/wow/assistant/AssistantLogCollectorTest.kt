@@ -73,6 +73,32 @@ class AssistantLogCollectorTest {
     }
 
     @Test
+    fun worldStateHeartbeatRecoversAfterLeaveAndLeaveHidesAgain() {
+        val context = RuntimeEnvironment.getApplication()
+        AssistantLogCollector.start(File(context.cacheDir, "world-state-${System.nanoTime()}"))
+        try {
+            assertTrue(AssistantLogCollector.acceptLine(context, "REALMDECK_WORLD_STATE_V1 1"))
+            assertTrue(AssistantWorldState.values.value)
+            assertTrue(AssistantLogCollector.acceptLine(context, "REALMDECK_WORLD_STATE_V1 0"))
+            assertFalse(AssistantWorldState.values.value)
+
+            // A periodic Lua reconciliation heartbeat restores state even when
+            // PLAYER_ENTERING_WORLD was missed by the event/log stream.
+            assertTrue(AssistantLogCollector.acceptLine(context, "REALMDECK_WORLD_STATE_V1 1"))
+            assertTrue(AssistantWorldState.values.value)
+            assertTrue(AssistantLogCollector.acceptLine(context, "REALMDECK_WORLD_STATE_V1 0"))
+            assertFalse(AssistantWorldState.values.value)
+
+            assertTrue(AssistantLogCollector.acceptLine(context, "REALMDECK_WORLD_STATE_V1 1"))
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(16, java.util.concurrent.TimeUnit.SECONDS)
+            assertFalse(AssistantWorldState.values.value)
+        } finally {
+            AssistantLogCollector.stop(context)
+        }
+    }
+
+    @Test
     fun readsOnlyLatestActiveSessionCharacterSnapshot() {
         val context = RuntimeEnvironment.getApplication()
         AssistantLogCollector.start(File(context.cacheDir, "character-context-${System.nanoTime()}"))
