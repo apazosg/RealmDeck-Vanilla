@@ -47,8 +47,8 @@ android {
         buildConfigField("boolean", "XR_BUILD", "false")
         buildConfigField("boolean", "ASSISTANT_ENABLED", assistantEnabled.toString())
 
-        versionCode = 240
-        versionName = "0.0.4"
+        versionCode = 241
+        versionName = "0.0.5"
 
         buildConfigField("boolean", "GOLD", "false")
         val iconValue = "@mipmap/ic_launcher"
