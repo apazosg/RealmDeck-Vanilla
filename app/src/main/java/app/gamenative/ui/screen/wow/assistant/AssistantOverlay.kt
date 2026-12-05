@@ -9,11 +9,6 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -58,7 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -994,19 +988,11 @@ internal fun AssistantOverlay(xServer: XServer?, winHandler: WinHandler?) {
         } else {
             robotTop + robotSize + 8.dp
         }
-        val listeningPulse by rememberInfiniteTransition(label = "assistant-listening")
-            .animateFloat(0.88f, 1f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "listening-pulse")
         AssistantRobotIcon(
             description = if (recording) "Asistente IA, escuchando" else "Asistente IA",
             modifier = Modifier
                 .offset { IntOffset(position.x.toInt(), position.y.toInt()) }
                 .size(robotSize)
-                .graphicsLayer {
-                    if (recording) {
-                        scaleX = listeningPulse
-                        scaleY = listeningPulse
-                    }
-                }
                 .pointerInteropFilter { event ->
                     val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
                     when (event.actionMasked) {
@@ -1190,7 +1176,7 @@ private fun AssistantPanel(
     ) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AssistantRobotIcon(Modifier.size(28.dp), animated = false)
+                AssistantRobotIcon(Modifier.size(28.dp))
                 Text("Asistente IA", Modifier.weight(1f), color = WowForeverDialogStyle.gold)
                 IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Default.Close, "Cerrar", tint = WowForeverDialogStyle.gold, modifier = Modifier.size(18.dp))

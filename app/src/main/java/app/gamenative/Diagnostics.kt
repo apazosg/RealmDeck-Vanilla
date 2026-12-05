@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
+import android.util.Log
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -58,6 +59,9 @@ internal object Diagnostics {
     private const val MAX_GRAPHICS_ATTACHMENT_BYTES = 32 * 1024
     private const val MAX_GRAPHICS_BUFFER_BYTES = 16 * 1024
     private val processDiagnosticsStartedAtMillis = System.currentTimeMillis()
+    private const val XSERVER_SUMMARY_PREFIX = "rd-gfx/1 "
+    private const val MAX_PROCESS_SUMMARY_BYTES = 128
+    private var lastXServerSummary: String? = null // Accessed only by the diagnostics executor.
     internal val queueLock = Any()
     private data class RepeatKey(val sessionId: String, val game: String?, val source: String, val code: String, val message: String, val stackHash: String?)
     private data class RepeatGroup(val firstId: String, val firstAt: Long, var acknowledged: Boolean = false, var draftId: String? = null)
@@ -177,6 +181,10 @@ internal object Diagnostics {
                 if (alreadyReported) return@runCatching
 
                 val traceResult = historicalAnrTrace(exit, exit.pid)
+                val xServerSummary = runCatching { exit.processStateSummary }
+                    .getOrNull()?.takeIf { it.size <= MAX_PROCESS_SUMMARY_BYTES }
+                    ?.toString(Charsets.UTF_8)?.takeIf { it.startsWith(XSERVER_SUMMARY_PREFIX) }
+                    ?.removePrefix(XSERVER_SUMMARY_PREFIX)
                 val occurredAt = Instant.ofEpochMilli(exit.timestamp).toString()
                 val reason = "ANR"
                 val report = JSONObject()
@@ -198,7 +206,8 @@ internal object Diagnostics {
                     .put("events", JSONArray().put(JSONObject()
                         .put("timestamp", occurredAt).put("pid", exit.pid)
                         .put("processName", processName).put("reason", reason).put("reasonCode", exit.reason)
-                        .put("traceAvailability", if (traceResult == null) "unavailable" else "available")))
+                        .put("traceAvailability", if (traceResult == null) "unavailable" else "available")
+                        .put("lastXServerConfig", xServerSummary)))
                     .put("attachments", JSONObject().apply {
                         traceResult?.let { (trace, truncated) ->
                             val value = redact(trace) + if (truncated) "\n[trace truncated at 48 KiB]\n" else ""
@@ -380,6 +389,26 @@ internal object Diagnostics {
             val changed = game.optJSONObject("config")?.toString() != activeGameContext?.optJSONObject("config")?.toString()
             if (changed) closePerformanceSampleLocked(upload = false)
             activeGameContext = game
+        }
+    }
+
+    fun recordXServerConfiguration(renderer: String, mode: String, driver: String, dxvk: String,
+                                   fpsLimit: Int, x11Limit: Int, lsfgMultiplier: Int, sfCompat: Boolean?) {
+        val app = appContext ?: return
+        // Android stores this with the exit record for this process, even if the UI is wedged.
+        // Only configuration changes call here; no work is added to the per-frame path.
+        val details = "r=$renderer m=$mode fps=$fpsLimit x11=$x11Limit " +
+            "fg=$lsfgMultiplier sf=${sfCompat ?: "-"} drv=$driver dxvk=$dxvk"
+        io.execute {
+            if (details == lastXServerSummary) return@execute
+            lastXServerSummary = details
+            Log.i("RealmdeckGraphics", details)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val summary = (XSERVER_SUMMARY_PREFIX + details)
+                    .take(MAX_PROCESS_SUMMARY_BYTES).toByteArray(Charsets.US_ASCII)
+                runCatching { app.getSystemService(ActivityManager::class.java)?.setProcessStateSummary(summary) }
+                    .onFailure { Log.d("RealmdeckGraphics", "Process summary unavailable: ${it.javaClass.simpleName}") }
+            }
         }
     }
 

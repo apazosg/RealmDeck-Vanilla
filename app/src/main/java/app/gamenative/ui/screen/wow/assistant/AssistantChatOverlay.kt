@@ -307,7 +307,7 @@ internal fun AssistantChatOverlay(xServer: XServer?) {
             onClick = { panelOpen = true },
             modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(56.dp),
         ) {
-            AssistantRobotIcon(Modifier.size(40.dp), description = "Chat de voz", animated = false)
+            AssistantRobotIcon(Modifier.size(40.dp), description = "Chat de voz")
         }
     }
 
@@ -373,7 +373,7 @@ private fun BoxWithConstraintsForChat(
                 verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    AssistantRobotIcon(Modifier.size(28.dp), animated = false)
+                    AssistantRobotIcon(Modifier.size(28.dp))
                     Text(
                         text = "Chat de voz",
                         modifier = Modifier.weight(1f).padding(start = 8.dp),

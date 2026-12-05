@@ -664,14 +664,24 @@ fun XServerScreen(
 
     LaunchedEffect(xServerView, fpsLimiterEnabled, fpsLimiterTarget, lsfgMultiplier, lsfgFlowScale, lsfgPerformanceMode) {
         val renderer = xServerView?.renderer ?: return@LaunchedEffect
+        val rendererName = renderer.javaClass.simpleName
+        val fpsLimit = if (fpsLimiterEnabled) fpsLimiterTarget else 0
+        val lsfgOwnsPacing = isLsfgAvailable && lsfgMultiplier >= 2
+        val dxvkVersion = DXVKHelper.parseConfig(container.dxWrapperConfig).get("version") ?: "unknown"
+        app.gamenative.Diagnostics.recordXServerConfiguration(
+            rendererName, container.displayRenderer, container.graphicsDriverVersion, dxvkVersion,
+            fpsLimit, if (lsfgOwnsPacing) 0 else fpsLimit,
+            if (lsfgOwnsPacing) lsfgMultiplier else 1,
+            container.sfCompatMode.takeIf { renderer is ASurfaceRenderer },
+        )
         app.gamenative.Diagnostics.updatePerformanceConfiguration(
-            renderer.javaClass.simpleName,
+            rendererName,
             container.screenSize.ifBlank { "unknown" },
             if (fpsLimiterEnabled) fpsLimiterTarget.toString() else "unlimited",
             "configuredAvailable=$isLsfgAvailable,multiplier=$lsfgMultiplier,flowScale=$lsfgFlowScale,performanceMode=$lsfgPerformanceMode",
             container.dxWrapper,
             container.dxWrapperConfig,
-            DXVKHelper.parseConfig(container.dxWrapperConfig).get("version") ?: "unknown",
+            dxvkVersion,
             container.wineVersion.ifBlank { "unknown" },
         )
     }
