@@ -672,6 +672,7 @@ internal object Diagnostics {
             val settingsName = when (game.optString("mode")) {
                 "private" -> "ClassicForever.wtf"
                 "forever_plus" -> "ForeverPlus.wtf"
+                "forever_eu" -> "FConfig.wtf"
                 else -> "Config.wtf"
             }
             val settings = reportContext.gameRoot?.let { File(it, "${WowClientDownloader.FLAVOR_DIR}/WTF/$settingsName") }

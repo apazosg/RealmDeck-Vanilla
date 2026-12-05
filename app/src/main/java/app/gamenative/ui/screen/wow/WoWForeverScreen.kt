@@ -184,6 +184,7 @@ fun WoWForeverScreen(
     val classicStatusStore = remember(context) { ClassicForeverStatusStore(context) }
     var classicStatus by remember { mutableStateOf<ClassicForeverStatusSnapshot?>(null) }
     var foreverPlusPlayers by remember { mutableStateOf<Int?>(null) }
+    var foreverEuPlayers by remember { mutableStateOf<Int?>(null) }
     var statusClock by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var classicLocalBuild by remember(gamePath, classicForever) { mutableStateOf<String?>(null) }
     var classicBuildRevision by remember { mutableIntStateOf(0) }
@@ -324,11 +325,21 @@ fun WoWForeverScreen(
 
     LaunchedEffect(serverMode) {
         foreverPlusPlayers = null
-        if (serverMode == BattleNetSignIn.ServerMode.FOREVER_PLUS) {
-            while (isActive) {
-                foreverPlusPlayers = ForeverPlusStatus.fetchPlayers()
-                delay(30_000)
+        foreverEuPlayers = null
+        when (serverMode) {
+            BattleNetSignIn.ServerMode.FOREVER_PLUS -> {
+                while (isActive) {
+                    foreverPlusPlayers = ForeverPlusStatus.fetchPlayers()
+                    delay(30_000)
+                }
             }
+            BattleNetSignIn.ServerMode.FOREVER_EU -> {
+                while (isActive) {
+                    foreverEuPlayers = ForeverEuStatus.fetchPlayers()
+                    delay(30_000)
+                }
+            }
+            else -> Unit
         }
     }
 
@@ -377,6 +388,7 @@ fun WoWForeverScreen(
                 BattleNetSignIn.ServerMode.OFFICIAL -> "official"
                 BattleNetSignIn.ServerMode.CLASSIC_FOREVER -> "private"
                 BattleNetSignIn.ServerMode.FOREVER_PLUS -> "forever_plus"
+                BattleNetSignIn.ServerMode.FOREVER_EU -> "forever_eu"
             },
             GPUInformation.getRenderer(context), gpu.driver,
         )
@@ -498,6 +510,7 @@ fun WoWForeverScreen(
                 BattleNetSignIn.ServerMode.OFFICIAL -> "official"
                 BattleNetSignIn.ServerMode.CLASSIC_FOREVER -> "private"
                 BattleNetSignIn.ServerMode.FOREVER_PLUS -> "forever_plus"
+                BattleNetSignIn.ServerMode.FOREVER_EU -> "forever_eu"
             },
             GPUInformation.getRenderer(context), gpu.driver,
         )
@@ -638,6 +651,7 @@ fun WoWForeverScreen(
                                 BattleNetSignIn.ServerMode.OFFICIAL -> stringResource(R.string.cf_launcher_official)
                                 BattleNetSignIn.ServerMode.CLASSIC_FOREVER -> stringResource(R.string.cf_launcher_classic_forever)
                                 BattleNetSignIn.ServerMode.FOREVER_PLUS -> serverMode.label
+                                BattleNetSignIn.ServerMode.FOREVER_EU -> serverMode.label
                             }), color = WowGold, fontSize = 12.sp, maxLines = 1)
                             Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = WowGold)
                         }
@@ -649,6 +663,7 @@ fun WoWForeverScreen(
                                          BattleNetSignIn.ServerMode.OFFICIAL -> stringResource(R.string.cf_launcher_official)
                                          BattleNetSignIn.ServerMode.CLASSIC_FOREVER -> stringResource(R.string.cf_launcher_classic_forever)
                                          BattleNetSignIn.ServerMode.FOREVER_PLUS -> mode.label
+                                         BattleNetSignIn.ServerMode.FOREVER_EU -> mode.label
                                      }) },
                                     trailingIcon = { if (serverMode == mode) Icon(Icons.Default.Check, contentDescription = null, tint = WowGold) },
                                     onClick = {
@@ -666,15 +681,17 @@ fun WoWForeverScreen(
                 }
                 TextButton(onClick = { showAddons = true }, modifier = Modifier.height(36.dp).focusHighlight(ButtonDefaults.textShape)) { Text("ADDONS", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
                 if (classicForever) TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/mjVnZdKYX"))) }, modifier = Modifier.height(36.dp).focusHighlight(ButtonDefaults.textShape)) { Text("DISCORD", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
-                if (serverMode == BattleNetSignIn.ServerMode.FOREVER_PLUS) TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wowforeverplus.net/"))) }, modifier = Modifier.height(36.dp).focusHighlight(ButtonDefaults.textShape)) { Text("WEB", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
+                if (serverMode == BattleNetSignIn.ServerMode.FOREVER_PLUS || serverMode == BattleNetSignIn.ServerMode.FOREVER_EU) TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if (serverMode == BattleNetSignIn.ServerMode.FOREVER_EU) "https://foreverwow.biz" else "https://wowforeverplus.net/"))) }, modifier = Modifier.height(36.dp).focusHighlight(ButtonDefaults.textShape)) { Text("WEB", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 36.dp, vertical = 10.dp)) {
                 val compact = maxHeight < 560.dp || maxWidth < 760.dp
                 val mainPanelWidth = (maxWidth * if (compact) 0.52f else 0.58f).coerceAtMost(if (compact) 390.dp else 480.dp)
                 val quickPanelWidth = (maxWidth * 0.25f).coerceAtMost(if (compact) 190.dp else 210.dp)
-                val playersSuffix = if (serverMode == BattleNetSignIn.ServerMode.FOREVER_PLUS) {
-                    " · ${stringResource(R.string.cf_launcher_forever_plus_players_online, foreverPlusPlayers?.toString() ?: "—")}"
-                } else ""
+                val playersSuffix = when (serverMode) {
+                    BattleNetSignIn.ServerMode.FOREVER_PLUS -> " · ${stringResource(R.string.cf_launcher_forever_plus_players_online, foreverPlusPlayers?.toString() ?: "—")}"
+                    BattleNetSignIn.ServerMode.FOREVER_EU -> " · ${stringResource(R.string.cf_launcher_forever_plus_players_online, foreverEuPlayers?.toString() ?: "—")}"
+                    else -> ""
+                }
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Bottom) {
                     if (compact) {
                         Column(Modifier.width(mainPanelWidth), verticalArrangement = Arrangement.Center) {

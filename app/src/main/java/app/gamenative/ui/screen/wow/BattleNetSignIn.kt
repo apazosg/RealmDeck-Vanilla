@@ -53,6 +53,7 @@ object BattleNetSignIn {
     enum class ServerMode(val prefsName: String, val label: String) {
         OFFICIAL("battle_net_login", "Battle.net"), CLASSIC_FOREVER("classic_forever_login", "Classic Forever"),
         FOREVER_PLUS("forever_plus_login", "Forever Plus"),
+        FOREVER_EU("forever_eu_login", "Forever EU"),
     }
 
     fun load(context: Context, mode: ServerMode = ServerMode.OFFICIAL): Login? {

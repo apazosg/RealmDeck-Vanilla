@@ -82,6 +82,8 @@ internal fun prepareLaunch(
             }
             if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) {
                 ensureClassicForeverConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent)
+            } else if (serverMode == BattleNetSignIn.ServerMode.FOREVER_EU) {
+                ensureForeverEuConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent)
             } else {
                 ensureForeverPlusConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent)
             }
@@ -109,6 +111,7 @@ internal fun prepareLaunch(
             BattleNetSignIn.ServerMode.OFFICIAL -> "-d3d11"
             BattleNetSignIn.ServerMode.CLASSIC_FOREVER -> "-d3d11 ${classicForeverConfigArgs()}"
             BattleNetSignIn.ServerMode.FOREVER_PLUS -> "-d3d11 ${foreverPlusConfigArgs()}"
+            BattleNetSignIn.ServerMode.FOREVER_EU -> "-d3d11 ${foreverEuConfigArgs()}"
         })
     }
     val container = containerManager.getContainerById(WOW_CONTAINER_ID)
@@ -292,6 +295,7 @@ internal fun ensureGameConfig(
 
 internal fun classicForeverConfigArgs() = "-config ClassicForever.wtf"
 internal fun foreverPlusConfigArgs() = "-config ForeverPlus.wtf"
+internal fun foreverEuConfigArgs() = "-config FConfig.wtf"
 
 internal fun ensureClassicForeverConfig(
     root: File,
@@ -333,6 +337,31 @@ internal fun ensureForeverPlusConfig(
         config.writeText(CONFIG_DEFAULTS.entries.joinToString("\n") { (key, value) -> "SET $key $value" } + "\n")
     }
     val forced = mapOf("gxApi" to "\"D3D11\"", "portal" to "\"play.wowforeverplus.net\"", CAS_SIZE_LIMIT to "\"$storageLimitGb\"") +
+        (graphicsQuality?.settings?.mapValues { (_, value) -> "\"$value\"" } ?: emptyMap()) +
+        RESOLUTION_KEYS.associateWith { "\"$screenSize\"" } + ("RenderScale" to "\"${renderScalePercent / 100.0}\"")
+    val forcedLines = forced.map { (key, value) -> "SET $key $value" }
+    val original = config.readLines()
+    val hasTextLocale = original.any { Regex("^\\s*SET\\s+textLocale(\\s|$)", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+    if (!original.containsAll(forcedLines) || !hasTextLocale) {
+        val kept = original.filterNot { line -> forced.keys.any { line.startsWith("SET $it ", ignoreCase = true) } }
+        val updated = kept + forcedLines + if (hasTextLocale) emptyList() else listOf("SET textLocale \"enUS\"")
+        config.writeText(updated.joinToString("\n") + "\n")
+    }
+}
+
+internal fun ensureForeverEuConfig(
+    root: File,
+    screenSize: String,
+    graphicsQuality: WowGraphicsQuality? = null,
+    storageLimitGb: Int = 0,
+    renderScalePercent: Int = DEFAULT_RENDER_SCALE_PERCENT,
+) {
+    val config = File(root, "$FLAVOR_DIR/WTF/FConfig.wtf")
+    config.parentFile?.mkdirs()
+    if (!config.exists()) {
+        config.writeText(CONFIG_DEFAULTS.entries.joinToString("\n") { (key, value) -> "SET $key $value" } + "\n")
+    }
+    val forced = mapOf("gxApi" to "\"D3D11\"", "portal" to "\"logon.foreverwow.biz:1119\"", CAS_SIZE_LIMIT to "\"$storageLimitGb\"") +
         (graphicsQuality?.settings?.mapValues { (_, value) -> "\"$value\"" } ?: emptyMap()) +
         RESOLUTION_KEYS.associateWith { "\"$screenSize\"" } + ("RenderScale" to "\"${renderScalePercent / 100.0}\"")
     val forcedLines = forced.map { (key, value) -> "SET $key $value" }
