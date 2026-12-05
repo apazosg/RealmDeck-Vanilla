@@ -76,6 +76,11 @@ internal object Diagnostics {
     private val launchPhases = ArrayList<String>(4) // guarded by idLock
     private var launchOutcomeRecorded = false // guarded by idLock
     private var launchLoginRecorded = false // guarded by idLock
+    private var worldEnteredRecorded = false // guarded by idLock
+    private val worldForegroundSegments = ArrayList<Pair<Long, Long>>() // monotonic ns, guarded by idLock
+    private var worldForegroundStartedNs = 0L // guarded by idLock
+    private var worldForegroundOwner: String? = null // guarded by idLock
+    private var worldProbeEpoch = 0L // guarded by idLock
     @Volatile private var firstWoWFramePending = false
     private class PerformanceBank {
         val writers = AtomicInteger(0)
@@ -115,6 +120,7 @@ internal object Diagnostics {
         var previousSourceCode = 0
         var previousDrawableId = 0
         val timeline = JSONArray()
+        val worldForegroundSegments = JSONArray()
         var timelineLastSampleNs = 0L
         var timelineLastFrameCount = 0L
     }
@@ -272,8 +278,14 @@ internal object Diagnostics {
             launchPhases.clear()
             launchOutcomeRecorded = false
             launchLoginRecorded = false
+            worldEnteredRecorded = false
+            worldForegroundSegments.clear()
+            worldForegroundStartedNs = 0L
+            worldForegroundOwner = null
+            worldProbeEpoch++
             firstWoWFramePending = true
             setGameContext(context, root, region, mode, gpu, driver)
+            report(context, "launch", "launch.attempt", "Game launch attempt", includeAttachments = false)
             performanceBank.set(PerformanceBank())
             lastPerformanceSummary.set(JSONObject())
             gameWindowStarted = false
@@ -295,6 +307,48 @@ internal object Diagnostics {
         }
         hashDriverIdentity(context.applicationContext, driver, session)
         return session
+    }
+
+    internal data class WorldProbeToken(val sessionId: String, val epoch: Long)
+
+    fun worldProbeToken(): WorldProbeToken? = synchronized(idLock) {
+        gameSessionId?.let { WorldProbeToken(it, worldProbeEpoch) }
+    }
+
+    fun onWorldMarkerObserved(context: Context, token: WorldProbeToken, owner: String, found: Boolean) {
+        synchronized(idLock) {
+            if (gameSessionId != token.sessionId || token.epoch != worldProbeEpoch || !samplingForeground) return
+            val now = System.nanoTime()
+            if (found) {
+                if (!worldEnteredRecorded) {
+                    worldEnteredRecorded = true
+                    report(context, "launch", "launch.world_entered", "World marker first observed", includeAttachments = false)
+                }
+                if (worldForegroundStartedNs == 0L) {
+                    worldForegroundStartedNs = now
+                }
+                worldForegroundOwner = owner
+            } else {
+                if (worldForegroundOwner == owner) closeWorldForegroundSegmentLocked(now)
+            }
+        }
+    }
+
+    fun closeWorldProbe(owner: String) {
+        synchronized(idLock) {
+            if (worldForegroundOwner == owner && gameSessionId != null) {
+                closeWorldForegroundSegmentLocked(System.nanoTime())
+            }
+        }
+    }
+
+    private fun closeWorldForegroundSegmentLocked(atNs: Long) {
+        val started = worldForegroundStartedNs
+        if (started != 0L) {
+            if (atNs > started) worldForegroundSegments.add(started to atNs)
+            worldForegroundStartedNs = 0L
+            worldForegroundOwner = null
+        }
     }
 
     fun recordLaunchPhase(phase: String, detail: String) {
@@ -439,6 +493,8 @@ internal object Diagnostics {
     fun endGameSession() {
         synchronized(idLock) {
             val id = gameSessionId ?: return
+            worldProbeEpoch++
+            closeWorldForegroundSegmentLocked(System.nanoTime())
             firstWoWFramePending = false
             assistantSavedVariablesTask?.cancel(false)
             assistantSavedVariablesTask = null
@@ -671,6 +727,7 @@ internal object Diagnostics {
         closeSampleTask?.cancel(false); closeSampleTask = null
         timelineTask?.cancel(false); timelineTask = null
         bank.endedNs = minOf(System.nanoTime(), bank.endedNs).coerceAtLeast(bank.startedNs + 1L)
+        snapshotWorldForegroundLocked(bank)
         val context = appContext ?: return
         performanceBank.set(PerformanceBank())
         if (samplingForeground && gameWindowStarted && gameSessionId != null) {
@@ -752,14 +809,15 @@ internal object Diagnostics {
                     .put("device", JSONObject().put("manufacturer", Build.MANUFACTURER).put("brand", Build.BRAND)
                         .put("model", Build.MODEL).put("device", Build.DEVICE).put("androidVersion", Build.VERSION.RELEASE).put("sdkInt", Build.VERSION.SDK_INT))
                     .put("game", game))
-                .put("metrics", JSONObject().put("source", source).put("diagnosticOnly", bank.frames == 0L)
+            .put("metrics", JSONObject().put("source", source).put("diagnosticOnly", bank.frames == 0L)
                     .put("durationMs", durationMs)
                     .put("frameCount", bank.frames).put("intervalCount", intervals).put("totalFrameTimeNs", total)
                     .put("histogram", histogram).put("stuttersOver50ms", bank.over50).put("stuttersOver100ms", bank.over100)
                     .put("maximumFrameGapMs", if (bank.maximumGapNs > 0L) bank.maximumGapNs / 1_000_000.0 else JSONObject.NULL)
                     .put("fps", if (total > 0) intervals * 1_000_000_000.0 / total else 0.0)
                     .put("p50Ms", percentile(0.50)).put("p95Ms", percentile(0.95)).put("p99Ms", percentile(0.99))
-                    .put("timeline", bank.timeline))
+                    .put("timeline", bank.timeline)
+                    .put("worldForeground", JSONObject().put("v", 1).put("segmentsMs", bank.worldForegroundSegments)))
             val dir = File(context.filesDir, "performance").apply { mkdirs() }
             val id = report.getString("reportId")
             val destination = File(dir, "$id.json")
@@ -790,6 +848,8 @@ internal object Diagnostics {
     fun flushPerformanceOnBackground() {
         synchronized(idLock) {
             samplingForeground = false
+            worldProbeEpoch++
+            closeWorldForegroundSegmentLocked(System.nanoTime())
             closePerformanceSampleLocked(upload = true)
             cancelPerformanceTasksLocked()
             appContext?.let(::schedule)
@@ -802,6 +862,21 @@ internal object Diagnostics {
                 if (gameWindowStarted && !performanceEnabled.get()) scheduleSampleStartLocked(0L)
             }
         }
+    }
+
+    private fun snapshotWorldForegroundLocked(bank: PerformanceBank) {
+        val session = bank.reportContext?.sessionId ?: return
+        if (session != gameSessionId) return
+        val segments = worldForegroundSegments.toMutableList()
+        if (worldForegroundStartedNs != 0L) segments.add(worldForegroundStartedNs to bank.endedNs)
+        segments.forEach { (start, end) ->
+            val clippedStart = maxOf(start, bank.startedNs)
+            val clippedEnd = minOf(end, bank.endedNs)
+            val startMs = (clippedStart - bank.startedNs) / 1_000_000L
+            val endMs = (clippedEnd - bank.startedNs) / 1_000_000L
+            if (endMs > startMs) bank.worldForegroundSegments.put(JSONArray().put(startMs).put(endMs))
+        }
+        worldForegroundSegments.removeAll { it.second <= bank.endedNs }
     }
 
     private fun performanceSummary(): JSONObject = JSONObject(lastPerformanceSummary.get().toString())

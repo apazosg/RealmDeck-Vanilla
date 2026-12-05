@@ -55,6 +55,50 @@ Como estimación, informes simulados con 16 puntos sobre siete contextos reales 
 - **Inspección/simulación, no prueba Android:** continuidad tras configuración/foreground, tasa por tramo 30→0→30, cambio de destino sin intervalo artificial y conteo con el probe lleno. No se añadieron pruebas automatizadas persistentes.
 - **Pendiente:** ejecución móvil de estos nuevos informes, coste efectivo de captura y entrega/almacenamiento reales de la cronología. No se verificó la ejecución programada del cron.
 
+## Trazabilidad de lanzamientos y tiempo en el mundo
+
+La [instrumentación Android](../../app/src/main/java/app/gamenative/Diagnostics.kt) reutiliza los UUID seudónimos de instalación y sesión. La pareja `installationId` + `sessionId` identifica un intento, no a una persona ni a un dispositivo físico. El contexto de rendimiento ya identifica modelo, versión de Android, GPU, driver y su huella SHA-256 cuando está disponible, así como builds y configuración de ejecución.
+
+| Dato | Qué se registra |
+|---|---|
+| `launch.attempt` | Un hito por sesión al iniciar el lanzamiento, antes de preparar el juego. También se registra si la preparación falla. |
+| `launch.world_entered` | Un hito en la primera detección positiva del marcador del mundo en esa sesión. No se repite al volver al mundo durante la misma sesión. El formulario de login y el primer contenido X11 no acreditan entrada. |
+| `metrics.worldForeground` | Objeto `{"v":1,"segmentsMs":[[inicio,fin],…]}` en los bloques nuevos de rendimiento. Cada tramo es semiabierto, con offsets monotónicos en milisegundos enteros respecto al inicio del bloque (`startedAt`). Un array vacío significa cero tiempo observado en ese bloque; el campo ausente indica que no se dispone de la métrica. |
+
+Los dos hitos son informativos (`source: "launch"`) y no adjuntan logs ni capturas. Se reutiliza el [sondeo visual existente](../../app/src/main/java/app/gamenative/ui/screen/wow/assistant/AssistantWorldState.kt), aproximadamente cada 5 s con la actividad activa; no se añaden capturas, peticiones periódicas ni cambios al autologin. Solo hay señal si se ejecuta el sondeo del asistente y el addon muestra el marcador. Un tramo empieza con una observación positiva nueva y termina si deja de confirmarse el marcador, se interrumpe el observador, la app pasa a segundo plano o finaliza la sesión. Al volver a primer plano se exige una observación nueva. El tiempo solo se guarda en bloques de rendimiento cerrados; un cierre abrupto puede perder el bloque abierto. Los campos nuevos conservan `schemaVersion: 1` y no requieren una migración ni un despliegue del backend.
+
+## Cómo generar el informe semanal
+
+El [generador](../../services/backend/scripts/weekly-report.mjs) es un comando manual de solo lectura contra el esquema privado de Supabase; no requiere publicar ni desplegar nada. Desde la raíz del repositorio:
+
+1. En `services/backend/.env.local` (ignorado por Git), configura `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` del proyecto que quieras consultar, o usa esas variables en tu entorno. No uses `DIAGNOSTICS_READ_TOKEN`: el comando no pasa por la API pública de Vercel. No compartas la clave de servicio.
+2. Con Node.js 22 o posterior y npm, instala las dependencias con `npm ci` desde `services/backend/` si aún no están instaladas. Genera el Markdown:
+
+   ```bash
+   cd services/backend
+   npm run --silent report:weekly > informe-semanal.md
+   ```
+
+Sin fecha, toma la última semana cerrada de lunes a lunes a las 00:00 UTC. El informe siempre incluye la semana inmediatamente anterior como referencia. Para elegir otra semana, pasa su lunes en formato `YYYY-MM-DD`; la semana debe haber terminado:
+
+```bash
+# Desde services/backend/.
+npm run --silent report:weekly -- 2026-11-23 > informe-2026-11-23.md
+```
+
+El comando compila el backend y escribe el Markdown en la salida estándar. Si falla, devuelve un código distinto de cero; un archivo vacío creado por `>` no es un informe válido.
+
+### Cómo interpretar el informe
+
+- **Cobertura.** Se cuentan instalaciones y parejas instalación+sesión observadas en los informes de rendimiento, no dispositivos físicos ni usuarios totales. El informe no muestra esos UUID.
+- **Lanzamientos.** Cada intento pertenece a la semana en que empezó. La primera entrada al mundo asociada puede llegar después del domingo y cuenta si el evento y su recepción son anteriores al corte de extracción. La tasa divide las entradas confirmadas por los intentos registrados; «sin confirmar» no significa fallo. Los APK sin instrumentación no pueden aportar intentos retroactivos; una semana sin intentos registrados muestra `N/D`.
+- **Tiempo en el mundo.** Se recortan los tramos al intervalo UTC exacto de cada semana, aunque el bloque cruce un lunes. Solo es tiempo observado con el marcador en primer plano, no tiempo real de juego ni actividad del jugador. Sin bloques que contengan la métrica se muestra `N/D`; cero observado no prueba que nadie haya jugado.
+- **Rendimiento.** Los bloques completos se asignan por su fin (`ended_at`) y su duración no equivale a horas jugadas. Se agrupan por configuración, modelo/GPU, driver y fuente de medida; solo se comparan configuraciones y fuentes iguales con la misma huella de driver. La media en Hz X11 usa todos los intervalos observados (`Σ intervalos × 10⁹ / Σ nanosegundos`), no un promedio de los FPS de cada bloque ni los FPS físicos de pantalla. Los p95/p99 proceden del histograma combinado y los tirones de más de 100 ms por minuto se calculan sobre tiempo capturado.
+- **Diagnósticos.** Se asignan por fecha del evento (`occurred_at`) y la tabla separa fallos, hitos/trazas informativos y códigos sin clasificar. Las ocurrencias representadas por un informe compacto pueden abarcar más de una semana; no son una tasa de fallos.
+- **Corte y retención.** Se incluyen solo informes recibidos antes del corte indicado en la cabecera. Los datos brutos disponibles duran 30 días desde su recepción. Si necesitas un histórico, guarda el Markdown generado: repetir la consulta después puede incorporar envíos tardíos o perder filas ya purgadas.
+
+**Verificación:** Kotlin (`:app:compileModernDebugKotlin`) y TypeScript compilados; los handlers conservaron los campos nuevos con un RPC simulado. El informe se comprobó con datos simulados (confirmaciones tardías, tramos entre semanas y `N/D` frente a cero) y con una lectura de producción de datos históricos. **Pendiente:** comprobar la señal del APK instrumentado en un móvil y su llegada al informe.
+
 ## Criterios de aceptación de la migración
 
 | Dado / Cuando | Entonces | Referencia |

@@ -6,6 +6,7 @@
   "scripts": {
     "assistant:lab": "npm run build && node ../../tools/assistant-lab/run.mjs",
     "assistant:credit": "node scripts/assistant-credit.mjs",
+    "report:weekly": "npm run --silent build && node scripts/weekly-report.mjs",
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "test": "npm run build && node --test test/*.test.mjs"

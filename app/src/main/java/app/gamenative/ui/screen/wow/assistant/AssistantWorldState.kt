@@ -9,11 +9,13 @@ import android.view.PixelCopy
 import android.view.SurfaceView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.gamenative.PluviaApp
+import app.gamenative.Diagnostics
 import com.winlator.xserver.XServer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +24,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.math.ceil
 import kotlin.math.floor
+import java.util.UUID
 
 @Composable
 internal fun rememberAssistantWorldState(xServer: XServer?): Boolean {
@@ -32,18 +35,26 @@ internal fun rememberAssistantWorldState(xServer: XServer?): Boolean {
 @Composable
 internal fun rememberAssistantWorldMarker(xServer: XServer): Boolean {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val context = LocalContext.current.applicationContext
     val markedServer by AssistantWorldState.markedServer.collectAsState()
     LaunchedEffect(xServer, lifecycle) {
+        val owner = UUID.randomUUID().toString()
         try {
             while (true) {
                 if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    val token = Diagnostics.worldProbeToken()
                     val found = AssistantWorldState.sample(xServer, includeChannel = false) { true } ?: false
                     AssistantWorldState.updateMarker(xServer, found)
+                    if (token != null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        PluviaApp.xServerView?.getxServer() === xServer) {
+                        Diagnostics.onWorldMarkerObserved(context, token, owner, found)
+                    }
                 }
                 delay(5_000L)
             }
         } finally {
             AssistantWorldState.updateMarker(xServer, false)
+            Diagnostics.closeWorldProbe(owner)
         }
     }
     return markedServer === xServer
