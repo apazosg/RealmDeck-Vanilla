@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import app.gamenative.PluviaApp
+import app.gamenative.ui.screen.wow.assistant.AssistantWorldState
 import app.gamenative.ui.component.focusHighlight
 import app.gamenative.ui.theme.WowGold
 import app.gamenative.utils.LocaleHelper
@@ -177,7 +178,8 @@ internal fun sendClassicForeverSavedLogin(context: Context, id: Long, form: Clas
         if (accountKeys.isEmpty() || passwordKeys.isEmpty()) return false
         val target = activeTarget(context) ?: return false
         fun targetIsSafe() = sameTargetAndSession(target, id) &&
-            (form == null || (PluviaApp.xServerView === form.surface && target.window === form.window))
+            (form == null || (!AssistantWorldState.isInWorld() &&
+                PluviaApp.xServerView === form.surface && target.window === form.window))
         if (!targetIsSafe()) return false
         var enterRecorded = false
         val result = runClassicForeverLoginSequence(

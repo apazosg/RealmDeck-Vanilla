@@ -7,6 +7,7 @@ import android.os.Looper
 import android.view.PixelCopy
 import android.view.SurfaceView
 import app.gamenative.PluviaApp
+import app.gamenative.ui.screen.wow.assistant.AssistantWorldState
 import com.winlator.xserver.Window
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -181,7 +182,8 @@ internal object ClassicForeverLoginForm {
     private fun py(fraction: Double, size: Int): Int = ((fraction - .32) / .5 * size).toInt().coerceIn(0, size)
 
     private fun usable(surface: SurfaceView): Boolean =
-        PluviaApp.xServerView === surface && surface.isAttachedToWindow && surface.holder.surface.isValid && surface.width > 0 && surface.height > 0
+        !AssistantWorldState.isInWorld() && PluviaApp.xServerView === surface && surface.isAttachedToWindow &&
+            surface.holder.surface.isValid && surface.width > 0 && surface.height > 0
 
     private suspend fun capture(surface: SurfaceView, width: Int, height: Int, screenWidth: Int, screenHeight: Int): Bitmap? {
         if (!usable(surface) || surface.width != width || surface.height != height) return null

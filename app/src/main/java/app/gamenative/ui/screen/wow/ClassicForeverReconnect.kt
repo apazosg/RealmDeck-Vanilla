@@ -3,6 +3,7 @@ package app.gamenative.ui.screen.wow
 import android.content.Context
 import android.os.SystemClock
 import app.gamenative.PluviaApp
+import app.gamenative.ui.screen.wow.assistant.AssistantWorldState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,13 +45,14 @@ internal object ClassicForeverReconnect {
             val watch = coroutineContext[Job] ?: return@launch
             var visibleSince: Long? = null
             var previous: ClassicForeverLoginForm.Match? = null
-            while (isActive) {
+            while (isActive && !AssistantWorldState.isInWorld()) {
                 val patchVerified = ClassicForeverPatchDebug.snapshots.value.let {
                     it.sessionId == id && it.phase == ClassicForeverPatchDebug.Phase.PATCHED
                 }
                 val match = if (canSeeGame() && (attempt != 1 || patchVerified)) {
                     withTimeoutOrNull(1_000L) { ClassicForeverLoginForm.inspect() }
                 } else null
+                if (!isActive || AssistantWorldState.isInWorld()) return@launch
                 if (match == null || match.surface !== previous?.surface || match.window !== previous.window) {
                     visibleSince = null
                 }

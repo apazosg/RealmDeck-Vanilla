@@ -11,9 +11,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.gamenative.PluviaApp
@@ -35,16 +32,21 @@ internal fun rememberAssistantWorldState(xServer: XServer?): Boolean {
 @Composable
 internal fun rememberAssistantWorldMarker(xServer: XServer): Boolean {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var inWorld by remember(xServer) { mutableStateOf(false) }
+    val markedServer by AssistantWorldState.markedServer.collectAsState()
     LaunchedEffect(xServer, lifecycle) {
-        while (true) {
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                inWorld = AssistantWorldState.sample(xServer, includeChannel = false) { true } ?: false
+        try {
+            while (true) {
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    val found = AssistantWorldState.sample(xServer, includeChannel = false) { true } ?: false
+                    AssistantWorldState.updateMarker(xServer, found)
+                }
+                delay(5_000L)
             }
-            delay(5_000L)
+        } finally {
+            AssistantWorldState.updateMarker(xServer, false)
         }
     }
-    return inWorld
+    return markedServer === xServer
 }
 
 internal suspend fun assistantGeneralChannel(xServer: XServer): Int? = AssistantWorldState.sample(xServer, true) { pixel ->
@@ -59,6 +61,18 @@ internal fun updateAssistantWorldState(inWorld: Boolean) = AssistantWorldState.u
 internal object AssistantWorldState {
     private val mutableValues = MutableStateFlow(false)
     val values = mutableValues.asStateFlow()
+    private val mutableMarkedServer = MutableStateFlow<XServer?>(null)
+    val markedServer = mutableMarkedServer.asStateFlow()
+
+    fun updateMarker(xServer: XServer, found: Boolean) {
+        if (found) mutableMarkedServer.value = xServer
+        else mutableMarkedServer.compareAndSet(xServer, null)
+    }
+
+    fun isInWorld(): Boolean = values.value || markedServer.value?.let {
+        it === PluviaApp.xServerView?.getxServer()
+    } == true
+
     private val handler = Handler(Looper.getMainLooper())
     private var lastUpdateMs = 0L
     private val expireWorldState = Runnable {

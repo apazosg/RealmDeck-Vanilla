@@ -75,6 +75,7 @@ import app.gamenative.ui.screen.wow.WowClientDownloader.TARGET_PRODUCT
 import app.gamenative.ui.screen.wow.addons.ForeverAddonsScreen
 import app.gamenative.ui.screen.wow.assistant.AssistantRobotIcon
 import app.gamenative.ui.screen.wow.assistant.AssistantScreen
+import app.gamenative.ui.screen.wow.assistant.AssistantWorldState
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
 import app.gamenative.ui.theme.WowBackgroundGradient
@@ -1924,7 +1925,7 @@ private object ForeverPatchWorker {
             var attempt = 0
             while (isActive && active === session && !session.cancelled.get()) {
                 // A fresh in-world signal rules out the login form. Avoid GPU readback during play.
-                if (app.gamenative.ui.screen.wow.assistant.AssistantWorldState.values.value) {
+                if (AssistantWorldState.isInWorld()) {
                     if (loginVisible) ClassicForeverReconnect.onLoginScreenLeft(session.debugId, attempt)
                     loginVisible = false
                     previous = null
@@ -1933,6 +1934,7 @@ private object ForeverPatchWorker {
                 }
                 val observation = if (PluviaApp.isActivityInForeground) ClassicForeverLoginForm.inspectState() else null
                 if (!isActive || active !== session || session.cancelled.get()) break
+                if (AssistantWorldState.isInWorld()) continue
                 if (observation != null) {
                     if (observation.loginScreen) {
                         if (!loginVisible) {
