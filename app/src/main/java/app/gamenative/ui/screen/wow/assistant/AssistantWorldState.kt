@@ -7,16 +7,12 @@ import android.os.Looper
 import android.view.PixelCopy
 import android.view.SurfaceView
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
 import app.gamenative.PluviaApp
 import com.winlator.xserver.XServer
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.math.ceil
@@ -24,21 +20,9 @@ import kotlin.math.floor
 
 @Composable
 internal fun rememberAssistantWorldState(xServer: XServer?): Boolean {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var inWorld by remember(xServer) { mutableStateOf(false) }
-
-    LaunchedEffect(xServer, lifecycle) {
-        while (true) {
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                inWorld = AssistantWorldState.read(xServer)
-            }
-            delay(POLL_INTERVAL_MS)
-        }
-    }
-    return inWorld
+    val inWorld by AssistantWorldState.values.collectAsState()
+    return xServer != null && inWorld
 }
-
-private const val POLL_INTERVAL_MS = 500L
 
 internal suspend fun assistantGeneralChannel(xServer: XServer): Int? = AssistantWorldState.sample(xServer, true) { pixel ->
     val high = rgbSymbol(pixel(-1, 0)) ?: return@sample null
@@ -46,15 +30,22 @@ internal suspend fun assistantGeneralChannel(xServer: XServer): Int? = Assistant
     (8 * high + low).takeIf { it > 0 }
 }
 
+internal fun resetAssistantWorldState() = AssistantWorldState.reset()
+internal fun updateAssistantWorldState(inWorld: Boolean) = AssistantWorldState.update(inWorld)
+
 private object AssistantWorldState {
+    private val mutableValues = MutableStateFlow(false)
+    val values = mutableValues.asStateFlow()
+
+    fun reset() { mutableValues.value = false }
+    fun update(value: Boolean) { mutableValues.value = value }
+
     private const val MARKER_SIZE = 9
     private val expected = intArrayOf(
         0xFF0000, 0x00FF00, 0x0000FF,
         0xFFFF00, 0x00FFFF, 0xFF00FF,
         0xFFFFFF, 0x000000, 0xFF8000,
     )
-
-    suspend fun read(xServer: XServer?): Boolean = sample(xServer, false) { true } ?: false
 
     suspend fun <T> sample(xServer: XServer?, includeChannel: Boolean, read: ((Int, Int) -> Int) -> T): T? {
         val surface = PluviaApp.xServerView as? SurfaceView ?: return null

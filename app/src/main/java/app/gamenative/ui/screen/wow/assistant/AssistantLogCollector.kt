@@ -29,6 +29,7 @@ internal object AssistantLogCollector {
 
     @Synchronized
     fun start(gameRoot: File) {
+        resetAssistantWorldState()
         contextRevision++
         nextInventoryMs = 0L
         lastInventory = null
@@ -152,6 +153,7 @@ internal object AssistantLogCollector {
     @Synchronized
     fun stop(context: Context) {
         poll(context)
+        resetAssistantWorldState()
         logsDirectory = null
         states.clear()
         requestId = null
@@ -163,6 +165,14 @@ internal object AssistantLogCollector {
     }
 
     internal fun acceptLine(context: Context, line: String, generalLog: Boolean = true): Boolean {
+        val worldMarker = line.indexOf("REALMDECK_WORLD_STATE_V1 ")
+        if (worldMarker >= 0) {
+            when (line.substring(worldMarker + "REALMDECK_WORLD_STATE_V1 ".length).trim()) {
+                "1" -> updateAssistantWorldState(true)
+                "0" -> updateAssistantWorldState(false)
+            }
+            return true
+        }
         if (generalLog && acceptSessionOrCharacterLine(line)) return true
         val marker = line.indexOf(PREFIX)
         if (marker < 0) return false

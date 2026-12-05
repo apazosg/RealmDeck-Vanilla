@@ -192,7 +192,10 @@ private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsPr
         put("graphicsDriver", "Wrapper")
         put("graphicsDriverVersion", gpu.driver)
         put("graphicsDriverConfig", graphicsConfig)
-        put("displayRenderer", "vulkan")
+        put(
+            "displayRenderer",
+            if (Build.MODEL.contains("2602BPC18G") && Build.VERSION.SDK_INT >= 36) "surfaceflinger" else "vulkan",
+        )
         put("dxwrapper", "dxvk-$DXVK_VERSION-1")
         put("dxwrapperConfig", if (gpu.mali) "version=$DXVK_VERSION-1,${WowGraphicsProfile.MALI_DXVK_OPTIONS}" else "version=$DXVK_VERSION-1")
         put("wineVersion", "$PROTON_VERSION-$PROTON_VERSION_CODE")

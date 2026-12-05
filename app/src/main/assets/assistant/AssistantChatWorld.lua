@@ -26,6 +26,12 @@ local function updateGeneral()
   colorSymbol(general[2], generalID % 8)
 end
 
+local function publishWorldState(inWorld)
+  if C_Log and C_Log.LogMessage then
+    pcall(C_Log.LogMessage, "REALMDECK_WORLD_STATE_V1 " .. (inWorld and "1" or "0"))
+  end
+end
+
 -- Read-only, short-lived pixels. No chat logs, saved variables or calls to send chat.
 local width, height = 72, 24
 local relay = CreateFrame("Frame", nil, UIParent)
@@ -238,6 +244,7 @@ marker:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 marker:RegisterEvent("CHAT_MSG_WHISPER")
 marker:SetScript("OnEvent", function(self, event, ...)
   if event == "PLAYER_LEAVING_WORLD" then
+    publishWorldState(false)
     self:Hide()
     relay:Hide()
     pending = {}
@@ -269,6 +276,6 @@ marker:SetScript("OnEvent", function(self, event, ...)
     if self:IsShown() then rememberWhisperSender(...) end
   else
     resize()
-    if event == "PLAYER_ENTERING_WORLD" then updateGeneral(); self:Show() end
+    if event == "PLAYER_ENTERING_WORLD" then publishWorldState(true); updateGeneral(); self:Show() end
   end
 end)
