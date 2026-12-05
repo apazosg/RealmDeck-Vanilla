@@ -8,10 +8,17 @@ import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.SurfaceView
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.gamenative.PluviaApp
 import com.winlator.xserver.XServer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -23,6 +30,21 @@ import kotlin.math.floor
 internal fun rememberAssistantWorldState(xServer: XServer?): Boolean {
     val inWorld by AssistantWorldState.values.collectAsState()
     return xServer != null && inWorld
+}
+
+@Composable
+internal fun rememberAssistantWorldMarker(xServer: XServer): Boolean {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var inWorld by remember(xServer) { mutableStateOf(false) }
+    LaunchedEffect(xServer, lifecycle) {
+        while (true) {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                inWorld = AssistantWorldState.sample(xServer, includeChannel = false) { true } ?: false
+            }
+            delay(5_000L)
+        }
+    }
+    return inWorld
 }
 
 internal suspend fun assistantGeneralChannel(xServer: XServer): Int? = AssistantWorldState.sample(xServer, true) { pixel ->

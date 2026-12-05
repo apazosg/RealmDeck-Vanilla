@@ -73,10 +73,9 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun AssistantChatOverlay(xServer: XServer?) {
+    if (!BuildConfig.ASSISTANT_ENABLED || xServer == null) return
+    if (!rememberAssistantWorldMarker(xServer)) return
     val context = LocalContext.current
-    if (!BuildConfig.ASSISTANT_ENABLED) return
-    val inWorld = rememberAssistantWorldState(xServer)
-    if (!inWorld) return
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
@@ -100,7 +99,7 @@ internal fun AssistantChatOverlay(xServer: XServer?) {
     fun gameMicrophone() = PluviaApp.xEnvironment?.getComponent(MicrophoneComponent::class.java)
 
     fun sendMessage(targetChannel: AssistantChatChannel?, recipient: String, audio: File, durationSeconds: Double) {
-        val server = xServer ?: run { audio.delete(); return }
+        val server = xServer
         sending = true
         status = "Enviando audio al asistente…"
         sendJob = scope.launch {
