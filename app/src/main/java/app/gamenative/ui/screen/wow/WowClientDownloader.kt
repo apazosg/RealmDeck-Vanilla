@@ -23,6 +23,14 @@ import java.util.zip.Inflater
 import timber.log.Timber
 import app.gamenative.utils.LocaleHelper
 import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
 
 internal fun classicForeverDowngradeTarget(
     localBuild: String?,
@@ -69,7 +77,6 @@ object WowClientDownloader {
     private val DEFAULT_CDN_HOSTS = listOf("level3.blizzard.com", "us.cdn.blizzard.com")
     private val SECURE_CDN_HOSTS = listOf("level3.ssl.blizzard.com", "us.cdn.blizzard.com")
     private const val HISTORY_URL = "https://blizztrack.com/api/manifest/wowf"
-    private const val HISTORY_SEARCH_TIMEOUT_MS = 45_000L
     private const val INDEX_DOWNLOAD_THREADS = 8
     private val BUILD_INFO_HEADER = listOf(
         "Branch!STRING:0", "Active!DEC:1", "Build Key!HEX:16", "CDN Key!HEX:16", "Install Key!HEX:16", "IM Size!DEC:4",
@@ -124,6 +131,19 @@ object WowClientDownloader {
     fun installedProducts(buildInfo: File): Set<String> =
         runCatching { parsePsv(buildInfo.readText()).mapNotNull { it["Product"] }.toSet() }.getOrDefault(emptySet())
 
+    fun olderClientVersions(installedVersion: String): Flow<List<String>> = channelFlow {
+        val installed = normalizeClassicBuild(installedVersion) ?: return@channelFlow
+        val context = currentCoroutineContext()
+        val versions = mutableSetOf<String>()
+        walkHistory(checkActive = { context.ensureActive() }) { entries ->
+            entries.map { it.version }
+                .filter { compareClassicBuilds(it, installed) < 0 }
+                .forEach(versions::add)
+            trySend(versions.sortedWith(Comparator(::compareClassicBuilds).reversed()))
+            false
+        }
+    }.flowOn(Dispatchers.IO).buffer(Channel.CONFLATED)
+
     fun checkVersion(gameRoot: File): VersionCheckResult? {
         val row = runCatching { activeBuild(File(gameRoot, BUILD_INFO)) }.getOrElse {
             Timber.w(it, "checkVersion: no readable $BUILD_INFO in $gameRoot")
@@ -144,8 +164,10 @@ object WowClientDownloader {
         }
 
         val remote = fetchRemote(row) ?: return null
-        val isOutdated = localVersion != remote.remoteVersion ||
-            (remote.remoteBuildConfig.isNotBlank() && localBuildKey != remote.remoteBuildConfig)
+        val remoteVersionComparison = runCatching { compareClassicBuilds(remote.remoteVersion, localVersion) }.getOrNull()
+        val isOutdated = (remoteVersionComparison == null || remoteVersionComparison >= 0) &&
+            (localVersion != remote.remoteVersion ||
+                (remote.remoteBuildConfig.isNotBlank() && localBuildKey != remote.remoteBuildConfig))
         Timber.i("checkVersion: localVersion=$localVersion, remoteVersion=${remote.remoteVersion}, isOutdated=$isOutdated")
         return remote.copy(localVersion = localVersion, isOutdated = isOutdated)
     }
@@ -205,7 +227,7 @@ object WowClientDownloader {
         val originalBuildInfo = buildInfo.readText()
         val lines = originalBuildInfo.lines().toMutableList()
         val records = lines.indices.filter { lines[it].isNotBlank() && !lines[it].startsWith("#") }
-        val unreadable = localize("The installed Classic Forever build is ambiguous or unreadable", "La build instalada de Classic Forever es ambigua o no se puede leer")
+        val unreadable = localize("The installed build is ambiguous or unreadable", "La build instalada es ambigua o no se puede leer")
         val headerIndex = records.firstOrNull() ?: throw IOException(unreadable)
         val header = psvHeader(lines[headerIndex])
         val rows = records.drop(1).map { index -> header.zip(lines[index].split("|")).toMap() }
@@ -219,9 +241,9 @@ object WowClientDownloader {
         val requiredColumns = setOf("Product", "Active", "Version", "Build Key", "CDN Key", "Install Key", "IM Size", "CDN Path", "CDN Hosts", "CDN Servers")
         check(requiredColumns.all { it in header } && header.size == header.distinct().size &&
             lines[records[selectedIndex + 1]].split("|").size == header.size) { "Invalid columns in $BUILD_INFO" }
+        onStatus(localize("Fetching build $targetVersion manifest...", "Obteniendo el manifiesto de la build $targetVersion..."))
         val row = historyBuild(version, originalRow["Branch"].orEmpty())
         val cdn = Cdn(SECURE_CDN_HOSTS, DEFAULT_CDN_PATH, httpsOnly = true)
-        onStatus(localize("Fetching build $targetVersion manifest...", "Obteniendo el manifiesto de la build $targetVersion..."))
         val buildRaw = cdn.require("config", row.buildConfig)
         val cdnRaw = cdn.require("config", row.cdnConfig)
         check(md5Hex(buildRaw) == row.buildConfig && md5Hex(cdnRaw) == row.cdnConfig) {
@@ -279,7 +301,7 @@ object WowClientDownloader {
             saveConfig(gameRoot, row.buildConfig, buildRaw)
             saveConfig(gameRoot, row.cdnConfig, cdnRaw)
             syncIndices(gameRoot, cdn, cdnConfig, onStatus)
-            onStatus(localize("Applying Classic Forever downgrade...", "Aplicando el downgrade de Classic Forever..."))
+            onStatus(localize("Applying downgrade...", "Aplicando el downgrade..."))
             check(buildInfo.readText() == originalBuildInfo) {
                 localize("The installed build changed during the download", "La build instalada cambió durante la descarga")
             }
@@ -320,20 +342,34 @@ object WowClientDownloader {
 
     private data class HistoryBuild(val buildConfig: String, val cdnConfig: String, val region: String)
 
+    private data class HistoryVersion(val version: String, val buildConfig: String, val cdnConfig: String, val region: String)
+
     private fun historyBuild(version: String, branch: String): HistoryBuild {
+        var found: HistoryBuild? = null
+        walkHistory { entries ->
+            val candidates = entries.filter { it.version == version }
+            if (candidates.isEmpty()) false else {
+                val selected = candidates.firstOrNull { it.region.equals(branch, true) } ?: candidates.first()
+                found = HistoryBuild(selected.buildConfig, selected.cdnConfig, selected.region)
+                true
+            }
+        }
+        return found ?: throw IOException("Exact historical build $version was not found")
+    }
+
+    private fun walkHistory(checkActive: () -> Unit = {}, onEntries: (List<HistoryVersion>) -> Boolean) {
         val client = patchHttp.newBuilder().followRedirects(false).followSslRedirects(false).build()
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HISTORY_SEARCH_TIMEOUT_MS)
         fun request(url: String) = client.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
-            check(System.nanoTime() < deadline) { "Historical manifest search timed out" }
+            checkActive()
             if (!response.isSuccessful || response.request.url.scheme != "https") throw IOException("Historical manifest HTTP ${response.code}")
             JSONObject(response.body?.string() ?: throw IOException("Empty historical manifest")).also {
-                check(System.nanoTime() < deadline) { "Historical manifest search timed out" }
                 check(it.optBoolean("success")) { "Historical manifest request was unsuccessful" }
             }
         }
         var page = 1
         var pages: Int? = null
         while (pages == null || page <= pages) {
+            checkActive()
             val result = request("$HISTORY_URL/seqn?file=versions&page=$page").getJSONObject("result")
             check(result.optInt("page") == page) { "Historical manifest returned the wrong page" }
             val pageCount = result.optInt("total_pages")
@@ -350,25 +386,26 @@ object WowClientDownloader {
                 }
             }
             for (seqn in seqns.distinct().sortedDescending()) {
+                checkActive()
                 val response = request("$HISTORY_URL/versions?seqn=$seqn")
                 val record = response.getJSONObject("result")
                 check(record.optString("tact") == TARGET_PRODUCT && record.optString("type") == "versions" && record.optInt("seqn") == seqn) {
                     "Historical manifest response identity mismatch"
                 }
                 val data = record.getJSONArray("data")
-                val candidates = (0 until data.length()).mapNotNull { index ->
+                val entries = (0 until data.length()).mapNotNull { index ->
                     val item = data.getJSONObject(index)
                     val v = item.optString("version_name")
                     val build = item.optString("build_config")
                     val cdn = item.optString("cdn_config")
-                    if (normalizeClassicBuild(v) == version && build.matches(Regex("[0-9a-fA-F]{32}")) && cdn.matches(Regex("[0-9a-fA-F]{32}")))
-                        HistoryBuild(build.lowercase(Locale.ROOT), cdn.lowercase(Locale.ROOT), item.optString("region")) else null
+                    val normalized = normalizeClassicBuild(v)
+                    if (normalized != null && build.matches(Regex("[0-9a-fA-F]{32}")) && cdn.matches(Regex("[0-9a-fA-F]{32}")))
+                        HistoryVersion(normalized, build.lowercase(Locale.ROOT), cdn.lowercase(Locale.ROOT), item.optString("region")) else null
                 }
-                if (candidates.isNotEmpty()) return candidates.firstOrNull { it.region.equals(branch, true) } ?: candidates.first()
+                if (onEntries(entries)) return
             }
             page++
         }
-        throw IOException("Exact historical build $version was not found")
     }
 
     // The Battle.net app tracks which shared archives each product uses in Data/<product>/. A beta install has the same

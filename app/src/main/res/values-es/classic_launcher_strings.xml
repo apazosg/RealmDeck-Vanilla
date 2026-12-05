@@ -35,9 +35,12 @@
     <string name="cf_launcher_graphics_high">Alto</string>
     <string name="cf_launcher_cf_installed_build_not_announced">Aviso: la versión instalada %1$s no figura como soportada por Classic Forever. El juego podría no funcionar.</string>
     <string name="cf_launcher_installed_version">Instalada: %1$s</string>
-    <string name="cf_launcher_downgrade">Restaurar versión</string>
-    <string name="cf_launcher_downgrade_to">Versión a restaurar: %1$s</string>
-    <string name="cf_launcher_downgrade_checking">Comprobando las versiones compatibles con Classic Forever…</string>
+    <string name="cf_launcher_downgrade">Downgrade</string>
+    <string name="cf_launcher_downgrade_title">Cambiar a una versión anterior</string>
+    <string name="cf_launcher_downgrade_no_versions">No hay versiones anteriores del cliente disponibles.</string>
+    <string name="cf_launcher_downgrade_list_error">No se pudieron cargar las versiones anteriores del cliente.</string>
+    <string name="cf_launcher_downgrade_to">Versión compatible anunciada: %1$s</string>
+    <string name="cf_launcher_downgrade_checking">Cargando versiones anteriores del cliente…</string>
     <string name="cf_launcher_downgrade_failed">No se pudo restaurar el cliente</string>
     <string name="cf_launcher_downgrade_status_unavailable">No hay una lista vigente de versiones compatibles con Classic Forever.</string>
     <string name="cf_launcher_downgrade_local_unknown">No se pudo identificar la versión del cliente instalado.</string>
