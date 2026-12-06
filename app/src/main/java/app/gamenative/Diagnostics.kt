@@ -68,6 +68,7 @@ internal object Diagnostics {
     private val repeatGroups = LinkedHashMap<RepeatKey, RepeatGroup>(16, 0.75f, true) // guarded by queueLock
     @Volatile private var processSessionId: String? = null
     @Volatile private var gameSessionId: String? = null
+    private var lastGameSessionId: String? = null
     @Volatile private var activeGameContext: JSONObject? = null
     @Volatile private var activeGameRoot: String? = null
     @Volatile private var appContext: Context? = null
@@ -260,12 +261,14 @@ internal object Diagnostics {
         selected.takeIf { it.isNotBlank() }?.let { it to raw.second }
     }.getOrNull()
 
-    private fun installationId(context: Context): String = synchronized(idLock) {
+    internal fun installationId(context: Context): String = synchronized(idLock) {
         val preferences = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
         preferences.getString("installationId", null) ?: UUID.randomUUID().toString().also {
             check(preferences.edit().putString("installationId", it).commit())
         }
     }
+
+    internal fun feedbackGameSessionId(): String? = synchronized(idLock) { gameSessionId ?: lastGameSessionId }
 
     fun beginGameSession(context: Context, root: File, region: String, mode: String, gpu: String, driver: String): String {
         val session = UUID.randomUUID().toString()
@@ -493,6 +496,7 @@ internal object Diagnostics {
     fun endGameSession() {
         synchronized(idLock) {
             val id = gameSessionId ?: return
+            lastGameSessionId = id
             worldProbeEpoch++
             closeWorldForegroundSegmentLocked(System.nanoTime())
             firstWoWFramePending = false

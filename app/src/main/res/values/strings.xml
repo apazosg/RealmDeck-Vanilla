@@ -10,6 +10,17 @@
     <string name="yes">Yes</string>
     <string name="no">No</string>
     <string name="cancel">Cancel</string>
+    <string name="feedback_button">Report / Suggest</string>
+    <string name="feedback_title">Report or suggest</string>
+    <string name="feedback_created">Ticket created</string>
+    <string name="feedback_issue_link">Open ticket #%1$d</string>
+    <string name="feedback_bug">Problem</string>
+    <string name="feedback_suggestion">Improvement</string>
+    <string name="feedback_description">Description</string>
+    <string name="feedback_public_note">Public GitHub ticket: includes your installation ID, most recent game session ID (if available), device model, app version and submission time (UTC).</string>
+    <string name="feedback_error">Could not create the ticket. Please try again.</string>
+    <string name="feedback_sending">Sending…</string>
+    <string name="feedback_send">Send</string>
     <string name="delete">Delete</string>
 
     <!-- Library Tabs -->

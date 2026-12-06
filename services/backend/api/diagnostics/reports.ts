@@ -1,7 +1,9 @@
 import { cursorId, databaseCursor, telemetry, telemetryRpc } from "../../lib/telemetry-store.js";
+import { createFeedbackIssue } from "../../src/feedback-issues.js";
 
 interface Request {
   method?: string;
+  url?: string;
   headers: Record<string, string | string[] | undefined>;
   query: Record<string, string | string[] | undefined>;
   body?: unknown;
@@ -64,6 +66,12 @@ function normalizeDevice(value: string): string {
 }
 
 export default async function handler(req: Request, res: Response): Promise<void> {
+  // The feedback rewrite shares this function to stay within Vercel Hobby's limit.
+  const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
+  if (pathname === "/api/feedback/issues" || req.query.feedback === "issues" || searchParams.get("feedback") === "issues") {
+    await createFeedbackIssue(req, res);
+    return;
+  }
   if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
     respond(res, 503, { error: "diagnostics-storage-not-configured" });
     return;

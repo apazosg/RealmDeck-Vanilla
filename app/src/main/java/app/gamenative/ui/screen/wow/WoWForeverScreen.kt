@@ -215,6 +215,7 @@ fun WoWForeverScreen(
     var showSettings by remember { mutableStateOf(false) }
     var showAddons by remember { mutableStateOf(false) }
     var showAssistant by remember { mutableStateOf(false) }
+    var showFeedback by remember { mutableStateOf(false) }
 
     suspend fun fetchAppUpdate(): AppUpdater.Release? {
         isCheckingAppUpdate = true
@@ -880,12 +881,14 @@ fun WoWForeverScreen(
                     ControllerNavigationLegend(compact = true)
                 }
                 appUpdate?.let { TextButton(onClick = { showAppUpdateDialog = true }, modifier = Modifier.height(30.dp).focusHighlight(ButtonDefaults.textShape), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(stringResource(R.string.cf_launcher_app_update_whats_new), color = WowGold, fontSize = 10.sp) } }
+                TextButton(onClick = { showFeedback = true }, modifier = Modifier.height(30.dp).focusHighlight(ButtonDefaults.textShape), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text(stringResource(R.string.feedback_button), color = Color(0xFFF1E7D5), fontSize = 11.sp) }
                 TextButton(onClick = { showDiagnostics = true }, modifier = Modifier.height(30.dp).focusHighlight(ButtonDefaults.textShape), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("ⓘ  ${stringResource(R.string.cf_launcher_diagnostics)}", color = Color(0xFFF1E7D5), fontSize = 11.sp) }
             }
         }
     }
 
     if (showAddons) ForeverAddonsScreen(gamePath = gamePath, onDismiss = { showAddons = false })
+    if (showFeedback) FeedbackIssueDialog(context = context, onDismiss = { showFeedback = false })
     if (BuildConfig.ASSISTANT_ENABLED) AssistantScreen(visible = showAssistant, onDismiss = { showAssistant = false }, chatAccount = true)
 
     if (showSettings) Dialog(
