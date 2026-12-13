@@ -150,6 +150,7 @@ android {
 
     // Configure Assets to be used in different variants
     sourceSets {
+        getByName("main").assets.srcDir(rootProject.file("realmdeck-go/assets"))
         getByName("modern") {
             assets {
                 srcDirs("src/modern/assets")

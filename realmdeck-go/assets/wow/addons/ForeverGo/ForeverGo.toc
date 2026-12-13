@@ -1,5 +1,5 @@
 ## Interface: 16001
-## Title: ForeverGo
+## Title: Realmdeck Go
 ## Notes: Touch-friendly windows, HUD and key bindings for the ForeverGo app. Loads ForeverGo_Touch or ForeverGo_Controller for the mode.
 ## IconTexture: Interface\AddOns\ForeverGo\Crest
 ## Version: 0.4.0

@@ -477,7 +477,7 @@ linkedElement("bags", "Bags", bags, SIZE, LINKED.bags)
 -- does not reappear when the driver shows its parent again. Opening is out of combat only, and so is the tap-outside catcher.
 -- What each button runs (SecureActionButton type "click" on the live micro button: its OnClick only needs the button enabled,
 -- not shown, so the parked micro menu still works, and the click stays secure, which keeps CharacterFrame untainted):
---   Character, Talents, Quest Log, Social (GuildMicroButton), Group Finder (LFDMicroButton), Collections, Shop,
+--   Character, Talents, Quest Log, Social (GuildMicroButton), Group Finder (LFDMicroButton), Collections, Legacy Talents,
 --   Achievements, Adventure Guide (EJMicroButton): click. The last four show only while their micro button exists.
 --   Professions: ProfessionMicroButton, else a macro running ToggleProfessionsBook.
 --   World Map: the client has no map micro button, so a macro running ToggleWorldMap (the TOGGLEWORLDMAP binding's body).
@@ -488,7 +488,7 @@ linkedElement("bags", "Bags", bags, SIZE, LINKED.bags)
 --   ForeverGo (the crest): no secure action; PostClick opens the settings hub (ns.Hub.Open, its last page).
 local EXTRAS = {
 	collections = { id = "collections", frame = "Collections", name = "Collections", icon = [[Interface\Icons\Ability_Mount_RidingHorse]], names = { "CollectionsMicroButton" } },
-	shop = { id = "shop", frame = "Shop", name = "Shop", icon = [[Interface\Icons\INV_Misc_Coin_02]], names = { "StoreMicroButton", "ShopMicroButton" } },
+	legacy = { id = "legacy", frame = "Legacy", name = "Legacy Talents", icon = [[Interface\Icons\INV_Shield_06]], names = { "LegacyMicroButton" } },
 	achievements = { id = "achievements", frame = "Achievements", name = "Achievements", icon = [[Interface\Icons\Achievement_General]], names = { "AchievementMicroButton" } },
 	guide = { id = "guide", frame = "Guide", name = "Adventure Guide", icon = [[Interface\Icons\INV_Misc_Book_11]], names = { "EJMicroButton" } },
 }
@@ -506,7 +506,7 @@ local RAIL = {
 	size = 48, gap = 6, top = 6, bottom = 6, labelGap = 8, label = 180, slop = 8, bar = 4, minThumb = 24,
 	scrim = 0.45, fade = 0.73, strata = "DIALOG", level = 20,
 }
-local RAIL_IDS = { "forevergo", "character", "spellbook", "professions", "talents", "map", "quest", "achievements", "social", "lfg", "guide", "collections", "shop", "gamemenu" }
+local RAIL_IDS = { "forevergo", "character", "spellbook", "professions", "talents", "map", "quest", "achievements", "social", "lfg", "guide", "collections", "legacy", "gamemenu" }
 local HIDE_SNIPPET = "control:Hide()"
 local GAME_MENU_SNIPPET = [[
 	control:Hide()
