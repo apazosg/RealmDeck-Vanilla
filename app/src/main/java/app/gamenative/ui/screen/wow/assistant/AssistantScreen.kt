@@ -48,6 +48,7 @@ internal fun AssistantScreen(visible: Boolean, onDismiss: () -> Unit, chatAccoun
     val settings = remember(context) { AssistantSettings(context) }
     val client = remember(context) { AssistantClient(context) }
     var enabled by remember { mutableStateOf(settings.enabled && client.savedSession() != null) }
+    var chatEnabled by remember(settings) { mutableStateOf(settings.chatEnabled) }
     var responseMode by remember { mutableStateOf(settings.responseMode) }
     var email by rememberSaveable { mutableStateOf(client.savedSession()?.user?.email.orEmpty()) }
     // Keep the draft across dialog closes, but do not save the OTP to instance state.
@@ -344,6 +345,13 @@ internal fun AssistantScreen(visible: Boolean, onDismiss: () -> Unit, chatAccoun
                 HorizontalDivider(color = WowForeverDialogStyle.border)
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     if (chatAccount) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Activar chat de voz", Modifier.weight(1f), color = WowGold)
+                            Switch(
+                                checked = chatEnabled,
+                                onCheckedChange = { chatEnabled = it; settings.chatEnabled = it },
+                            )
+                        }
                         Text("Toca el robot en partida y pulsa «Dictar y enviar». Por ejemplo, «Dile a Ana que no voy» envía «no voy» por susurro.", color = WowForeverDialogStyle.muted, style = MaterialTheme.typography.bodyMedium)
                     }
                     BoxWithConstraints(Modifier.fillMaxWidth()) {

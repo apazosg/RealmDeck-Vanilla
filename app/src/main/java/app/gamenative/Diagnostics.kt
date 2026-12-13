@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
+import android.hardware.display.DisplayManager
+import app.gamenative.utils.TfgVkManager
+import com.winlator.container.Container
 import android.os.PowerManager
 import android.util.Log
 import androidx.work.Constraints
@@ -60,8 +63,13 @@ internal object Diagnostics {
     private const val MAX_GRAPHICS_BUFFER_BYTES = 16 * 1024
     private val processDiagnosticsStartedAtMillis = System.currentTimeMillis()
     private const val XSERVER_SUMMARY_PREFIX = "rd-gfx/1 "
+    private const val SESSION_SUMMARY_PREFIX = "rd-gfx/2 "
     private const val MAX_PROCESS_SUMMARY_BYTES = 128
     private var lastXServerSummary: String? = null // Accessed only by the diagnostics executor.
+    private var activeGraphicsSummary: String? = null // guarded by idLock
+    private var tfgContainer: Container? = null // guarded by idLock
+    private var activeDriver: String? = null // guarded by idLock
+    private var gameExitReported = false // guarded by idLock
     internal val queueLock = Any()
     private data class RepeatKey(val sessionId: String, val game: String?, val source: String, val code: String, val message: String, val stackHash: String?)
     private data class RepeatGroup(val firstId: String, val firstAt: Long, var acknowledged: Boolean = false, var draftId: String? = null)
@@ -159,7 +167,7 @@ internal object Diagnostics {
         runCatching {
             io.execute {
                 runCatching { prune(app) }
-                runCatching { collectHistoricalAnrs(app) }
+                runCatching { collectHistoricalProcessExits(app) }
                 runCatching {
                     val directory = File(app.filesDir, "diagnostics")
                     if (uploadableFiles(directory).isNotEmpty() || repeatDrafts(directory).isNotEmpty()) schedule(app)
@@ -168,7 +176,7 @@ internal object Diagnostics {
         }
     }
 
-    private fun collectHistoricalAnrs(context: Context) {
+    private fun collectHistoricalProcessExits(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
         val exits = runCatching {
@@ -176,33 +184,44 @@ internal object Diagnostics {
         }.getOrNull() ?: return
         val preferences = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
         for (exit in exits) {
-            if (exit.reason != ApplicationExitInfo.REASON_ANR) continue
             runCatching {
                 val processName = exit.processName.takeIf { it.isNotBlank() } ?: context.packageName
                 val installationId = installationId(context)
                 val identity = "${exit.timestamp}:${exit.pid}:$processName"
                 val reportId = UUID.nameUUIDFromBytes("$installationId:android.anr:$identity".toByteArray(Charsets.UTF_8)).toString()
+                val exitReportId = UUID.nameUUIDFromBytes("$installationId:android.exit:$identity:${exit.reason}".toByteArray(Charsets.UTF_8)).toString()
+                val xServerSummary = runCatching { exit.processStateSummary }
+                    .getOrNull()?.takeIf { it.size <= MAX_PROCESS_SUMMARY_BYTES }
+                    ?.toString(Charsets.UTF_8)
+                val sessionSummary = xServerSummary?.takeIf { it.startsWith(SESSION_SUMMARY_PREFIX) }
+                    ?.removePrefix(SESSION_SUMMARY_PREFIX)?.split(' ', limit = 3)
+                val correlatedSession = sessionSummary?.getOrNull(0)?.takeIf { it.matches(Regex("[0-9a-fA-F-]{36}")) }
+                val summaryState = sessionSummary?.getOrNull(2)?.substringBefore(':')
+                val legacyXServerSummary = xServerSummary?.takeIf { it.startsWith(XSERVER_SUMMARY_PREFIX) }
+                    ?.removePrefix(XSERVER_SUMMARY_PREFIX)
+                val reason = androidExitReason(exit.reason)
+                val isAnr = exit.reason == ApplicationExitInfo.REASON_ANR
+                val id = if (isAnr) reportId else exitReportId
                 val alreadyReported = synchronized(queueLock) {
-                    reportId in preferences.getStringSet("reportedHistoricalAnrs", emptySet()).orEmpty()
+                    id in preferences.getStringSet("reportedHistoricalAnrs", emptySet()).orEmpty()
                 }
                 if (alreadyReported) return@runCatching
 
-                val traceResult = historicalAnrTrace(exit, exit.pid)
-                val xServerSummary = runCatching { exit.processStateSummary }
-                    .getOrNull()?.takeIf { it.size <= MAX_PROCESS_SUMMARY_BYTES }
-                    ?.toString(Charsets.UTF_8)?.takeIf { it.startsWith(XSERVER_SUMMARY_PREFIX) }
-                    ?.removePrefix(XSERVER_SUMMARY_PREFIX)
+                // Native crash traces are binary tombstone protos containing unredacted process data.
+                // Do not decode or attach that payload; retain the OS exit metadata instead.
+                val traceResult = if (exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) null
+                    else historicalAnrTrace(exit, exit.pid)
                 val occurredAt = Instant.ofEpochMilli(exit.timestamp).toString()
-                val reason = "ANR"
                 val report = JSONObject()
                     .put("schemaVersion", 1)
-                    .put("reportId", reportId)
+                    .put("reportId", id)
                     .put("installationId", installationId)
-                    .put("sessionId", reportId)
+                    .put("sessionId", correlatedSession ?: id)
                     .put("occurredAt", occurredAt)
                     .put("source", "crash")
-                    .put("error", JSONObject().put("code", "android.anr")
-                        .put("message", "Historical Android ANR; timestamp=$occurredAt; pid=${exit.pid}; process=$processName; reason=$reason (${exit.reason})"))
+                    .put("error", JSONObject().put("code", if (isAnr) "android.anr" else "android.process_exit")
+                        .put("message", if (isAnr) "Historical Android ANR; timestamp=$occurredAt; pid=${exit.pid}; process=$processName; reason=$reason (${exit.reason})"
+                            else "Historical Android process exit; timestamp=$occurredAt; pid=${exit.pid}; process=$processName; reason=$reason (${exit.reason})"))
                     .put("context", JSONObject()
                         .put("app", context.packageName)
                         .put("device", JSONObject()
@@ -213,8 +232,15 @@ internal object Diagnostics {
                     .put("events", JSONArray().put(JSONObject()
                         .put("timestamp", occurredAt).put("pid", exit.pid)
                         .put("processName", processName).put("reason", reason).put("reasonCode", exit.reason)
+                        .put("exitStatus", exit.status)
+                        .put("description", redact(exit.description.orEmpty()).take(500))
+                        .put("importance", exit.importance)
+                        .put("pssKb", exit.pss)
+                        .put("rssKb", exit.rss)
                         .put("traceAvailability", if (traceResult == null) "unavailable" else "available")
-                        .put("lastXServerConfig", xServerSummary)))
+                        .put("lastXServerConfig", legacyXServerSummary ?: sessionSummary?.getOrNull(2)?.substringAfter(':'))
+                        .put("worldEntered", summaryState == "1")
+                        .put("driver", sessionSummary?.getOrNull(1))))
                     .put("attachments", JSONObject().apply {
                         traceResult?.let { (trace, truncated) ->
                             val value = redact(trace) + if (truncated) "\n[trace truncated at 48 KiB]\n" else ""
@@ -224,16 +250,32 @@ internal object Diagnostics {
                 val bytes = report.toString().toByteArray(Charsets.UTF_8)
                 if (bytes.size > MAX_REPORT_BYTES) return@runCatching
                 val directory = File(context.filesDir, "diagnostics").apply { mkdirs() }
-                val destination = File(directory, "$reportId.json")
+                val destination = File(directory, "$id.json")
                 synchronized(queueLock) {
                     val reported = preferences.getStringSet("reportedHistoricalAnrs", emptySet()).orEmpty()
-                    if (reportId in reported) return@synchronized
-                    if (!destination.isFile && !writeQueued(directory, reportId, "$reportId.json", bytes)) return@synchronized
-                    val updated = reported.toMutableSet().apply { add(reportId) }
+                    if (id in reported) return@synchronized
+                    if (!destination.isFile && !writeQueued(directory, id, "$id.json", bytes)) return@synchronized
+                    val updated = reported.toMutableSet().apply { add(id) }
                     check(preferences.edit().putStringSet("reportedHistoricalAnrs", updated).commit())
                 }
             }.onFailure { /* Leave this exit record unmarked so a later startup retries it. */ }
         }
+    }
+
+    private fun androidExitReason(reason: Int): String = when (reason) {
+        ApplicationExitInfo.REASON_ANR -> "ANR"
+        ApplicationExitInfo.REASON_CRASH -> "Java crash"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "low memory"
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "initialization failure"
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "excessive resource usage"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "user requested"
+        ApplicationExitInfo.REASON_USER_STOPPED -> "user stopped"
+        ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "dependency died"
+        ApplicationExitInfo.REASON_SIGNALED -> "signal"
+        ApplicationExitInfo.REASON_EXIT_SELF -> "process exit"
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "permission change"
+        else -> "other"
     }
 
     private fun historicalAnrTrace(exit: ApplicationExitInfo, pid: Int): Pair<String, Boolean>? = runCatching {
@@ -282,12 +324,17 @@ internal object Diagnostics {
             launchOutcomeRecorded = false
             launchLoginRecorded = false
             worldEnteredRecorded = false
+            gameExitReported = false
+            activeDriver = driver.take(32)
+            activeGraphicsSummary = null
+            tfgContainer = null
             worldForegroundSegments.clear()
             worldForegroundStartedNs = 0L
             worldForegroundOwner = null
             worldProbeEpoch++
             firstWoWFramePending = true
             setGameContext(context, root, region, mode, gpu, driver)
+            queueProcessStateSummaryLocked()
             report(context, "launch", "launch.attempt", "Game launch attempt", includeAttachments = false)
             performanceBank.set(PerformanceBank())
             lastPerformanceSummary.set(JSONObject())
@@ -325,6 +372,7 @@ internal object Diagnostics {
             if (found) {
                 if (!worldEnteredRecorded) {
                     worldEnteredRecorded = true
+                    queueProcessStateSummaryLocked()
                     report(context, "launch", "launch.world_entered", "World marker first observed", includeAttachments = false)
                 }
                 if (worldForegroundStartedNs == 0L) {
@@ -450,23 +498,59 @@ internal object Diagnostics {
     }
 
     fun recordXServerConfiguration(renderer: String, mode: String, driver: String, dxvk: String,
-                                   fpsLimit: Int, x11Limit: Int, lsfgMultiplier: Int, sfCompat: Boolean?) {
+                                   fpsLimit: Int, x11Limit: Int, lsfgMultiplier: Int, sfCompat: Boolean?,
+                                   container: Container? = null) {
         val app = appContext ?: return
         // Android stores this with the exit record for this process, even if the UI is wedged.
         // Only configuration changes call here; no work is added to the per-frame path.
         val details = "r=$renderer m=$mode fps=$fpsLimit x11=$x11Limit " +
             "fg=$lsfgMultiplier sf=${sfCompat ?: "-"} drv=$driver dxvk=$dxvk"
+        synchronized(idLock) {
+            if (gameSessionId != null) {
+                tfgContainer = container?.takeIf(TfgVkManager::isTarget)
+                activeGraphicsSummary = "r=$renderer m=$mode drv=$driver dxvk=$dxvk".take(64)
+                queueProcessStateSummaryLocked()
+            }
+        }
         io.execute {
             if (details == lastXServerSummary) return@execute
             lastXServerSummary = details
             Log.i("RealmdeckGraphics", details)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val summary = (XSERVER_SUMMARY_PREFIX + details)
-                    .take(MAX_PROCESS_SUMMARY_BYTES).toByteArray(Charsets.US_ASCII)
-                runCatching { app.getSystemService(ActivityManager::class.java)?.setProcessStateSummary(summary) }
-                    .onFailure { Log.d("RealmdeckGraphics", "Process summary unavailable: ${it.javaClass.simpleName}") }
-            }
         }
+    }
+
+    private fun queueProcessStateSummaryLocked() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val context = appContext ?: return
+        val session = gameSessionId
+        if (session == null) {
+            runCatching { context.getSystemService(ActivityManager::class.java)?.setProcessStateSummary(ByteArray(0)) }
+                .onFailure { Log.d("RealmdeckGraphics", "Process summary unavailable: ${it.javaClass.simpleName}") }
+            return
+        }
+        val world = if (worldEnteredRecorded) "1" else "0"
+        val value = SESSION_SUMMARY_PREFIX + session + " " + (activeDriver ?: "unknown") + " " + world + ":" + (activeGraphicsSummary ?: "unknown")
+        io.execute {
+            if (session != gameSessionId) return@execute
+            val summary = value.take(MAX_PROCESS_SUMMARY_BYTES).toByteArray(Charsets.US_ASCII)
+            lastXServerSummary = value
+            runCatching { context.getSystemService(ActivityManager::class.java)?.setProcessStateSummary(summary) }
+                .onFailure { Log.d("RealmdeckGraphics", "Process summary unavailable: ${it.javaClass.simpleName}") }
+        }
+    }
+
+    fun onWoWProcessExit(context: Context, status: Int) {
+        synchronized(idLock) {
+            val session = gameSessionId ?: return
+            if (!worldEnteredRecorded || gameExitReported || status == 0) return
+            gameExitReported = true
+            report(context, "crash", "wow.process_exit", "WoW process exited after entering world; guest-program launcher status=$status",
+                listOf("sessionId=$session", "driver=${activeDriver ?: "unknown"}", "statusSource=guest-program-launcher-wrapper"))
+        }
+    }
+
+    fun markGameExitRequested() {
+        synchronized(idLock) { gameExitReported = true }
     }
 
     private fun hashDriverIdentity(context: Context, driver: String, session: String) {
@@ -517,6 +601,10 @@ internal object Diagnostics {
             cancelPerformanceTasksLocked()
             appContext?.let(::schedule)
             gameSessionId = null
+            tfgContainer = null
+            activeDriver = null
+            activeGraphicsSummary = null
+            queueProcessStateSummaryLocked()
             activeGameContext = null
             activeGameRoot = null
             gameWindowStarted = false
@@ -680,14 +768,17 @@ internal object Diagnostics {
         val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
         val chargeCurrentUa = batteryManager?.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
             ?.takeIf { it != Long.MIN_VALUE && it != 0L }?.let { kotlin.math.abs(it) }
-        val voltageMv = runCatching {
+        val battery = runCatching {
             context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                ?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)?.takeIf { it > 0 }
         }.getOrNull()
-        val batteryTemperatureC = runCatching {
-            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)?.takeIf { it > 0 }?.div(10.0)
-        }.getOrNull()
+        val voltageMv = battery?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)?.takeIf { it > 0 }
+        val batteryTemperatureC = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)?.takeIf { it > 0 }?.div(10.0)
+        val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.takeIf { it >= 0 }?.let { it != 0 }
+        val container = synchronized(idLock) { tfgContainer }
+        val control = container?.let(TfgVkManager::readControl)
+        val stats = container?.let(TfgVkManager::readStats)
+        val refreshHz = context.getSystemService(DisplayManager::class.java)
+            ?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.refreshRate?.takeIf { it.isFinite() && it > 0 }
         val memory = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memoryInfo = ActivityManager.MemoryInfo().also { runCatching { memory?.getMemoryInfo(it) } }
         val thermalStatus = runCatching {
@@ -703,6 +794,12 @@ internal object Diagnostics {
             .put("lastX11UpdateAgeMs", if (lastNs > 0L) ((nowNs - lastNs).coerceAtLeast(0L) / 1_000_000L) else JSONObject.NULL)
             .put("batteryPercent", batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } ?: JSONObject.NULL)
             .put("batteryTemperatureC", batteryTemperatureC ?: JSONObject.NULL)
+            .put("batteryPlugged", plugged ?: JSONObject.NULL)
+            .put("displayRefreshHz", refreshHz ?: JSONObject.NULL)
+            .put("tfgEnabled", control?.first ?: JSONObject.NULL)
+            .put("tfgTargetFps", control?.second ?: JSONObject.NULL)
+            .put("tfgOriginalFps", stats?.first ?: JSONObject.NULL)
+            .put("tfgVisualFps", stats?.second ?: JSONObject.NULL)
             .put("batteryPowerWatts", if (chargeCurrentUa != null && voltageMv != null) chargeCurrentUa * voltageMv / 1_000_000_000.0 else JSONObject.NULL)
             .put("powerScope", "device_battery")
             .put("cpuTemperatureC", SystemMetricsSources.readTemperatureC(SystemMetricsSources.cpuTempPaths()) ?: JSONObject.NULL)
@@ -715,6 +812,7 @@ internal object Diagnostics {
             bank.timelineLastFrameCount = frames
             if (bank.timeline.length() < 16) bank.timeline.put(point)
         }
+        Log.i("RealmdeckPerformance", point.toString())
     }
 
     private fun closeScheduledSample(bank: PerformanceBank) {

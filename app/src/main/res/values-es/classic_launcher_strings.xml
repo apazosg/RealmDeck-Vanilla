@@ -1,4 +1,5 @@
 <resources>
+    <string name="cf_local_dictation">Dictado local</string>
     <string name="cf_launcher_settings">Ajustes</string><string name="cf_launcher_diagnostics">Diagnóstico</string><string name="cf_launcher_adventure">Tu aventura continúa</string>
     <string name="cf_launcher_ready">Cliente listo</string><string name="cf_launcher_attention">Cliente requiere atención</string><string name="cf_launcher_unconfirmed">Estado sin confirmar</string><string name="cf_launcher_maintenance">Mantenimiento</string><string name="cf_launcher_online">Reino en línea</string><string name="cf_launcher_offline">Reino sin conexión</string><string name="cf_launcher_forever_plus_players_online">Jugadores en línea: %1$s</string>
     <string name="cf_launcher_update_account">Actualizar cuenta</string><string name="cf_launcher_setup_account">Configurar cuenta</string><string name="cf_launcher_allow_files">PERMITIR ARCHIVOS</string><string name="cf_launcher_update_client">ACTUALIZAR CLIENTE</string><string name="cf_launcher_install_game">INSTALAR JUEGO</string><string name="cf_launcher_update_game">ACTUALIZAR JUEGO</string><string name="cf_launcher_play">JUGAR</string><string name="cf_launcher_game_files">Archivos del juego</string><string name="cf_launcher_space_used">Espacio ocupado: %1$s</string>
@@ -49,6 +50,8 @@
     <string name="cf_launcher_downgrade_restored">Versión %1$s restaurada.</string>
     <string name="cf_launcher_downgrade_already_supported">La versión instalada %1$s ya es compatible.</string>
     <string name="cf_launcher_panvk_version">Versión de PanVK: %1$s</string>
+    <string name="cf_launcher_mali_driver">Controlador Mali: %1$s</string>
+    <string name="cf_launcher_system_vulkan">Vulkan del sistema</string>
     <string name="cf_launcher_panvk_details">%1$s · %2$s\nMesa %3$s</string>
     <string name="cf_launcher_panvk_order">Publicación más reciente primero; más reciente no implica mayor compatibilidad.</string>
     <string name="cf_launcher_app_check_updates">Buscar actualizaciones de la app</string><string name="cf_launcher_app_checking">Buscando actualizaciones de la app…</string><string name="cf_launcher_app_check_error">No se pudieron consultar las actualizaciones</string><string name="cf_launcher_app_update_found">Actualización de la app disponible</string><string name="cf_launcher_app_up_to_date">La app está actualizada</string><string name="cf_launcher_app_update_whats_new">Novedades</string>

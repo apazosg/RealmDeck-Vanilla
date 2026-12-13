@@ -1,5 +1,7 @@
 # 008 — Asistente IA
 
+> El dictado local de [010](../010-mobile-experience/spec.md) sustituye en la app al flujo de voz con agente descrito aquí.
+
 **Estado (29-11-2026):** chat de voz especializado implementado localmente (FR-16–19), pendiente de validación en juego y despliegue. FR-01–15, AC-01–09 y AG-01 se conservan como antecedentes del asistente general; no describen el panel activo.
 
 ## Objetivo y alcance

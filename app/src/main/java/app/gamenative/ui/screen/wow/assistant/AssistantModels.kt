@@ -171,6 +171,28 @@ internal class AssistantSettings(context: Context) {
         get() = preferences.getBoolean("enabled", false)
         set(value) { preferences.edit().putBoolean("enabled", value).apply() }
 
+    var chatEnabled: Boolean
+        get() = preferences.getBoolean("chat_enabled", true)
+        set(value) { preferences.edit().putBoolean("chat_enabled", value).apply() }
+
+    fun microphonePosition(): Pair<Float, Float>? {
+        if (!preferences.contains("mic_x")) return null
+        return preferences.getFloat("mic_x", 0f) to preferences.getFloat("mic_y", 0f)
+    }
+
+    fun saveMicrophonePosition(x: Float, y: Float) {
+        preferences.edit().putFloat("mic_x", x).putFloat("mic_y", y).apply()
+    }
+
+    fun observeChatEnabled(onChanged: (Boolean) -> Unit): () -> Unit {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "chat_enabled") onChanged(chatEnabled)
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onChanged(chatEnabled)
+        return { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     var responseMode: AssistantResponseMode
         get() = AssistantResponseMode.entries.firstOrNull { it.value == preferences.getString("response_mode", "text") }
             ?: AssistantResponseMode.TEXT

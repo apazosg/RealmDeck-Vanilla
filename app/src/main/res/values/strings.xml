@@ -22,6 +22,22 @@
     <string name="feedback_sending">Sending…</string>
     <string name="feedback_send">Send</string>
     <string name="delete">Delete</string>
+    <string name="assistant_chat_voice_title">Local voice chat</string>
+    <string name="assistant_chat_record">Record</string>
+    <string name="assistant_chat_send">Send</string>
+    <string name="assistant_chat_transcript">Transcript: %1$s</string>
+    <string name="assistant_chat_choose_channel">Choose a channel to send this message:</string>
+    <string name="assistant_chat_whisper_recipient">Whisper recipient</string>
+    <string name="assistant_chat_invalid_recipient">Enter a valid character name for Whisper.</string>
+    <string name="assistant_chat_back_to_channels">Back to channels</string>
+    <string name="assistant_chat_send_whisper">Send whisper</string>
+    <string name="assistant_chat_channel_say">Say</string>
+    <string name="assistant_chat_channel_yell">Yell</string>
+    <string name="assistant_chat_channel_whisper">Whisper</string>
+    <string name="assistant_chat_channel_general">General</string>
+    <string name="assistant_chat_channel_party">Party</string>
+    <string name="assistant_chat_channel_guild">Guild</string>
+    <string name="assistant_chat_channel_raid">Raid</string>
 
     <!-- Library Tabs -->
 
@@ -78,7 +94,8 @@
     <string name="input_controls">On-screen Controller</string>
     <string name="edit_controls">Edit On-screen Controller</string>
     <string name="edit_physical_controller">Edit Physical Controller</string>
-    <string name="quick_menu_title">Quick Menu</string>
+    <string name="quick_menu_title">Realmdeck</string>
+    <string name="quick_menu_subtitle">IN-GAME SESSION</string>
     <string name="quick_menu_back">Back</string>
     <string name="display_brightness">Display brightness</string>
     <string name="screen_effects">Screen Effects</string>
@@ -163,6 +180,9 @@
     <string name="performance_hud_clock_time">Clock time</string>
     <string name="performance_hud_cpu_temperature">CPU temperature</string>
     <string name="performance_hud_gpu_temperature">GPU temperature</string>
+    <string name="tfg_enabled">Frame generation (TFG)</string>
+    <string name="tfg_target_fps">Target FPS</string>
+    <string name="tfg_fps_stats">FPS — Original: %1$s · Visual: %2$s</string>
 
     <!-- Controller Binding Dialog -->
     <string name="bind_button">Bind: %1$s</string>

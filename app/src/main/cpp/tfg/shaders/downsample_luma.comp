@@ -1,0 +1,38 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrc;
+layout(set = 0, binding = 1, rg16f) uniform writeonly image2D uDstLuma;
+
+layout(push_constant) uniform PC {
+    ivec2 srcSize;
+    ivec2 dstSize;
+    int isRgb;
+} pc;
+
+float readVal(vec2 uv) {
+    vec4 v = texture(uSrc, uv);
+    return (pc.isRgb != 0) ? dot(v.rgb, vec3(0.299, 0.587, 0.114)) : v.r;
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= pc.dstSize.x || gid.y >= pc.dstSize.y) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(pc.dstSize);
+    vec2 t = 1.0 / vec2(pc.srcSize);
+
+    float c  = readVal(uv);
+    float l  = readVal(uv + vec2(-t.x, 0.0));
+    float r  = readVal(uv + vec2( t.x, 0.0));
+    float u  = readVal(uv + vec2(0.0, -t.y));
+    float d  = readVal(uv + vec2(0.0,  t.y));
+    float lu = readVal(uv + vec2(-t.x, -t.y));
+    float ru = readVal(uv + vec2( t.x, -t.y));
+    float ld = readVal(uv + vec2(-t.x,  t.y));
+    float rd = readVal(uv + vec2( t.x,  t.y));
+
+    float smoothL = (4.0*c + 2.0*(l+r+u+d) + (lu+ru+ld+rd)) / 16.0;
+    float grad = abs(r - l) + abs(d - u);
+    imageStore(uDstLuma, gid, vec4(smoothL, grad, 0.0, 1.0));
+}

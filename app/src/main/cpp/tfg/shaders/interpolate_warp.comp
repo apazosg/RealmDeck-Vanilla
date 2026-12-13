@@ -1,0 +1,65 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uPrev;
+layout(set = 0, binding = 1) uniform sampler2D uCurr;
+layout(set = 0, binding = 2) uniform sampler2D uFlow;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uOut;
+
+layout(push_constant) uniform PC {
+    ivec2 imgSize;
+    float alpha;
+} pc;
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= pc.imgSize.x || gid.y >= pc.imgSize.y) return;
+
+    vec2 invSize = 1.0 / vec2(pc.imgSize);
+    vec2 uv = (vec2(gid) + 0.5) * invSize;
+
+    vec4 fl = texture(uFlow, uv);
+    vec2 mv = fl.xy;
+    float conf = fl.z;
+    float isStatic = fl.w;
+
+    vec4 p0 = texture(uPrev, uv);
+    vec4 c0 = texture(uCurr, uv);
+    float staticDiff = length(p0.rgb - c0.rgb);
+
+    if (isStatic > 0.5 || staticDiff < 0.022 || conf < 0.15) {
+        vec4 outC = (staticDiff < 0.015) ? c0 : mix(p0, c0, 0.5);
+        imageStore(uOut, gid, vec4(outC.rgb, c0.a));
+        return;
+    }
+
+    // Flow divergence check across neighboring flow cells to detect character silhouettes
+    vec2 mvL = textureOffset(uFlow, uv, ivec2(-1, 0)).xy;
+    vec2 mvR = textureOffset(uFlow, uv, ivec2( 1, 0)).xy;
+    vec2 mvU = textureOffset(uFlow, uv, ivec2(0, -1)).xy;
+    vec2 mvD = textureOffset(uFlow, uv, ivec2(0,  1)).xy;
+    float flowDiscont = length(mvR - mvL) + length(mvD - mvU);
+    float edgeDamp = clamp(1.0 - max(0.0, flowDiscont - 6.0) / 28.0, 0.35, 1.0);
+
+    vec2 uvPrev = clamp(uv - pc.alpha * mv * invSize, vec2(0.0), vec2(1.0));
+    vec2 uvCurr = clamp(uv + (1.0 - pc.alpha) * mv * invSize, vec2(0.0), vec2(1.0));
+
+    vec4 wp = texture(uPrev, uvPrev);
+    vec4 wc = texture(uCurr, uvCurr);
+
+    float warpDiff = length(wp.rgb - wc.rgb);
+    float wOk = clamp(1.0 - warpDiff * 2.2, 0.0, 1.0) * conf * edgeDamp;
+
+    vec4 warped = mix(wp, wc, pc.alpha);
+    vec4 disocc = mix(c0, warped, 0.25);
+    vec4 outC = mix(disocc, warped, wOk);
+
+    vec3 nb = 0.25 * (
+        texture(uCurr, clamp(uvCurr + vec2(invSize.x, 0.0), 0.0, 1.0)).rgb +
+        texture(uCurr, clamp(uvCurr - vec2(invSize.x, 0.0), 0.0, 1.0)).rgb +
+        texture(uCurr, clamp(uvCurr + vec2(0.0, invSize.y), 0.0, 1.0)).rgb +
+        texture(uCurr, clamp(uvCurr - vec2(0.0, invSize.y), 0.0, 1.0)).rgb
+    );
+    vec3 sharp = clamp(outC.rgb + 0.14 * (outC.rgb - nb) * wOk, 0.0, 1.0);
+    imageStore(uOut, gid, vec4(sharp, c0.a));
+}

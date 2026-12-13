@@ -22,7 +22,7 @@ tools/build_forever_patcher.sh app/src/main/jniLibs/arm64-v8a/libforever_patcher
 
 Los scripts preparan componentes externos fijados/verificados y la biblioteca JNI ARM64, y Gradle genera la variante `modernDebug`. La ruta de salida de APK queda bajo `app/build/outputs/apk/modern/debug/`. El proyecto también contiene `.so` versionadas en `app/src/main/jniLibs/arm64-v8a/`; el script nativo construye `forever_patcher_jni`, que corresponde a la función de modo privado descrita en el [README nativo](../../native/forever-patcher/README.md). Los comandos de esta guía no se ejecutaron en esta fase; la compilación release 0.0.4 y la publicación de su asset sí están verificadas por separado en [despliegue](deployment.md#apk-android).
 
-El panel **Chat de voz** se incluye por defecto. Para compilar sin él, usa `./gradlew assembleModernDebug -PassistantEnabled=false`; con `-PassistantEnabled=true` se incluye explícitamente. El robot aparece dentro del mundo de WoW Forever, no en el launcher. No depende de la preferencia de activación del asistente anterior.
+El interruptor **Dictado local** está en **Ajustes** del launcher. El micrófono aparece dentro del mundo cuando el dictado está activo.
 
 Para usar componentes de runtime ya descargados, `tools/fetch_components.sh /ruta/componentes` acepta un directorio local. La preparación Mali y sus hashes están implementados en `tools/fetch_mali_components.sh`, `tools/stage_mali_components.py` y `tools/components.sha256`; no se requiere añadir archivos de juego al repositorio.
 
@@ -39,10 +39,11 @@ La identidad procede de `applicationId`/`namespace` en Gradle y de `.MainActivit
 
 ### Usar el chat de voz en WoW
 
-1. Inicia sesión desde **Asistente IA** en el launcher. Dentro del mundo, toca el robot de la esquina inferior derecha. No hace falta elegir canal: «grita hola» indica Yell, mientras que «hola» usa el canal por defecto.
-2. Pulsa **Dictar y enviar**. El asistente recibe el dictado y la lista social disponible del juego: puedes decir «Dile a Ana que ya llegué», «Respóndele al último: voy» o «¿Está Ana conectada?». El asistente decide el destinatario y el canal, pide aclaración si falta información o consulta `/who` si hace falta.
+1. En Android 12 o posterior, comprueba que tienes reconocimiento de voz en el dispositivo y el idioma instalado. Dentro del juego, toca el micrófono, concede el permiso si se solicita y dicta solo el mensaje. No necesitas una cuenta del asistente.
+2. Cuando aparezca **Escuchando…**, habla. Si el motor proporciona texto parcial, verás las palabras mientras dictas. **Enviar** está en la cabecera desde el inicio: usa el texto visible o, si todavía no aparece, solicita el resultado final. Todavía no se publica nada: se abre el selector de canales de Android.
+3. Toca el canal para publicar. Para un mensaje privado, elige **Susurro**, escribe el nombre del personaje y envía. Puedes volver a los canales sin perder el texto o cancelar sin enviarlo.
 
-Sin sesión se indica dónde iniciar sesión y no se manda nada. El texto del chat entrante no se lee en voz alta ni se envía al agente. De los susurros solo se conservan los nombres de los remitentes, que se incluyen en el contexto de tu siguiente dictado. La compilación y las sondas locales están registradas en la [spec 008](../../specs/008-ai-assistant/spec.md); aún no se ha validado el flujo de chat de voz de extremo a extremo dentro de WoW ni desplegado el backend de esta evolución.
+El addon indica si estás en el mundo y permite identificar General. El panel y el selector pertenecen a la app. Véase la [especificación de dictado local](../../specs/010-mobile-experience/spec.md).
 
 ## Backend
 

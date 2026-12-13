@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: ForeverGo Controller
+## Notes: ForeverGo with a controller: no touch interface, only a mover for the app's voice button. ForeverGo loads it in controller mode.
+## IconTexture: Interface\AddOns\ForeverGo\Crest
+## Version: 0.4.0
+## Dependencies: ForeverGo
+## LoadOnDemand: 1
+
+Controller.lua

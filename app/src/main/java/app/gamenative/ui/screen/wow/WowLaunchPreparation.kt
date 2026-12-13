@@ -2,6 +2,7 @@ package app.gamenative.ui.screen.wow
 
 import android.content.Context
 import android.os.Build
+import android.view.InputDevice
 import app.gamenative.R
 import app.gamenative.ui.screen.wow.WowClientDownloader.BUILD_INFO
 import app.gamenative.ui.screen.wow.WowClientDownloader.EXE_NAME
@@ -16,6 +17,7 @@ import com.winlator.contents.ContentProfile
 import com.winlator.contents.ContentsManager
 import com.winlator.core.FileUtils
 import com.winlator.core.TarCompressorUtils
+import com.winlator.inputcontrols.ControllerManager
 import com.winlator.xenvironment.ImageFs
 import com.winlator.xenvironment.ImageFsInstaller
 import org.json.JSONObject
@@ -51,6 +53,8 @@ internal fun prepareLaunch(
     onStatus: (String) -> Unit,
 ): String {
     app.gamenative.Diagnostics.recordLaunchPhase("runtime", "$PROTON_VERSION-$PROTON_VERSION_CODE")
+    val hasPhysicalGamepad = InputDevice.getDeviceIds().any { id -> ControllerManager.isGameController(InputDevice.getDevice(id)) }
+    val launchEpoch = System.currentTimeMillis() / 1000
     val addonStore = ForeverAddons.Store(File(gameRoot, FLAVOR_DIR))
     if (addonStore.hasPendingTransaction()) addonStore.recover()
     AssistantSavedVariables.recover(context, gameRoot, forceSnapshotCheck = true)
@@ -60,8 +64,8 @@ internal fun prepareLaunch(
     check(File(gameRoot, BUILD_INFO).exists()) { context.getString(R.string.cf_launcher_missing_build_info, BUILD_INFO, gameRoot.absolutePath) }
     try {
         val storageLimitGb = prefs(context).getInt(CAS_SIZE_LIMIT, 0)
-        ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context), graphicsQuality, storageLimitGb, renderScalePercent)
-        installRealmDeckBridgeAddon(context, File(gameRoot, FLAVOR_DIR), prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM))
+        ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context), graphicsQuality, storageLimitGb, renderScalePercent, hasPhysicalGamepad)
+        installRealmDeckBridgeAddon(context, File(gameRoot, FLAVOR_DIR), prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM), hasPhysicalGamepad, launchEpoch)
         if (serverMode != BattleNetSignIn.ServerMode.OFFICIAL) {
             val contract = File(context.filesDir, "forever/contract.json")
             contract.parentFile?.mkdirs()
@@ -81,11 +85,11 @@ internal fun prepareLaunch(
                 throw IllegalStateException(context.getString(R.string.cf_launcher_patch_unavailable), e)
             }
             if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) {
-                ensureClassicForeverConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent)
+                ensureClassicForeverConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent, hasPhysicalGamepad)
             } else if (serverMode == BattleNetSignIn.ServerMode.FOREVER_EU) {
-                ensureForeverEuConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent)
+                ensureForeverEuConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent, hasPhysicalGamepad)
             } else {
-                ensureForeverPlusConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent)
+                ensureForeverPlusConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent, hasPhysicalGamepad)
             }
         }
     } catch (e: Exception) {
@@ -145,24 +149,47 @@ private fun legacyRealmDeckAddons(interfaceDir: File) =
         listOf("WoWForeverCameraZoom", "WoWForeverAssistantBridge").map { name -> File(interfaceDir, "$folder/$name") }
     }
 
-private fun installRealmDeckBridgeAddon(context: Context, flavorRoot: File, zoom: Float) {
+private fun installRealmDeckBridgeAddon(
+    context: Context,
+    flavorRoot: File,
+    zoom: Float,
+    hasPhysicalGamepad: Boolean = false,
+    launchEpoch: Long = System.currentTimeMillis() / 1000,
+) {
     val interfaceDir = File(flavorRoot, "Interface")
     val disabled = File(interfaceDir, ".forever-addons/disabled")
     val disabledAddon = File(disabled, "RealmDeckBridge")
     val addon = if (disabledAddon.exists()) disabledAddon else File(interfaceDir, "AddOns/RealmDeckBridge")
     addon.mkdirs()
-    context.assets.open("assistant/AssistantChatWorld.lua").use { input ->
-        File(addon, "AssistantChatWorld.lua").outputStream().use(input::copyTo)
-    }
-    context.assets.open("assistant/CameraZoom.lua").use { input ->
-        File(addon, "CameraZoom.lua").outputStream().use(input::copyTo)
+    for (name in listOf("AssistantChatWorld.lua", "CameraZoom.lua", "MobileHUD.lua", "MobileUI.lua")) {
+        context.assets.open("assistant/$name").use { input ->
+            File(addon, name).outputStream().use(input::copyTo)
+        }
     }
     val configuredZoom = zoom.coerceIn(CAMERA_ZOOM_RANGE)
     File(addon, "Config.lua").writeText("local _, addon = ...\naddon.cameraZoom = $configuredZoom\n")
     context.assets.open("assistant/RealmDeckBridge.toc").use { input ->
         File(addon, "RealmDeckBridge.toc").outputStream().use(input::copyTo)
     }
+    val addonsDir = File(interfaceDir, "AddOns")
+    for (name in listOf("ForeverGo", "ForeverGo_Touch", "ForeverGo_Controller")) {
+        copyAssetTree(context, "wow/addons/$name", File(addonsDir, name))
+    }
+    File(addonsDir, "ForeverGo/Settings.lua").writeText(
+        "ForeverGoAppSettings = { heartbeat = time(), keys = { { key = 'STICK', point = 'BOTTOMLEFT', x = 56, y = 36, size = 174, maxScale = 1.8 }, { key = 'JUMP', point = 'BOTTOMRIGHT', x = 168.5, y = 22, size = 42 } }, session = { v = '${if (hasPhysicalGamepad) "pad" else "touch"}', at = $launchEpoch } }\n",
+    )
     legacyRealmDeckAddons(interfaceDir).forEach { retireLegacyAddon(it, interfaceDir) }
+}
+
+private fun copyAssetTree(context: Context, assetPath: String, destination: File) {
+    val entries = context.assets.list(assetPath).orEmpty()
+    if (entries.isEmpty()) {
+        destination.parentFile?.mkdirs()
+        context.assets.open(assetPath).use { input -> destination.outputStream().use(input::copyTo) }
+    } else {
+        destination.mkdirs()
+        entries.forEach { entry -> copyAssetTree(context, "$assetPath/$entry", File(destination, entry)) }
+    }
 }
 
 private fun retireLegacyAddon(addon: File, interfaceDir: File) {
@@ -180,10 +207,19 @@ private fun retireLegacyAddon(addon: File, interfaceDir: File) {
 private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsProfile, screenSize: String): JSONObject {
     val samsungEnv = if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) " FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1" else ""
     val driverDir = File(context.filesDir, "contents/adrenotools/${gpu.driver}")
-    val maliEnv = if (gpu.mali) " ADRENOTOOLS_DRIVER_PATH=${driverDir.path}/ ADRENOTOOLS_DRIVER_NAME=libvulkan_panfrost.so WINEDLLOVERRIDES=${WowGraphicsProfile.MALI_COMPILER_OVERRIDE}" else ""
+    val maliEnv = if (gpu.mali) {
+        val adrenotoolsEnv = if (gpu.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER) "" else " ADRENOTOOLS_DRIVER_PATH=${driverDir.path}/ ADRENOTOOLS_DRIVER_NAME=libvulkan_panfrost.so"
+        "$adrenotoolsEnv WINEDLLOVERRIDES=${WowGraphicsProfile.MALI_COMPILER_OVERRIDE}"
+    } else ""
     val envVars = "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB mesa_glthread=true WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=mailbox TU_DEBUG=${gpu.tuDebug} VKD3D_SHADER_MODEL=6_0 PULSE_LATENCY_MSEC=144$maliEnv$samsungEnv"
     val graphicsConfig = if (gpu.mali) {
-        "version=${gpu.driver},adrenotoolsTurnip=1,${WowGraphicsProfile.MALI_GRAPHICS_OPTIONS},quality=high"
+        val options = if (gpu.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER &&
+            Build.MANUFACTURER.equals("Google", ignoreCase = true) && Build.MODEL == "Pixel 10a"
+        ) WowGraphicsProfile.MALI_GRAPHICS_OPTIONS
+            .replace("bcnEmulation=none", "bcnEmulation=full")
+            .replace("bcnEmulationCache=0", "bcnEmulationCache=1")
+        else WowGraphicsProfile.MALI_GRAPHICS_OPTIONS
+        "version=${gpu.driver},adrenotoolsTurnip=1,$options,quality=high"
     } else {
         "version=${gpu.driver},adrenotoolsTurnip=1,resourceType=buffer,bcnEmulation=auto,quality=high"
     }
@@ -192,7 +228,7 @@ private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsPr
         put("name", "WoW Forever")
         put("screenSize", screenSize)
         put("envVars", envVars)
-        put("graphicsDriver", "Wrapper")
+        put("graphicsDriver", if (gpu.mali && gpu.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER) "wrapper-gamenative" else "Wrapper")
         put("graphicsDriverVersion", gpu.driver)
         put("graphicsDriverConfig", graphicsConfig)
         put(
@@ -255,6 +291,7 @@ internal fun ensureGameConfig(
     graphicsQuality: WowGraphicsQuality? = null,
     storageLimitGb: Int = 0,
     renderScalePercent: Int = DEFAULT_RENDER_SCALE_PERCENT,
+    hasPhysicalGamepad: Boolean = false,
 ) {
     val flavorDir = File(root, FLAVOR_DIR)
     flavorDir.mkdirs()
@@ -282,7 +319,12 @@ internal fun ensureGameConfig(
         configWtf.writeText(CONFIG_DEFAULTS.entries.joinToString("\n") { "SET ${it.key} ${it.value}" } + "\n")
     }
 
-    val forced = mapOf("gxApi" to CONFIG_DEFAULTS.getValue("gxApi"), "portal" to "\"${region?.name ?: portalOf(root)}\"", CAS_SIZE_LIMIT to "\"$storageLimitGb\"") +
+    val forced = mapOf(
+        "gxApi" to CONFIG_DEFAULTS.getValue("gxApi"),
+        "portal" to "\"${region?.name ?: portalOf(root)}\"",
+        CAS_SIZE_LIMIT to "\"$storageLimitGb\"",
+        "InputDeviceInterfaceStyle" to if (hasPhysicalGamepad) "\"1\"" else "\"0\"",
+    ) +
         (graphicsQuality?.settings?.mapValues { (_, value) -> "\"$value\"" } ?: emptyMap()) +
         RESOLUTION_KEYS.associateWith { "\"$screenSize\"" } + ("RenderScale" to "\"${renderScalePercent / 100.0}\"")
     val forcedLines = forced.map { (key, value) -> "SET $key $value" }
@@ -303,6 +345,7 @@ internal fun ensureClassicForeverConfig(
     graphicsQuality: WowGraphicsQuality? = null,
     storageLimitGb: Int = 0,
     renderScalePercent: Int = DEFAULT_RENDER_SCALE_PERCENT,
+    hasPhysicalGamepad: Boolean = false,
 ) {
     val classic = File(root, "$FLAVOR_DIR/WTF/ClassicForever.wtf")
     classic.parentFile?.mkdirs()
@@ -313,7 +356,12 @@ internal fun ensureClassicForeverConfig(
         val defaults = CONFIG_DEFAULTS.filterKeys { it != "agentUID" }
         classic.writeText(defaults.entries.joinToString("\n") { (key, value) -> "SET $key $value" } + "\n")
     }
-    val forced = mapOf("gxApi" to "\"D3D11\"", "portal" to "\"auth.gpon.com.co\"", CAS_SIZE_LIMIT to "\"$storageLimitGb\"") +
+    val forced = mapOf(
+        "gxApi" to "\"D3D11\"",
+        "portal" to "\"auth.gpon.com.co\"",
+        CAS_SIZE_LIMIT to "\"$storageLimitGb\"",
+        "InputDeviceInterfaceStyle" to if (hasPhysicalGamepad) "\"1\"" else "\"0\"",
+    ) +
         (graphicsQuality?.settings?.mapValues { (_, value) -> "\"$value\"" } ?: emptyMap()) +
         RESOLUTION_KEYS.associateWith { "\"$screenSize\"" } + ("RenderScale" to "\"${renderScalePercent / 100.0}\"")
     val forcedLines = forced.map { (key, value) -> "SET $key $value" }
@@ -330,13 +378,19 @@ internal fun ensureForeverPlusConfig(
     graphicsQuality: WowGraphicsQuality? = null,
     storageLimitGb: Int = 0,
     renderScalePercent: Int = DEFAULT_RENDER_SCALE_PERCENT,
+    hasPhysicalGamepad: Boolean = false,
 ) {
     val config = File(root, "$FLAVOR_DIR/WTF/ForeverPlus.wtf")
     config.parentFile?.mkdirs()
     if (!config.exists()) {
         config.writeText(CONFIG_DEFAULTS.entries.joinToString("\n") { (key, value) -> "SET $key $value" } + "\n")
     }
-    val forced = mapOf("gxApi" to "\"D3D11\"", "portal" to "\"play.wowforeverplus.net\"", CAS_SIZE_LIMIT to "\"$storageLimitGb\"") +
+    val forced = mapOf(
+        "gxApi" to "\"D3D11\"",
+        "portal" to "\"play.wowforeverplus.net\"",
+        CAS_SIZE_LIMIT to "\"$storageLimitGb\"",
+        "InputDeviceInterfaceStyle" to if (hasPhysicalGamepad) "\"1\"" else "\"0\"",
+    ) +
         (graphicsQuality?.settings?.mapValues { (_, value) -> "\"$value\"" } ?: emptyMap()) +
         RESOLUTION_KEYS.associateWith { "\"$screenSize\"" } + ("RenderScale" to "\"${renderScalePercent / 100.0}\"")
     val forcedLines = forced.map { (key, value) -> "SET $key $value" }
@@ -355,13 +409,19 @@ internal fun ensureForeverEuConfig(
     graphicsQuality: WowGraphicsQuality? = null,
     storageLimitGb: Int = 0,
     renderScalePercent: Int = DEFAULT_RENDER_SCALE_PERCENT,
+    hasPhysicalGamepad: Boolean = false,
 ) {
     val config = File(root, "$FLAVOR_DIR/WTF/FConfig.wtf")
     config.parentFile?.mkdirs()
     if (!config.exists()) {
         config.writeText(CONFIG_DEFAULTS.entries.joinToString("\n") { (key, value) -> "SET $key $value" } + "\n")
     }
-    val forced = mapOf("gxApi" to "\"D3D11\"", "portal" to "\"logon.foreverwow.biz:1119\"", CAS_SIZE_LIMIT to "\"$storageLimitGb\"") +
+    val forced = mapOf(
+        "gxApi" to "\"D3D11\"",
+        "portal" to "\"logon.foreverwow.biz:1119\"",
+        CAS_SIZE_LIMIT to "\"$storageLimitGb\"",
+        "InputDeviceInterfaceStyle" to if (hasPhysicalGamepad) "\"1\"" else "\"0\"",
+    ) +
         (graphicsQuality?.settings?.mapValues { (_, value) -> "\"$value\"" } ?: emptyMap()) +
         RESOLUTION_KEYS.associateWith { "\"$screenSize\"" } + ("RenderScale" to "\"${renderScalePercent / 100.0}\"")
     val forcedLines = forced.map { (key, value) -> "SET $key $value" }
@@ -387,7 +447,9 @@ internal fun portalOf(root: File) =
 private fun installBundledComponents(context: Context, gpu: WowGraphicsProfile, onStatus: (String) -> Unit) {
     installDriver(context, "Turnip-WoW-scheduler-test", "turnip-wow-scheduler-test.zip", onStatus)
     installDriver(context, "Turnip-V32-RP6sched", "turnip-V32-RP6sched.zip", onStatus)
-    if (gpu.mali) installDriver(context, gpu.driver, WowGraphicsProfile.panvkVersion(gpu.driver).asset, onStatus)
+    if (gpu.mali && gpu.driver != WowGraphicsProfile.SYSTEM_VULKAN_DRIVER) {
+        installDriver(context, gpu.driver, WowGraphicsProfile.panvkVersion(gpu.driver).asset, onStatus)
+    }
 
     val protonDir = File(ImageFs.getSharedProtonDir(context), PROTON_VERSION)
     if (!File(protonDir, "profile.json").exists() || !File(protonDir, "bin/wine").exists()) {

@@ -16,6 +16,12 @@ Incluye configuración del contenedor, configuración de juego, runtimes/drivers
 
 La configuración común actual reporta `graphicsDriver=Wrapper`, `displayRenderer=vulkan`, `dxwrapper=dxvk-3.2-upstream-arm64-1011dd9-1`, `wineVersion=proton-11.0-14.1-arm64ec-18`, variante `bionic` y `wow64Mode=true`; usa el contenedor `wow_forever` y asigna `G:` a raíz del juego. WoW tiene `gxApi "D3D11"`, para que DXVK traduzca D3D11 a Vulkan. Renderer Mali selecciona por detección textual `Mali` PanVK 26.3.1 predeterminado y opciones específicas; variantes PanVK beta17/JimVulkan se enumeran como perfiles. Adreno mantiene perfiles Turnip. La biblioteca Mali se carga por la ruta privada del wrapper y no reemplaza el driver Android del sistema. La identidad runtime y los assets seleccionados se declaran en [`WowLaunchPreparation.kt`](../../app/src/main/java/app/gamenative/ui/screen/wow/WowLaunchPreparation.kt#L25-L29); los dos WCP Proton anteriores ya no forman parte del bundle actual.
 
+### Presentación y cadencia de WoW (fase 2)
+
+`TfgVkManager` selecciona la capa Vulkan `VK_LAYER_TFG_framegen` para `wow_forever` Bionic con PanVK o Turnip. La opción Mali `System Vulkan` queda fuera de esa selección. `BionicProgramLauncherComponent` prepara la capa en lugar de LSFG y `XServerScreen` desactiva el limitador heredado. Gradle empaqueta `libtfg.so` ARM64; su [compilación nativa](../../app/src/main/cpp/tfg/build.sh) es independiente.
+
+Con TFG activo el objetivo predeterminado de 45 FPS visuales corresponde a 22,5 originales y generación ×2. Desactivado, se limita directamente la presentación de originales al objetivo elegido. Android recibe una preferencia por el menor refresco compatible de al menos 60 Hz que repita cada fotograma un número entero de veces sin cambiar la resolución. No se garantiza el modo efectivo ni la tasa alcanzada. Turnip sigue pendiente de prueba en Adreno.
+
 ## Entradas, resultados y errores
 
 Entradas: `GpuProfile`, tamaño de pantalla, raíz, región y modo de servidor. Resultado: ID de contenedor o error por permisos, metadatos ausentes, contrato no instalable/unsafe, bridge no disponible o creación del contenedor. `ensureGameConfig` conserva ajustes iniciales existentes en gran medida y fuerza renderer/resolución/portal descritos en comentarios; también migra valores de config beta al crear la config nueva.

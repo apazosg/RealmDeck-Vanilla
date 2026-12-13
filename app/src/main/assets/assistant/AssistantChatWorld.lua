@@ -254,6 +254,153 @@ if SetOverrideBindingClick then
   SetOverrideBindingClick(marker, true, "CTRL-F11", "WoWForeverAssistantChatWorldCloseButton")
 end
 
+local voicePicker = CreateFrame("Frame", "RealmdeckVoiceChatPicker", UIParent, "BackdropTemplate")
+voicePicker:SetSize(360, 510)
+voicePicker:SetPoint("CENTER")
+voicePicker:SetFrameStrata("DIALOG")
+voicePicker:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background", edgeFile = "Interface/Tooltips/UI-Tooltip-Border", tile = true, tileSize = 16, edgeSize = 16, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+voicePicker:SetBackdropColor(0, 0, 0, 0.95)
+voicePicker:Hide()
+
+local voiceText = voicePicker:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+local voiceTranscriptScroll = CreateFrame("ScrollFrame", nil, voicePicker, "UIPanelScrollFrameTemplate")
+voiceTranscriptScroll:SetPoint("TOPLEFT", voicePicker, "TOPLEFT", 12, -12)
+voiceTranscriptScroll:SetSize(320, 130)
+local voiceTranscriptContent = CreateFrame("Frame", nil, voiceTranscriptScroll)
+voiceTranscriptContent:SetSize(300, 1)
+voiceTranscriptScroll:SetScrollChild(voiceTranscriptContent)
+voiceText:SetParent(voiceTranscriptContent)
+voiceText:SetPoint("TOPLEFT", voiceTranscriptContent, "TOPLEFT", 0, 0)
+voiceText:SetWidth(300)
+voiceText:SetJustifyH("LEFT")
+voiceText:SetJustifyV("TOP")
+voiceText:SetWordWrap(true)
+voiceText:SetHeight(1)
+
+local voiceScroll = CreateFrame("ScrollFrame", nil, voicePicker, "UIPanelScrollFrameTemplate")
+voiceScroll:SetPoint("TOPLEFT", voicePicker, "TOPLEFT", 12, -154)
+voiceScroll:SetPoint("BOTTOMRIGHT", voicePicker, "BOTTOMRIGHT", -32, 48)
+local voiceContent = CreateFrame("Frame", nil, voiceScroll)
+voiceContent:SetSize(310, 1)
+voiceScroll:SetScrollChild(voiceContent)
+local voiceButtons, voiceHeaders = {}, {}
+local voiceButtonIndex, voiceHeaderIndex = 0, 0
+
+local function closeVoicePicker()
+  voicePicker:Hide()
+end
+
+local function addVoiceChoice(label, handler, offset)
+  voiceButtonIndex = voiceButtonIndex + 1
+  local index = voiceButtonIndex
+  local button = voiceButtons[index]
+  if not button then
+    button = CreateFrame("Button", nil, voiceContent, "UIPanelButtonTemplate")
+    button:SetSize(300, 30)
+    voiceButtons[index] = button
+  end
+  button:ClearAllPoints()
+  button:SetPoint("TOPLEFT", voiceContent, "TOPLEFT", 0, -offset)
+  button:SetText(label)
+  button:SetScript("OnClick", function()
+    if handler() then closeVoicePicker() end
+  end)
+  button:Show()
+end
+
+local function addVoiceHeader(label, offset)
+  voiceHeaderIndex = voiceHeaderIndex + 1
+  local index = voiceHeaderIndex
+  local heading = voiceHeaders[index]
+  if not heading then
+    heading = voiceContent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    voiceHeaders[index] = heading
+  end
+  heading:ClearAllPoints()
+  heading:SetPoint("TOPLEFT", voiceContent, "TOPLEFT", 4, -offset)
+  heading:SetText(label)
+  heading:Show()
+end
+
+local function sendVoiceChat(text, route, target)
+  local send = SendChatMessage or (C_ChatInfo and C_ChatInfo.SendChatMessage)
+  if not send then return false end
+  if route == "GUILD" and not IsInGuild() then return false end
+  if route == "PARTY" and not IsInGroup() then return false end
+  if route == "RAID" and not IsInRaid() then return false end
+  if route == "CHANNEL" then
+    local channel = C_ChatInfo and C_ChatInfo.GetGeneralChannelLocalID and C_ChatInfo.GetGeneralChannelLocalID()
+    if not channel or channel < 1 then return false end
+    send(text, route, nil, channel)
+  elseif route == "WHISPER" then
+    if not target or target == "" then return false end
+    send(text, route, nil, target)
+  else
+    send(text, route)
+  end
+  return true
+end
+
+local function showVoicePicker(text)
+  text = (text or ""):match("^%s*(.-)%s*$")
+  if text == "" then return end
+  voiceText:SetText("Dictado: " .. text)
+  voiceText:SetHeight(math.max(voiceTranscriptScroll:GetHeight(), voiceText:GetStringHeight()))
+  voiceTranscriptContent:SetHeight(voiceText:GetHeight())
+  voiceTranscriptScroll:SetVerticalScroll(0)
+  for _, button in ipairs(voiceButtons) do button:Hide() end
+  for _, heading in ipairs(voiceHeaders) do heading:Hide() end
+  voiceButtonIndex, voiceHeaderIndex = 0, 0
+  local row = 0
+  local function choice(label, route, target)
+    addVoiceChoice(label, function() return sendVoiceChat(text, route, target) end, row * 34)
+    row = row + 1
+  end
+  local function header(label, offset)
+    addVoiceHeader(label, offset)
+  end
+  choice("Decir", "SAY")
+  if C_ChatInfo and C_ChatInfo.GetGeneralChannelLocalID and (C_ChatInfo.GetGeneralChannelLocalID() or 0) > 0 then choice("General", "CHANNEL") end
+  choice("Gritar", "YELL")
+  if IsInGuild() then choice("Hermandad", "GUILD") end
+  if IsInGroup() then choice("Grupo", "PARTY") end
+  if IsInRaid() then choice("Banda", "RAID") end
+  local target = UnitIsPlayer and UnitIsPlayer("target") and fullUnitName("target")
+  if target then choice("Susurrar a objetivo: " .. target, "WHISPER", target) end
+  local nearby, seen = {}, {}
+  for unit in pairs(nameplates) do
+    if UnitIsPlayer and UnitIsPlayer(unit) then
+      local name = fullUnitName(unit)
+      if name and not seen[name] then seen[name] = true; nearby[#nearby + 1] = name end
+    end
+  end
+  table.sort(nearby)
+  if #nearby > 0 then
+    header("Cercanos", row * 34 + 8)
+    row = row + 1
+    for _, name in ipairs(nearby) do choice("Susurrar a " .. name, "WHISPER", name) end
+  end
+  if #recentWhispers > 0 then
+    header("Recientes", row * 34 + 8)
+    row = row + 1
+    for _, name in ipairs(recentWhispers) do choice("Susurrar a " .. name, "WHISPER", name) end
+  end
+  for index = voiceButtonIndex + 1, #voiceButtons do voiceButtons[index]:Hide() end
+  for index = voiceHeaderIndex + 1, #voiceHeaders do voiceHeaders[index]:Hide() end
+  voiceContent:SetHeight(math.max(1, row * 34))
+  voiceScroll:SetVerticalScroll(0)
+  voicePicker:Show()
+end
+
+local cancelVoiceButton = CreateFrame("Button", nil, voicePicker, "UIPanelButtonTemplate")
+cancelVoiceButton:SetSize(120, 30)
+cancelVoiceButton:SetPoint("BOTTOM", voicePicker, "BOTTOM", 0, 10)
+cancelVoiceButton:SetText("Cancelar")
+cancelVoiceButton:SetScript("OnClick", closeVoicePicker)
+
+SLASH_REALMDECKVOICE1 = "/rdvoz"
+SlashCmdList.REALMDECKVOICE = showVoicePicker
+
 local function resize()
   if #pixels ~= 0 then resizeRelay() end
   local width, height = parent:GetWidth(), parent:GetHeight()
@@ -312,6 +459,7 @@ worldStatePoller:SetScript("OnUpdate", function(_, elapsed)
   elseif not inWorld and marker:IsShown() then
     marker:Hide()
     relay:Hide()
+    closeVoicePicker()
     pending = {}
     recentWhispers, nameplates = {}, {}
   end
@@ -322,6 +470,7 @@ marker:SetScript("OnEvent", function(self, event, ...)
     publishWorldState(false)
     self:Hide()
     relay:Hide()
+    closeVoicePicker()
     pending = {}
     recentWhispers, nameplates = {}, {}
   elseif event == "NAME_PLATE_UNIT_ADDED" then

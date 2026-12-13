@@ -116,6 +116,7 @@ import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.downloader.CoreDriverDownloader
 import app.gamenative.utils.LsfgQuickMenuHelper
 import app.gamenative.utils.LsfgVkManager
+import app.gamenative.utils.TfgVkManager
 import app.gamenative.utils.downloader.DXWrapperDownloader
 import app.gamenative.utils.downloader.GraphicsDriverDownloader
 import app.gamenative.utils.BrightnessManager
@@ -189,6 +190,7 @@ import com.winlator.xserver.ShmFramePacer
 import com.winlator.xserver.Window
 import com.winlator.xserver.WindowManager
 import com.winlator.xserver.XServer
+import com.winlator.xserver.XKeycode
 import com.winlator.xserver.extensions.PresentExtension
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -239,6 +241,37 @@ private fun initialFpsLimiterEnabled(container: Container): Boolean =
 private fun initialFpsLimiterTarget(container: Container): Int =
     parsePositiveFpsLimit(container.getExtra(FPS_LIMITER_TARGET_EXTRA))
         ?: DEFAULT_FPS_LIMITER_TARGET_HZ
+
+// Prefer the lowest native mode with even frame repeats, without changing resolution
+// or adding another game limiter. Android retains control of the actual panel rate.
+@Composable
+private fun TfgDisplayPreference(container: Container, view: View, window: android.view.Window) {
+    LaunchedEffect(container, view, window) {
+        val display = view.display ?: return@LaunchedEffect
+        val mode = display.mode
+        val rates = display.supportedModes.filter {
+            it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight
+        }.map { it.refreshRate }
+        val previous = window.attributes.preferredRefreshRate
+        val initial = withContext(Dispatchers.IO) { TfgVkManager.readControl(container).second }
+        fun prefer(rate: Float) {
+            val params = window.attributes
+            if (params.preferredRefreshRate == rate) return
+            params.preferredRefreshRate = rate
+            window.attributes = params
+        }
+        try {
+            TfgVkManager.targetFps.collect { saved ->
+                val fps = saved ?: initial
+                prefer(rates.filter { hz ->
+                    hz >= 59.9f && kotlin.math.abs(hz - kotlin.math.round(hz / fps) * fps) < 0.1f
+                }.minOrNull() ?: previous)
+            }
+        } finally {
+            prefer(previous)
+        }
+    }
+}
 
 private fun detectMaxRefreshRateHz(context: Context, attachedView: View?): Int {
     val display = attachedView?.display
@@ -448,6 +481,9 @@ fun XServerScreen(
         ContainerUtils.getContainer(context, appId)
     }
     val activity = remember(context) { BrightnessManager.findActivity(context) }
+    if (activity != null && TfgVkManager.isTarget(container)) {
+        TfgDisplayPreference(container, view, activity.window)
+    }
 
     DisposableEffect(activity) {
         onDispose {
@@ -515,6 +551,7 @@ fun XServerScreen(
 
     var win32AppWorkarounds: Win32AppWorkarounds? by remember { mutableStateOf(null) }
     var physicalControllerHandler: PhysicalControllerHandler? by remember { mutableStateOf(null) }
+    val wowTouchRouter = remember { WowTouchRouter() }
     var exitWatchJob: Job? by remember { mutableStateOf(null) }
     val keyboardEscMenuHandler = remember(scope) { KeyboardEscMenuHandler(scope) }
 
@@ -589,7 +626,7 @@ fun XServerScreen(
     )
 
     // LSFG tab in QuickMenu only visible when enabled in container settings
-    val isLsfgAvailable = LsfgQuickMenuHelper.isAvailable(container)
+    val isLsfgAvailable = !TfgVkManager.isTarget(container) && LsfgQuickMenuHelper.isAvailable(container)
     val initialLsfgSettings = remember(container.id) { LsfgQuickMenuHelper.readSettings(container) }
     var lsfgMultiplier by rememberSaveable(container.id) { mutableIntStateOf(initialLsfgSettings.multiplier) }
     var lsfgFlowScale by rememberSaveable(container.id) { mutableStateOf(initialLsfgSettings.flowScale) }
@@ -662,10 +699,13 @@ fun XServerScreen(
         performanceHudView?.setConfig(config)
     }
 
+    fun effectiveFpsLimit(): Int =
+        if (fpsLimiterEnabled && !TfgVkManager.isTarget(container)) fpsLimiterTarget else 0
+
     LaunchedEffect(xServerView, fpsLimiterEnabled, fpsLimiterTarget, lsfgMultiplier, lsfgFlowScale, lsfgPerformanceMode) {
         val renderer = xServerView?.renderer ?: return@LaunchedEffect
         val rendererName = renderer.javaClass.simpleName
-        val fpsLimit = if (fpsLimiterEnabled) fpsLimiterTarget else 0
+        val fpsLimit = effectiveFpsLimit()
         val lsfgOwnsPacing = isLsfgAvailable && lsfgMultiplier >= 2
         val dxvkVersion = DXVKHelper.parseConfig(container.dxWrapperConfig).get("version") ?: "unknown"
         app.gamenative.Diagnostics.recordXServerConfiguration(
@@ -673,11 +713,12 @@ fun XServerScreen(
             fpsLimit, if (lsfgOwnsPacing) 0 else fpsLimit,
             if (lsfgOwnsPacing) lsfgMultiplier else 1,
             container.sfCompatMode.takeIf { renderer is ASurfaceRenderer },
+            container,
         )
         app.gamenative.Diagnostics.updatePerformanceConfiguration(
             rendererName,
             container.screenSize.ifBlank { "unknown" },
-            if (fpsLimiterEnabled) fpsLimiterTarget.toString() else "unlimited",
+            if (fpsLimit > 0) fpsLimit.toString() else "unlimited",
             "configuredAvailable=$isLsfgAvailable,multiplier=$lsfgMultiplier,flowScale=$lsfgFlowScale,performanceMode=$lsfgPerformanceMode",
             container.dxWrapper,
             container.dxWrapperConfig,
@@ -714,9 +755,6 @@ fun XServerScreen(
         // presents, so SHM-presenting games never pass through it and would
         ShmFramePacer.setFrameRateLimit(limit)
     }
-
-    fun effectiveFpsLimit(): Int =
-        if (fpsLimiterEnabled) fpsLimiterTarget else 0
 
     fun applyLsfgSettings() {
         LsfgQuickMenuHelper.applySettings(
@@ -1731,6 +1769,76 @@ fun XServerScreen(
     }
 
     val isPortrait = container.isPortraitMode
+    val mobileContext = if (appId == WOW_CONTAINER_ID) {
+        rememberMobileContext(xServerView?.getxServer())
+    } else null
+    val lastPhysicalControllerForWow = remember(xServerView) { mutableStateOf<Boolean?>(null) }
+    val lastPadSyncRequest = remember(xServerView) { mutableStateOf<Boolean?>(null) }
+    val reloadShortcutSent = remember(xServerView) { mutableStateOf(false) }
+    LaunchedEffect(
+        appId,
+        xServerView,
+        hasPhysicalController,
+        mobileContext?.pad,
+        mobileContext?.typing,
+        mobileContext?.reload,
+    ) {
+        val server = xServerView?.getxServer()
+        val state = mobileContext
+        if (appId != WOW_CONTAINER_ID || server == null || state == null) return@LaunchedEffect
+
+        fun sendShortcut(key: XKeycode) {
+            server.injectKeyPress(XKeycode.KEY_CTRL_L)
+            server.injectKeyPress(XKeycode.KEY_SHIFT_L)
+            server.injectKeyPress(key)
+            server.injectKeyRelease(key)
+            server.injectKeyRelease(XKeycode.KEY_SHIFT_L)
+            server.injectKeyRelease(XKeycode.KEY_CTRL_L)
+        }
+
+        if (!state.reload) reloadShortcutSent.value = false
+        if (state.typing) return@LaunchedEffect
+
+        val previousPhysicalController = lastPhysicalControllerForWow.value
+        val physicalControllerChanged = previousPhysicalController != null &&
+            previousPhysicalController != hasPhysicalController
+        if (previousPhysicalController == null || physicalControllerChanged) {
+            lastPhysicalControllerForWow.value = hasPhysicalController
+        }
+        if (physicalControllerChanged) {
+            sendShortcut(if (hasPhysicalController) XKeycode.KEY_APOSTROPHE else XKeycode.KEY_SEMICOLON)
+            lastPadSyncRequest.value = hasPhysicalController
+        } else if (state.pad != hasPhysicalController) {
+            if (lastPadSyncRequest.value != hasPhysicalController) {
+                sendShortcut(if (hasPhysicalController) XKeycode.KEY_APOSTROPHE else XKeycode.KEY_SEMICOLON)
+                lastPadSyncRequest.value = hasPhysicalController
+            }
+        } else {
+            lastPadSyncRequest.value = null
+        }
+
+        if (state.reload && !reloadShortcutSent.value && state.pad == hasPhysicalController) {
+            sendShortcut(XKeycode.KEY_SLASH)
+            reloadShortcutSent.value = true
+        }
+    }
+    val mobileTouchActive = appId == WOW_CONTAINER_ID && mobileContext?.enabled == true &&
+        !mobileContext.pad && !hasPhysicalController
+    var mobileImeRequested by remember { mutableStateOf(false) }
+    LaunchedEffect(mobileTouchActive, mobileContext?.typing) {
+        val shouldShow = mobileTouchActive && mobileContext?.typing == true
+        if (shouldShow && !mobileImeRequested) {
+            imeInputReceiver?.showKeyboard()
+            mobileImeRequested = true
+        } else if (!shouldShow && mobileImeRequested) {
+            imeInputReceiver?.hideKeyboard()
+            mobileImeRequested = false
+        }
+    }
+    DisposableEffect(xServerView, mobileTouchActive) {
+        val server = xServerView?.getxServer()
+        onDispose { server?.let(wowTouchRouter::reset) }
+    }
     // var launchedView by rememberSaveable { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxSize()) {
         key(isPortrait) {
@@ -1821,6 +1929,22 @@ fun XServerScreen(
                     ?.dispatchTouchEvent(event) == true
                 if (overlayHandled) return@pointerInteropFilter true
 
+                if (mobileTouchActive && mobileContext != null) {
+                    val server = xServerView?.getxServer()
+                    if (server != null) {
+                        val handled = wowTouchRouter.onTouchEvent(
+                            event = event,
+                            xServer = server,
+                            context = mobileContext,
+                            width = ((xServerView as? View)?.width ?: 1).coerceAtLeast(1).toFloat(),
+                            height = ((xServerView as? View)?.height ?: 1).coerceAtLeast(1).toFloat(),
+                        )
+                        if (handled) {
+                            return@pointerInteropFilter true
+                        }
+                    }
+                }
+
                 if (isPortrait) {
                     gameRoot?.dispatchTouchEvent(event)
                 } else {
@@ -1880,7 +2004,7 @@ fun XServerScreen(
             }
             val xServerView = xServerViewInstance.apply {
                 xServerView = this
-                setFrameRateLimit(if (fpsLimiterEnabled) fpsLimiterTarget else 0)
+                setFrameRateLimit(effectiveFpsLimit())
                 val renderer = this.renderer
                 if (!useGLRenderer && renderer is VulkanRenderer) {
                     renderer.setFrameGenerationArmed(isLsfgAvailable)
@@ -2566,6 +2690,14 @@ fun XServerScreen(
             AssistantChatOverlay(xServer = xServerView?.getxServer())
         }
 
+        if (mobileTouchActive && mobileContext != null) {
+            WowTouchControls(
+                context = mobileContext,
+                xServer = xServerView?.getxServer(),
+                touchRouter = wowTouchRouter,
+            )
+        }
+
         if (context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
                 .getString("overlay_access", "gesture") == "button") {
             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -2744,6 +2876,7 @@ fun XServerScreen(
                 onHudConfigChanged = ::applyPerformanceHudConfig,
                 onFpsLimiterEnabledChanged = ::applyFpsLimiterEnabled,
                 onFpsLimiterChanged = ::applyFpsLimiterTarget,
+                tfgContainer = container.takeIf(TfgVkManager::isTarget),
             ),
             hasPhysicalController = hasPhysicalController,
             isTouchscreenModeActive = isTouchscreenModeActive,
@@ -3790,9 +3923,15 @@ private fun setupXEnvironment(
         environment.addComponent(VortekRendererComponent(xServer, UnixSocketConfig.createSocket(rootPath, UnixSocketConfig.VORTEK_SERVER_PATH), options2, context))
     }
 
+    if (container.graphicsDriverVersion == "System" && android.os.Build.MODEL == "Pixel 10a") {
+        envVars.put("DXVK_LOG_LEVEL", "info")
+        envVars.put("DXVK_LOG_PATH", "G:\\_forever_\\Logs")
+        Timber.i("Pixel 10a BCn trial: wrapper mode=%s", envVars.get("WRAPPER_EMULATE_BCN"))
+    }
     guestProgramLauncherComponent.envVars = EnvVars().apply { putAll(envVars) }
 
     val gameTerminationCallback = Callback<Int> { status ->
+        app.gamenative.Diagnostics.onWoWProcessExit(context, status)
         if (status != 0) {
             Timber.e("Guest program terminated with status: $status")
             onGameLaunchError?.invoke(app.gamenative.utils.LocaleHelper.localize("Game terminated with error status: $status", "El juego terminó con el estado de error: $status"))
@@ -3927,6 +4066,10 @@ private fun exit(
     if (!isExiting.compareAndSet(false, true)) {
         Timber.i("Exit already in progress, ignoring duplicate request")
         return
+    }
+
+    if (reason != "processes_exited" && reason != "guest_terminated") {
+        app.gamenative.Diagnostics.markGameExitRequested()
     }
 
     // Store session data in container metadata
@@ -4779,7 +4922,7 @@ private suspend fun extractGraphicsDriverFiles(
             }
         }
 
-        if (adrenoToolsDriverId !== "System") {
+        if (adrenoToolsDriverId != "System") {
             val adrenotoolsManager: AdrenotoolsManager = AdrenotoolsManager(context)
             adrenotoolsManager.setDriverById(envVars, imageFs, adrenoToolsDriverId)
         }

@@ -80,9 +80,22 @@ internal object AssistantWorldState {
         else mutableMarkedServer.compareAndSet(xServer, null)
     }
 
-    fun isInWorld(): Boolean = values.value || markedServer.value?.let {
-        it === PluviaApp.xServerView?.getxServer()
-    } == true
+    private var hudServer: XServer? = null
+    private var hudSeenMs = 0L
+
+    @Synchronized
+    fun observeMobileHud(server: XServer) {
+        hudServer = server
+        hudSeenMs = SystemClock.elapsedRealtime()
+    }
+
+    @Synchronized
+    fun isInWorld(): Boolean {
+        if (values.value) return true
+        val server = PluviaApp.xServerView?.getxServer() ?: return false
+        return markedServer.value === server ||
+            (hudServer === server && SystemClock.elapsedRealtime() - hudSeenMs < 5_000L)
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private var lastUpdateMs = 0L
@@ -97,6 +110,7 @@ internal object AssistantWorldState {
     @Synchronized
     fun reset() {
         handler.removeCallbacks(expireWorldState)
+        hudServer = null
         mutableValues.value = false
     }
 

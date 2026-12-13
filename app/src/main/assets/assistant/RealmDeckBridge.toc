@@ -1,6 +1,9 @@
 ## Title: RealmDeck Bridge
 ## Interface: 16001
-## Notes: Camera zoom and voice chat integration
+## OptionalDeps: ForeverGo
+## Notes: Camera zoom, local dictation and mobile controls
 Config.lua
 CameraZoom.lua
 AssistantChatWorld.lua
+MobileHUD.lua
+MobileUI.lua

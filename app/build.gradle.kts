@@ -152,7 +152,7 @@ android {
     sourceSets {
         getByName("modern") {
             assets {
-                srcDirs("src/modern/assets", "src/main/assets")
+                srcDirs("src/modern/assets")
             }
         }
     }
@@ -165,6 +165,7 @@ android {
 
 dependencies {
     implementation(libs.okhttp)
+    implementation("com.google.mlkit:genai-speech-recognition:1.0.0-beta1")
 
     // Winlator
     implementation(libs.bundles.winlator)

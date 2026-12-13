@@ -12,6 +12,7 @@ internal data class WowGraphicsProfile(
         const val PANVK_DRIVER = "PanVK-Mali-26.3.1"
         const val PANVK_BETA_DRIVER = "PanVK-Mali-beta17"
         const val PANVK_JIMVULKAN_DRIVER = "PanVK-Mali-JimVulkan-1.6.0"
+        const val SYSTEM_VULKAN_DRIVER = "System"
         const val MALI_GRAPHICS_OPTIONS = "resourceType=ahb,bcnEmulationType=software,bcnEmulation=none,bcnEmulationCache=0"
         const val MALI_DXVK_OPTIONS = "async=0,asyncCache=0"
         const val MALI_COMPILER_OVERRIDE = "d3dcompiler_47=b"
@@ -23,6 +24,9 @@ internal data class WowGraphicsProfile(
             PanvkVersion(PANVK_BETA_DRIVER, "Zenith beta.17", "panvk-mali-beta17.zip", "26.3.0-devel", "2026-10-07"),
             PanvkVersion(PANVK_JIMVULKAN_DRIVER, "JimVulkan 1.6.0 (r10)", "panvk-mali-jimvulkan-1.6.0.zip", "27.0.0-devel", "2026-11-04"),
         )
+
+        val MALI_DRIVER_OPTIONS = PANVK_VERSIONS.sortedByDescending { it.releaseDate }.map { MaliDriverOption(it.driver, it.label, it) } +
+            MaliDriverOption(SYSTEM_VULKAN_DRIVER, "System Vulkan", null)
 
         fun panvkVersion(driver: String): PanvkVersion {
             val currentDriver = if (driver == "PanVK-Mali-JimVulkan-1.5.0") PANVK_JIMVULKAN_DRIVER else driver
@@ -45,5 +49,7 @@ internal data class WowGraphicsProfile(
             if (runtimeLibraryPath.isEmpty()) noOpenGLDirectory else "$noOpenGLDirectory:$runtimeLibraryPath"
     }
 }
+
+internal data class MaliDriverOption(val driver: String, val label: String, val panvkVersion: PanvkVersion?)
 
 internal data class PanvkVersion(val driver: String, val label: String, val asset: String, val mesaVersion: String, val releaseDate: String)

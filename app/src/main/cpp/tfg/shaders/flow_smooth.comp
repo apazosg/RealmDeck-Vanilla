@@ -1,0 +1,50 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uRawFlow;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uSmoothFlow;
+
+layout(push_constant) uniform PC {
+    ivec2 flowSize;
+} pc;
+
+void main() {
+    ivec2 fid = ivec2(gl_GlobalInvocationID.xy);
+    if (fid.x >= pc.flowSize.x || fid.y >= pc.flowSize.y) return;
+
+    vec4 center = texelFetch(uRawFlow, fid, 0);
+    if (center.w > 0.5) {
+        imageStore(uSmoothFlow, fid, center);
+        return;
+    }
+
+    // 3x3 outlier-rejecting bilateral flow filter
+    vec2 sumMv = vec2(0.0);
+    float sumW = 0.0;
+    float sumConf = 0.0;
+    float staticCount = 0.0;
+
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            ivec2 p = clamp(fid + ivec2(dx, dy), ivec2(0), pc.flowSize - 1);
+            vec4 s = texelFetch(uRawFlow, p, 0);
+            staticCount += s.w;
+            float distMv = length(s.xy - center.xy);
+            float wSpatial = (dx == 0 && dy == 0) ? 2.0 : 1.0;
+            float wRange = exp(-distMv * 0.08);
+            float w = wSpatial * wRange * (0.2 + s.z);
+            sumMv += s.xy * w;
+            sumConf += s.z * w;
+            sumW += w;
+        }
+    }
+
+    if (staticCount >= 5.0) {
+        imageStore(uSmoothFlow, fid, vec4(0.0, 0.0, 1.0, 1.0));
+        return;
+    }
+
+    vec2 mv = (sumW > 1e-5) ? (sumMv / sumW) : center.xy;
+    float conf = (sumW > 1e-5) ? (sumConf / sumW) : center.z;
+    imageStore(uSmoothFlow, fid, vec4(mv, conf, 0.0));
+}

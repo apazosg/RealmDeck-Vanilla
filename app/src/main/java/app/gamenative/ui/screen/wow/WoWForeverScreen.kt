@@ -73,8 +73,7 @@ import app.gamenative.ui.screen.wow.WowClientDownloader.LEGACY_FLAVOR_DIR
 import app.gamenative.ui.screen.wow.WowClientDownloader.LEGACY_PRODUCT
 import app.gamenative.ui.screen.wow.WowClientDownloader.TARGET_PRODUCT
 import app.gamenative.ui.screen.wow.addons.ForeverAddonsScreen
-import app.gamenative.ui.screen.wow.assistant.AssistantRobotIcon
-import app.gamenative.ui.screen.wow.assistant.AssistantScreen
+import app.gamenative.ui.screen.wow.assistant.AssistantSettings
 import app.gamenative.ui.screen.wow.assistant.AssistantWorldState
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
@@ -140,13 +139,20 @@ fun WoWForeverScreen(
         )
     }
     val detectedGpu = remember { detectWowGpu(context) }
-    var panvkVersion by remember {
-        mutableStateOf(WowGraphicsProfile.panvkVersion(
-            prefs(context).getString("panvk_driver", null) ?: WowGraphicsProfile.PANVK_BETA_DRIVER
-        ))
+    var maliDriver by remember {
+        val savedDriver = prefs(context).getString("panvk_driver", null)
+        val selectedDriver = when {
+            savedDriver == null -> WowGraphicsProfile.PANVK_BETA_DRIVER
+            savedDriver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER -> WowGraphicsProfile.SYSTEM_VULKAN_DRIVER
+            else -> WowGraphicsProfile.panvkVersion(savedDriver).driver
+        }
+        mutableStateOf(WowGraphicsProfile.MALI_DRIVER_OPTIONS.first { it.driver == selectedDriver })
     }
-    val gpu = remember(detectedGpu, panvkVersion) {
-        if (detectedGpu.mali) detectedGpu.copy(driver = panvkVersion.driver) else detectedGpu
+    val maliDriverLabel = if (maliDriver.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER) {
+        context.getString(R.string.cf_launcher_system_vulkan)
+    } else maliDriver.label
+    val gpu = remember(detectedGpu, maliDriver) {
+        if (detectedGpu.mali) detectedGpu.copy(driver = maliDriver.driver) else detectedGpu
     }
 
     var gamePath by remember { mutableStateOf(GamePath.load(context)) }
@@ -214,7 +220,6 @@ fun WoWForeverScreen(
     var showDiagnostics by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showAddons by remember { mutableStateOf(false) }
-    var showAssistant by remember { mutableStateOf(false) }
     var showFeedback by remember { mutableStateOf(false) }
 
     suspend fun fetchAppUpdate(): AppUpdater.Release? {
@@ -669,6 +674,30 @@ fun WoWForeverScreen(
     LaunchedEffect(Unit) { checkAppUpdate() }
 
     val panel = Color(0xD9161A1D)
+    @Composable
+    fun LocalChatToggle() {
+        val settings = remember { AssistantSettings(context) }
+        var enabled by remember { mutableStateOf(settings.chatEnabled) }
+        OutlinedButton(
+            onClick = { enabled = !enabled; settings.chatEnabled = enabled },
+            modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)),
+            shape = RoundedCornerShape(5.dp), contentPadding = PaddingValues(horizontal = 8.dp),
+        ) {
+            Text(stringResource(R.string.cf_local_dictation), Modifier.weight(1f), color = WowGold)
+            Switch(
+                checked = enabled,
+                onCheckedChange = null,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = WowForeverDialogStyle.ink,
+                    checkedTrackColor = WowForeverDialogStyle.gold,
+                    uncheckedThumbColor = WowForeverDialogStyle.muted,
+                    uncheckedTrackColor = WowForeverDialogStyle.background,
+                    uncheckedBorderColor = WowForeverDialogStyle.border,
+                ),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+    }
     val goldLine = Color(0xFFC69A48)
     BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF0C1115))) {
         Box(Modifier.fillMaxSize()) {
@@ -791,14 +820,6 @@ fun WoWForeverScreen(
                             if (isUpdating) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = WowGold)
                         }
                         Column(Modifier.width(quickPanelWidth).align(Alignment.Bottom)) {
-                             if (BuildConfig.ASSISTANT_ENABLED) {
-                                 OutlinedButton(onClick = { showAssistant = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
-                                     AssistantRobotIcon(Modifier.size(40.dp))
-                                     Spacer(Modifier.width(8.dp))
-                                     Text("Asistente IA", color = WowGold, maxLines = 1)
-                                 }
-                                 Spacer(Modifier.height(8.dp))
-                             }
                              OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp)) {
                                  Icon(Icons.Default.Settings, contentDescription = null, tint = WowGold)
                                  Spacer(Modifier.width(8.dp))
@@ -858,14 +879,6 @@ fun WoWForeverScreen(
                         if (isLaunching || isUpdating) LinearProgressIndicator(Modifier.fillMaxWidth(0.8f), color = WowGold)
                     }
                         Column(Modifier.width(quickPanelWidth)) {
-                              if (BuildConfig.ASSISTANT_ENABLED) {
-                                  OutlinedButton(onClick = { showAssistant = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
-                                      AssistantRobotIcon(Modifier.size(40.dp))
-                                      Spacer(Modifier.width(8.dp))
-                                      Text("Asistente IA", color = WowGold, maxLines = 1)
-                                  }
-                                  Spacer(Modifier.height(8.dp))
-                              }
                              OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp)) {
                                  Icon(Icons.Default.Settings, contentDescription = null, tint = WowGold)
                                  Spacer(Modifier.width(8.dp))
@@ -889,7 +902,6 @@ fun WoWForeverScreen(
 
     if (showAddons) ForeverAddonsScreen(gamePath = gamePath, onDismiss = { showAddons = false })
     if (showFeedback) FeedbackIssueDialog(context = context, onDismiss = { showFeedback = false })
-    if (BuildConfig.ASSISTANT_ENABLED) AssistantScreen(visible = showAssistant, onDismiss = { showAssistant = false }, chatAccount = true)
 
     if (showSettings) Dialog(
         onDismissRequest = { showSettings = false },
@@ -905,8 +917,11 @@ fun WoWForeverScreen(
             val gameSettings: @Composable ColumnScope.() -> Unit = {
                 Text(stringResource(R.string.cf_launcher_graphics_driver), color = WowGold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 if (gpu.mali) {
-                    OptionMenu(stringResource(R.string.cf_launcher_panvk_version, panvkVersion.label), Icons.Default.Settings, WowGraphicsProfile.PANVK_VERSIONS.sortedByDescending { it.releaseDate }, panvkVersion, { context.getString(R.string.cf_launcher_panvk_details, it.label, it.releaseDate, it.mesaVersion) }, true) {
-                        panvkVersion = it
+                    OptionMenu(stringResource(R.string.cf_launcher_mali_driver, maliDriverLabel), Icons.Default.Settings, WowGraphicsProfile.MALI_DRIVER_OPTIONS, maliDriver, {
+                        it.panvkVersion?.let { version -> context.getString(R.string.cf_launcher_panvk_details, version.label, version.releaseDate, version.mesaVersion) }
+                            ?: context.getString(R.string.cf_launcher_system_vulkan)
+                    }, true) {
+                        maliDriver = it
                         context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putString("panvk_driver", it.driver).apply()
                     }
                     Text(stringResource(R.string.cf_launcher_panvk_order), color = WowMuted, fontSize = 10.sp)
@@ -978,6 +993,7 @@ fun WoWForeverScreen(
                 Text(stringResource(R.string.cf_launcher_camera_distance_value, String.format(java.util.Locale.ROOT, "%.2f", cameraZoom)), color = Color.White, fontSize = 12.sp)
             }
             val appSettings: @Composable ColumnScope.() -> Unit = {
+                LocalChatToggle()
                 OptionMenu(
                     stringResource(
                         R.string.cf_launcher_overlay_access,

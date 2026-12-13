@@ -47,6 +47,18 @@ internal suspend fun sendAssistantChat(
         .let { if (it) AssistantChatSendResult.SENT else AssistantChatSendResult.FAILED }
 }
 
+internal suspend fun sendAssistantVoiceCommand(xServer: XServer, text: String): AssistantChatSendResult {
+    if (text.isBlank() || text.any { it.isISOControl() || it in '\u2028'..'\u2029' }) {
+        return AssistantChatSendResult.FAILED
+    }
+    val commandLine = "/rdvoz $text"
+    if (commandLine.toByteArray(StandardCharsets.UTF_8).size > MAX_CHAT_LINE_BYTES) {
+        return AssistantChatSendResult.TOO_LONG
+    }
+    return submitChatLine(xServer, commandLine, closeChatAfterSend = true)
+        .let { if (it) AssistantChatSendResult.SENT else AssistantChatSendResult.FAILED }
+}
+
 internal fun isAssistantCharacterName(name: String): Boolean =
     name.length in 1..64 && name.all { it.isLetterOrDigit() || it == '-' || Character.getType(it) == Character.NON_SPACING_MARK.toInt() } &&
         name.first().isLetter() && name.last() != '-' && "--" !in name

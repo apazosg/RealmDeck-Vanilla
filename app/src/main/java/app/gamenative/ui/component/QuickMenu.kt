@@ -21,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -104,7 +105,14 @@ import com.winlator.renderer.GLRenderer
 import com.winlator.renderer.VulkanRenderer
 import com.winlator.winhandler.ProcessInfo
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.IOException
+import android.system.ErrnoException
 import kotlin.math.roundToInt
 
 object QuickMenuAction {
@@ -287,6 +295,7 @@ class PerformanceQuickMenuState(
     val onHudConfigChanged: (PerformanceHudConfig) -> Unit = {},
     val onFpsLimiterEnabledChanged: (Boolean) -> Unit = {},
     val onFpsLimiterChanged: (Int) -> Unit = {},
+    val tfgContainer: Container? = null,
 )
 
 /** LSFG hot-reload state/callbacks as one QuickMenu parameter instead of seven — same
@@ -442,13 +451,18 @@ fun QuickMenu(
     var selectedTab by rememberSaveable {
         mutableIntStateOf(
             when {
-                PrefManager.quickMenuLastTab == QuickMenuTab.LSFG && !isLsfgAvailable -> QuickMenuTab.HUD
+                PrefManager.quickMenuLastTab == QuickMenuTab.LSFG && (!isLsfgAvailable || performance.tfgContainer != null) -> QuickMenuTab.HUD
                 else -> PrefManager.quickMenuLastTab
             }
         )
     }
+    LaunchedEffect(isLsfgAvailable, performance.tfgContainer) {
+        if (selectedTab == QuickMenuTab.LSFG && (!isLsfgAvailable || performance.tfgContainer != null)) {
+            selectedTab = QuickMenuTab.HUD
+        }
+    }
     val selectedTabLabelResId = when (selectedTab) {
-        QuickMenuTab.HUD -> R.string.performance_hud
+        QuickMenuTab.HUD -> if (performance.tfgContainer != null) R.string.performance else R.string.performance_hud
         QuickMenuTab.LSFG -> R.string.lsfg_tab_title
         QuickMenuTab.EFFECTS -> R.string.screen_effects
         QuickMenuTab.TOOLS -> R.string.task_manager
@@ -525,7 +539,7 @@ fun QuickMenu(
                     .width(panelWidth)
                     .fillMaxHeight(),
                 shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
-                color = MaterialTheme.colorScheme.surface,
+                color = PluviaTheme.colors.surfacePanel,
                 tonalElevation = 2.dp,
                 shadowElevation = 24.dp,
             ) {
@@ -537,17 +551,35 @@ fun QuickMenu(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 8.dp),
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        PluviaTheme.colors.accentPurple.copy(alpha = 0.2f),
+                                        PluviaTheme.colors.accentCyan.copy(alpha = 0.08f),
+                                        PluviaTheme.colors.surfacePanel,
+                                    ),
+                                ),
+                            )
+                            .padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = stringResource(R.string.quick_menu_title),
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.quick_menu_subtitle),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = PluviaTheme.colors.accentPurple,
+                            )
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (!ControllerNavigation.isController) QuickMenuCloseButton(onClick = onDismiss)
                         }
@@ -555,7 +587,7 @@ fun QuickMenu(
 
                     HorizontalDivider(
                         modifier = Modifier.padding(horizontal = 16.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+                        color = PluviaTheme.colors.borderDefault.copy(alpha = 0.65f),
                     )
 
                     Row(
@@ -581,7 +613,7 @@ fun QuickMenu(
                             ) {
                                 QuickMenuTabButton(
                                     icon = Icons.Default.QueryStats,
-                                    contentDescriptionResId = R.string.performance_hud,
+                                    contentDescriptionResId = if (performance.tfgContainer != null) R.string.performance else R.string.performance_hud,
                                     selected = selectedTab == QuickMenuTab.HUD,
                                     accentColor = PluviaTheme.colors.accentPurple,
                                     onSelected = {
@@ -591,7 +623,7 @@ fun QuickMenu(
                                     modifier = Modifier.width(56.dp),
                                     focusRequester = hudTabFocusRequester,
                                 )
-                                if (isLsfgAvailable) {
+                                if (isLsfgAvailable && performance.tfgContainer == null) {
                                     QuickMenuTabButton(
                                         icon = Icons.Default.Speed,
                                         contentDescriptionResId = R.string.lsfg_tab_title,
@@ -647,7 +679,7 @@ fun QuickMenu(
                                     .padding(horizontal = 4.dp, vertical = 12.dp)
                                     .fillMaxWidth()
                                     .height(1.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+                                    .background(PluviaTheme.colors.borderDefault.copy(alpha = 0.55f)),
                             )
 
                             QuickMenuRailActionButton(
@@ -667,23 +699,38 @@ fun QuickMenu(
                                 .padding(horizontal = 12.dp)
                                 .width(1.dp)
                                 .fillMaxHeight()
-                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+                                .background(PluviaTheme.colors.borderDefault.copy(alpha = 0.55f)),
                         )
 
                         Column(
                             modifier = Modifier
-                                .fillMaxSize(),
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(PluviaTheme.colors.surfaceElevated)
+                                .padding(6.dp),
                         ) {
-                            Text(
-                                text = stringResource(selectedTabLabelResId),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .width(3.dp)
+                                        .height(22.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(PluviaTheme.colors.accentPurple),
+                                )
+                                Text(
+                                    text = stringResource(selectedTabLabelResId),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
 
                             HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp),
+                                color = PluviaTheme.colors.borderDefault.copy(alpha = 0.65f),
                             )
 
                             Box(
@@ -698,6 +745,8 @@ fun QuickMenu(
                                             fpsLimiterTarget = fpsLimiterTarget,
                                             fpsLimiterMax = fpsLimiterMax,
                                             lsfgMultiplier = if (isLsfgAvailable) lsfgMultiplier else 0,
+                                            tfgContainer = performance.tfgContainer,
+                                            isVisible = isVisible,
                                             onTogglePerformanceHud = {
                                                 onItemSelected(QuickMenuAction.PERFORMANCE_HUD)
                                             },
@@ -943,6 +992,93 @@ private fun ToolsQuickMenuTab(
 }
 
 @Composable
+private fun TfgQuickMenuControls(container: Container, isVisible: Boolean) {
+    var enabled by remember(container.id) { mutableStateOf(true) }
+    var target by remember(container.id) { mutableIntStateOf(45) }
+    var initialized by remember(container.id) { mutableStateOf(false) }
+    var changedByUser by remember(container.id) { mutableStateOf(false) }
+    var stats by remember(container.id) { mutableStateOf<Pair<Float, Float>?>(null) }
+    val ioMutex = remember(container.id) { Mutex() }
+    val scope = rememberCoroutineScope()
+    fun persistControl(newEnabled: Boolean, newTarget: Int) {
+        scope.launch(NonCancellable) {
+            ioMutex.withLock {
+                try {
+                    withContext(Dispatchers.IO) {
+                        app.gamenative.utils.TfgVkManager.writeControl(container, newEnabled, newTarget)
+                    }
+                } catch (error: IOException) {
+                    Timber.e(error, "Failed to persist TFG controls")
+                } catch (error: ErrnoException) {
+                    Timber.e(error, "Failed to persist TFG controls")
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(container, isVisible) {
+        if (!isVisible) return@LaunchedEffect
+        if (!initialized) {
+            val saved = withContext(Dispatchers.IO) { app.gamenative.utils.TfgVkManager.readControl(container) }
+            if (!changedByUser) {
+                enabled = saved.first
+                target = saved.second
+            }
+            initialized = true
+        }
+        while (true) {
+            stats = withContext(Dispatchers.IO) { app.gamenative.utils.TfgVkManager.readStats(container) }
+            delay(1_000)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        QuickMenuToggleRow(
+            title = stringResource(R.string.tfg_enabled),
+            enabled = enabled,
+            onToggle = {
+                enabled = !enabled
+                changedByUser = true
+                val newEnabled = enabled
+                val newTarget = target
+                persistControl(newEnabled, newTarget)
+            },
+            accentColor = PluviaTheme.colors.accentPurple,
+        )
+        Text(
+            text = stringResource(R.string.tfg_target_fps),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+        Row(modifier = Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(30, 45, 60).forEach { fps ->
+                QuickMenuChoiceChip(
+                    text = stringResource(R.string.performance_hud_fps_limiter_value, fps),
+                    selected = target == fps,
+                    accentColor = PluviaTheme.colors.accentPurple,
+                    onClick = {
+                        target = fps
+                        changedByUser = true
+                        val newEnabled = enabled
+                        persistControl(newEnabled, fps)
+                    },
+                )
+            }
+        }
+        Text(
+            text = stringResource(R.string.tfg_fps_stats,
+                stats?.first?.let { String.format(java.util.Locale.getDefault(), "%.1f", it) } ?: "—",
+                stats?.second?.let { String.format(java.util.Locale.getDefault(), "%.1f", it) } ?: "—",
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp),
+        )
+    }
+}
+
+@Composable
 private fun PerformanceHudQuickMenuTab(
     isPerformanceHudEnabled: Boolean,
     performanceHudConfig: PerformanceHudConfig,
@@ -950,6 +1086,8 @@ private fun PerformanceHudQuickMenuTab(
     fpsLimiterTarget: Int,
     fpsLimiterMax: Int,
     lsfgMultiplier: Int,
+    tfgContainer: Container?,
+    isVisible: Boolean,
     onTogglePerformanceHud: () -> Unit,
     onPerformanceHudConfigChanged: (PerformanceHudConfig) -> Unit,
     onFpsLimiterEnabledChanged: (Boolean) -> Unit,
@@ -966,41 +1104,48 @@ private fun PerformanceHudQuickMenuTab(
             .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (tfgContainer != null) {
+            TfgQuickMenuControls(container = tfgContainer, isVisible = isVisible)
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
         // ── FPS Limiter (topmost) ────────────────────────────────────────
         val lsfgActive = lsfgMultiplier >= 2
-        QuickMenuToggleRow(
-            title = stringResource(R.string.performance_hud_fps_limiter),
-            subtitle = if (lsfgActive) {
-                stringResource(R.string.performance_hud_fps_limiter_lsfg_base)
-            } else null,
-            enabled = fpsLimiterEnabled,
-            onToggle = { onFpsLimiterEnabledChanged(!fpsLimiterEnabled) },
-            accentColor = accentColor,
-            focusRequester = focusRequester,
-        )
+        if (tfgContainer == null) {
+            QuickMenuToggleRow(
+                title = stringResource(R.string.performance_hud_fps_limiter),
+                subtitle = if (lsfgActive) {
+                    stringResource(R.string.performance_hud_fps_limiter_lsfg_base)
+                } else null,
+                enabled = fpsLimiterEnabled,
+                onToggle = { onFpsLimiterEnabledChanged(!fpsLimiterEnabled) },
+                accentColor = accentColor,
+                focusRequester = focusRequester,
+            )
 
-        AnimatedVisibility(
-            visible = fpsLimiterEnabled,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
-        ) {
-            Column {
-                Spacer(modifier = Modifier.height(4.dp))
-                QuickMenuAdjustmentRow(
-                    title = stringResource(R.string.performance_hud_fps_limiter_target),
-                    valueText = stringResource(
-                        R.string.performance_hud_fps_limiter_value,
-                        fpsLimiterTarget,
-                    ),
-                    progress = fpsLimiterProgress(fpsLimiterTarget, fpsLimiterMax),
-                    onDecrease = {
-                        onFpsLimiterChanged(previousFpsLimiterValue(fpsLimiterTarget, fpsLimiterMax))
-                    },
-                    onIncrease = {
-                        onFpsLimiterChanged(nextFpsLimiterValue(fpsLimiterTarget, fpsLimiterMax))
-                    },
-                    accentColor = accentColor,
-                )
+            AnimatedVisibility(
+                visible = fpsLimiterEnabled,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Column {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    QuickMenuAdjustmentRow(
+                        title = stringResource(R.string.performance_hud_fps_limiter_target),
+                        valueText = stringResource(
+                            R.string.performance_hud_fps_limiter_value,
+                            fpsLimiterTarget,
+                        ),
+                        progress = fpsLimiterProgress(fpsLimiterTarget, fpsLimiterMax),
+                        onDecrease = {
+                            onFpsLimiterChanged(previousFpsLimiterValue(fpsLimiterTarget, fpsLimiterMax))
+                        },
+                        onIncrease = {
+                            onFpsLimiterChanged(nextFpsLimiterValue(fpsLimiterTarget, fpsLimiterMax))
+                        },
+                        accentColor = accentColor,
+                    )
+                }
             }
         }
 
@@ -1023,6 +1168,7 @@ private fun PerformanceHudQuickMenuTab(
 
         Row(
             modifier = Modifier
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -1516,8 +1662,15 @@ private fun QuickMenuTabButton(
                 when {
                     selected -> accentColor.copy(alpha = 0.18f)
                     isFocused -> accentColor.copy(alpha = 0.12f)
-                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    else -> PluviaTheme.colors.surfaceElevated
                 },
+            )
+            .then(
+                if (selected) {
+                    Modifier.border(1.dp, accentColor.copy(alpha = 0.55f), shape)
+                } else {
+                    Modifier
+                }
             )
             .focusRing(interactionSource, shape, width = 2.dp)
             .then(
@@ -1592,7 +1745,7 @@ private fun QuickMenuRailActionButton(
                 if (isFocused) {
                     accentColor.copy(alpha = 0.18f)
                 } else {
-                    accentColor.copy(alpha = 0.08f)
+                    PluviaTheme.colors.surfaceElevated
                 },
             )
             .then(
@@ -1655,7 +1808,7 @@ private fun QuickMenuChoiceChip(
                 when {
                     selected -> accentColor.copy(alpha = 0.18f)
                     isFocused -> accentColor.copy(alpha = 0.12f)
-                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
+                    else -> PluviaTheme.colors.surfacePanel
                 },
             )
             .then(
@@ -1716,8 +1869,8 @@ internal fun QuickMenuAdjustmentRow(
                 } else {
                     Brush.horizontalGradient(
                         colors = listOf(
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f),
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.10f),
+                            PluviaTheme.colors.surfacePanel,
+                            PluviaTheme.colors.surfacePanel.copy(alpha = 0.82f),
                         ),
                     )
                 },
@@ -1730,7 +1883,11 @@ internal fun QuickMenuAdjustmentRow(
                         shape = shape,
                     )
                 } else {
-                    Modifier
+                    Modifier.border(
+                        width = 1.dp,
+                        color = PluviaTheme.colors.borderDefault.copy(alpha = 0.65f),
+                        shape = shape,
+                    )
                 }
             )
             .then(
@@ -1973,8 +2130,8 @@ internal fun QuickMenuToggleRow(
                 } else {
                     Brush.horizontalGradient(
                         colors = listOf(
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f),
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.10f),
+                            PluviaTheme.colors.surfacePanel,
+                            PluviaTheme.colors.surfacePanel.copy(alpha = 0.82f),
                         ),
                     )
                 },
@@ -1987,7 +2144,11 @@ internal fun QuickMenuToggleRow(
                         shape = RoundedCornerShape(14.dp),
                     )
                 } else {
-                    Modifier
+                    Modifier.border(
+                        width = 1.dp,
+                        color = PluviaTheme.colors.borderDefault.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(14.dp),
+                    )
                 }
             )
             .then(
@@ -2051,11 +2212,11 @@ private fun QuickMenuSwitch(
             .height(32.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(
-                if (enabled) accentColor else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                if (enabled) accentColor else PluviaTheme.colors.surfacePanel,
             )
             .border(
                 width = 1.dp,
-                color = if (enabled) accentColor.copy(alpha = 0.8f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                color = if (enabled) accentColor.copy(alpha = 0.8f) else PluviaTheme.colors.borderDefault,
                 shape = RoundedCornerShape(999.dp),
             )
             .padding(4.dp),
@@ -2099,8 +2260,8 @@ private fun QuickMenuDetailRow(
                 } else {
                     Brush.horizontalGradient(
                         colors = listOf(
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f),
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.10f),
+                            PluviaTheme.colors.surfacePanel,
+                            PluviaTheme.colors.surfacePanel.copy(alpha = 0.82f),
                         ),
                     )
                 },
@@ -2113,7 +2274,11 @@ private fun QuickMenuDetailRow(
                         shape = shape,
                     )
                 } else {
-                    Modifier
+                    Modifier.border(
+                        width = 1.dp,
+                        color = PluviaTheme.colors.borderDefault.copy(alpha = 0.65f),
+                        shape = shape,
+                    )
                 }
             )
             .then(
@@ -2223,7 +2388,7 @@ private fun QuickMenuItemRow(
                                 ),
                             ),
                         )
-                    } else Modifier
+                    } else Modifier.background(PluviaTheme.colors.surfacePanel)
                 )
                 .then(
                     if (isEnabled) Modifier.focusRing(interactionSource, shape, width = 2.dp)
@@ -2275,7 +2440,7 @@ private fun QuickMenuItemRow(
                         when {
                             !isEnabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
                             isFocused || isActive -> accentColor.copy(alpha = 0.2f)
-                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            else -> PluviaTheme.colors.surfaceElevated
                         },
                     ),
                 contentAlignment = Alignment.Center,
@@ -2312,7 +2477,7 @@ private fun QuickMenuItemRow(
                     .clip(CircleShape)
                     .background(
                         if (isSecondaryFocused) accentColor.copy(alpha = 0.2f)
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        else PluviaTheme.colors.surfaceElevated,
                     )
                     .focusRequester(secondaryFocusRequester)
                     .onPreviewKeyEvent { keyEvent ->
