@@ -311,8 +311,15 @@ internal fun ForeverAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
 @Composable
 private fun AddonRow(addon: ForeverAddons.Addon, enabled: Boolean, onToggle: (Boolean) -> Unit, onUninstall: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(AddonsCard, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Text(addon.title, color = AddonsGold, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("${addon.version ?: stringResource(R.string.addons_unknown_version)} · ${addon.folders.joinToString()}",
+        val bundledTitle = when (addon.id) {
+            "folder:ForeverGo" -> "Realmdeck Go"
+            "folder:ForeverGo_Touch" -> "Realmdeck Go Touch"
+            "folder:ForeverGo_Controller" -> "Realmdeck Go Controller"
+            else -> null
+        }
+        val version = addon.version ?: stringResource(R.string.addons_unknown_version)
+        Text(bundledTitle ?: addon.title, color = AddonsGold, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if (bundledTitle != null) version else "$version · ${addon.folders.joinToString()}",
             style = MaterialTheme.typography.bodySmall, color = AddonsMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (addon.manageable) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 40.dp)) {
             Text(stringResource(if (addon.enabled) R.string.addons_enabled else R.string.addons_disabled),
