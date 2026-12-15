@@ -213,12 +213,9 @@ private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsPr
     } else ""
     val envVars = "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB mesa_glthread=true WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=mailbox TU_DEBUG=${gpu.tuDebug} VKD3D_SHADER_MODEL=6_0 PULSE_LATENCY_MSEC=144$maliEnv$samsungEnv"
     val graphicsConfig = if (gpu.mali) {
-        val options = if (gpu.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER &&
-            Build.MANUFACTURER.equals("Google", ignoreCase = true) && Build.MODEL == "Pixel 10a"
-        ) WowGraphicsProfile.MALI_GRAPHICS_OPTIONS
+        val options = WowGraphicsProfile.MALI_GRAPHICS_OPTIONS
             .replace("bcnEmulation=none", "bcnEmulation=full")
-            .replace("bcnEmulationCache=0", "bcnEmulationCache=1")
-        else WowGraphicsProfile.MALI_GRAPHICS_OPTIONS
+            .replace("bcnEmulationCache=0", "bcnEmulationCache=1") + ",transcoder=gpu"
         "version=${gpu.driver},adrenotoolsTurnip=1,$options,quality=high"
     } else {
         "version=${gpu.driver},adrenotoolsTurnip=1,resourceType=buffer,bcnEmulation=auto,quality=high"
