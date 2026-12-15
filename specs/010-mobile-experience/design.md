@@ -37,6 +37,7 @@ Conservar `IMEInputReceiver` como único receptor, reaccionar a cambios de foco 
 
 ### UI y persistencia (FR-06/07/08)
 
+- **Escala por defecto:** `TouchCore.lua` aplica un factor de 1,7 a `ns.Dp`, de modo que joystick, rueda, botones rápidos, rail, HUD, ajustes, minimapa y libro de hechizos parten al 170 % de su tamaño base. El editor sigue guardando escalas relativas a ese valor.
 - **Rueda y libro:** `Wheel.lua` usa botones de acción seguros y `Spellbook.lua` depende de `Slotless`. Resolver primero una asignación real libro → sector → acción. Crear y configurar fuera de combate; durante el combate usar la acción ya preparada mediante la pulsación del usuario.
 - **Bolsas y ventanas:** `Bags.lua` y `Windows.lua` reposicionan contenedores y evitan alterar tablas o funciones internas de Blizzard. Empezar por acoplar los paneles y comunicar su borde; comprobar que no se bloqueen acciones protegidas. `Quests.lua` y `Context.lua` separan seguimiento y acción de misión: adaptar ambos a toque, sin automatizar decisiones.
 - **Editor:** `RealmDeckMobileDB` en `SavedVariables` guarda los dos diseños de rueda y joystick. Android refleja el perfil y la geometría emitidos por Lua, sin mantener una segunda copia ni modificar el perfil de entrada del contenedor. Verificar guardado, cancelación y recarga en el cliente.

@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import timber.log.Timber
 import java.io.File
 
-/** Installs and enables the TFG Vulkan layer for the WoW Mali PanVK and Adreno Turnip containers. */
+/** Installs and enables the TFG Vulkan layer for the WoW Mali PanVK/System Vulkan and Adreno Turnip containers. */
 object TfgVkManager {
     private const val TAG = "TfgVkManager"
     private const val WOW_CONTAINER_ID = "wow_forever"
@@ -25,7 +25,10 @@ object TfgVkManager {
         container.id == WOW_CONTAINER_ID &&
             container.containerVariant.equals(Container.BIONIC, ignoreCase = true) &&
             (container.graphicsDriverVersion.contains("panvk", ignoreCase = true) ||
-                container.graphicsDriverVersion.contains("turnip", ignoreCase = true))
+                container.graphicsDriverVersion.contains("turnip", ignoreCase = true) ||
+                // Mali System Vulkan (e.g. Pixel 10a) stores driver "System" under the wrapper-gamenative driver
+                (container.graphicsDriverVersion.equals("System", ignoreCase = true) &&
+                    container.graphicsDriver.equals("wrapper-gamenative", ignoreCase = true)))
 
     private fun runtimeDir(container: Container) = File(container.rootDir, ".config/tfg")
 

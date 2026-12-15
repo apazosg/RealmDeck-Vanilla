@@ -23,6 +23,12 @@
 local ns = ForeverGoUI
 if not (ns and ns.app) then return end
 
+-- The client renders at a small size, so the addon's dp sizes look tiny on a phone. Scale every touch-interface
+-- layout (stick, wheel, quick buttons, rail, HUD, hub, spellbook, minimap) to 170% of its base size.
+local TOUCH_UI_SCALE = 1.7
+local baseDp = ns.Dp
+function ns.Dp(v) return baseDp(v * TOUCH_UI_SCALE) end
+
 local MARGIN, FLOOR_SCALE = 16, 0.6
 local appRects = type(ns.app.rects) == "table" and ns.app.rects or {}
 local diagText, diagPush = ns.DiagText, ns.DiagPush
