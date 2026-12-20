@@ -25,6 +25,7 @@ import timber.log.Timber
 import java.io.File
 
 internal const val WOW_CONTAINER_ID = "wow_forever"
+internal const val VANILLA_CONTAINER_ID = "realmdeck_vanilla_112"
 private const val PROTON_VERSION = "proton-11.0-14.1-arm64ec"
 private const val PROTON_VERSION_CODE = 18
 private const val PROTON_ASSET = "DroidDeck-proton-11.0-14.1-arm64ec.wcp"
@@ -32,6 +33,13 @@ private const val DXVK_VERSION = "3.2-upstream-arm64-1011dd9"
 internal const val DEFAULT_CAMERA_ZOOM = 0.5f
 internal val CAMERA_ZOOM_RANGE = 0.25f..3.34f
 internal const val DEFAULT_RENDER_SCALE_PERCENT = 100
+
+private fun graphicsDriverConfig(gpu: WowGraphicsProfile, maliOptions: String = WowGraphicsProfile.MALI_GRAPHICS_OPTIONS): String =
+    if (gpu.mali) "version=${gpu.driver},adrenotoolsTurnip=1,$maliOptions,quality=high"
+    else "version=${gpu.driver},adrenotoolsTurnip=1,resourceType=buffer,bcnEmulation=auto,quality=high"
+
+private fun dxvkConfig(gpu: WowGraphicsProfile): String =
+    if (gpu.mali) "version=$DXVK_VERSION-1,${WowGraphicsProfile.MALI_DXVK_OPTIONS}" else "version=$DXVK_VERSION-1"
 
 internal fun prefs(context: Context) = context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
 internal const val CAS_SIZE_LIMIT = "casContainerSizeLimit"
@@ -216,10 +224,8 @@ private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsPr
         val options = WowGraphicsProfile.MALI_GRAPHICS_OPTIONS
             .replace("bcnEmulation=none", "bcnEmulation=full")
             .replace("bcnEmulationCache=0", "bcnEmulationCache=1") + ",transcoder=gpu"
-        "version=${gpu.driver},adrenotoolsTurnip=1,$options,quality=high"
-    } else {
-        "version=${gpu.driver},adrenotoolsTurnip=1,resourceType=buffer,bcnEmulation=auto,quality=high"
-    }
+        graphicsDriverConfig(gpu, options)
+    } else graphicsDriverConfig(gpu)
     return JSONObject().apply {
         put("id", WOW_CONTAINER_ID)
         put("name", "WoW Forever")
@@ -233,7 +239,7 @@ private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsPr
             if (Build.MODEL.contains("2602BPC18G") && Build.VERSION.SDK_INT >= 36) "surfaceflinger" else "vulkan",
         )
         put("dxwrapper", "dxvk-$DXVK_VERSION-1")
-        put("dxwrapperConfig", if (gpu.mali) "version=$DXVK_VERSION-1,${WowGraphicsProfile.MALI_DXVK_OPTIONS}" else "version=$DXVK_VERSION-1")
+        put("dxwrapperConfig", dxvkConfig(gpu))
         put("wineVersion", "$PROTON_VERSION-$PROTON_VERSION_CODE")
         put("containerVariant", "bionic")
         put("fexcoreVersion", "2609-0")
@@ -248,6 +254,220 @@ private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsPr
         put("wow64Mode", true)
         put("wincomponents", "direct3d=0,directsound=0,directinput8=0,directinput=0,directmusic=0,directshow=0,directplay=0,vcrun2010=0,wmdecoder=0,opengl=0")
     }
+}
+
+internal fun prepareVanillaLaunch(
+    context: Context,
+    gamePath: String,
+    driver: String,
+    screenSize: String,
+    renderScalePercent: Int = DEFAULT_RENDER_SCALE_PERCENT,
+    onStatus: (String) -> Unit,
+): String {
+    val effectiveScreenSize = scaledRenderResolution(screenSize, renderScalePercent.coerceIn(33, 200))
+    val defaultGamePath = File(context.getExternalFilesDir(null), "OctoWoW").absolutePath
+    val gameRoot = File(
+        context.getSharedPreferences("vanilla", Context.MODE_PRIVATE).getString("game_path", gamePath)
+            ?: defaultGamePath,
+    ).absoluteFile
+    val executable = File(gameRoot, "WoW.exe")
+    check(executable.isFile) { "OctoWoW client not found at ${executable.absolutePath}" }
+    val gpu = WowGraphicsProfile.detect(com.winlator.core.GPUInformation.getRenderer(context), false).copy(
+        driver = driver,
+        screenSize = effectiveScreenSize,
+        label = "Mali",
+        edition = "Mali / PanVK",
+        mali = true,
+    )
+    installBundledComponents(context, gpu, onStatus)
+    onStatus("Configuring RealmDeck Vanilla container")
+    val config = JSONObject().apply {
+        put("id", VANILLA_CONTAINER_ID)
+        put("name", "RealmDeck Vanilla")
+        put("screenSize", effectiveScreenSize)
+        put("envVars", "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=fifo WINEDLLOVERRIDES=d3d9=n,b DXVK_HUD=fps,frametimes")
+        put("graphicsDriver", "wrapper-gamenative")
+        put("graphicsDriverVersion", gpu.driver)
+        put("graphicsDriverConfig", graphicsDriverConfig(gpu))
+        put("displayRendererMode", "gl")
+        put("dxwrapper", "dxvk-$DXVK_VERSION-1")
+        put("dxwrapperConfig", dxvkConfig(gpu))
+        put("wineVersion", "$PROTON_VERSION-$PROTON_VERSION_CODE")
+        put("containerVariant", "bionic")
+        put("fexcoreVersion", "2609-0")
+        put("emulator", "wowbox64")
+        put("box64Version", "0.4.2")
+        put("drives", "D:/storage/emulated/0/DownloadE:${File(context.filesDir.parentFile, "storage").path}G:${gameRoot.path}")
+        put("executablePath", "G:\\WoW.exe")
+        put("execArgs", "")
+        put("showFPS", true)
+        put("suspendPolicy", Container.SUSPEND_POLICY_NEVER)
+        put("startupSelection", Container.STARTUP_SELECTION_AGGRESSIVE.toInt())
+        put("wow64Mode", true)
+        put("wincomponents", "direct3d=0,directsound=0,directinput8=0,directinput=0,directmusic=0,directplay=0,opengl=0")
+    }
+    val manager = ContainerManager(context)
+    val existing = manager.getContainerById(VANILLA_CONTAINER_ID)
+    if (existing == null) manager.createContainer(VANILLA_CONTAINER_ID, config)
+    else existing.loadData(config).also { existing.saveData() }
+    check(manager.hasContainer(VANILLA_CONTAINER_ID)) { "RealmDeck Vanilla container creation failed" }
+    val vanillaPrefs = context.getSharedPreferences("vanilla", Context.MODE_PRIVATE)
+    ensureVanillaConfig(gameRoot, effectiveScreenSize, vanillaPrefs.getString("graphics_quality", null))
+    installRealmDeckVanillaAddon(
+        context,
+        gameRoot,
+        effectiveScreenSize.substringAfter('x').toInt(),
+        if (vanillaPrefs.contains("camera_zoom")) vanillaPrefs.getFloat("camera_zoom", 1f) else null,
+    )
+    return VANILLA_CONTAINER_ID
+}
+
+private fun ensureVanillaConfig(gameRoot: File, screenSize: String, quality: String?) {
+    val config = File(gameRoot, "WTF/Config.wtf")
+    config.parentFile?.mkdirs()
+    val bytes = if (config.isFile) config.readBytes() else byteArrayOf()
+    val (charset, bomSize) = when {
+        bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() -> Charsets.UTF_16LE to 2
+        bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() -> Charsets.UTF_16BE to 2
+        bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte() -> Charsets.UTF_8 to 3
+        else -> Charsets.ISO_8859_1 to 0
+    }
+    val content = String(bytes, bomSize, bytes.size - bomSize, charset)
+    val newline = if ("\r\n" in content) "\r\n" else "\n"
+    val settings = linkedMapOf("gxResolution" to screenSize, "gxCursor" to "1") + when (quality?.lowercase()) {
+        "low" -> mapOf(
+            "farclip" to "400", "horizonfarclip" to "2112", "frillDensity" to "48",
+            "detailDoodadAlpha" to "0", "smallCull" to "0.01", "baseMip" to "1", "lodDist" to "100",
+            "waterLOD" to "0", "specular" to "0", "pixelShaders" to "0", "M2UseShaders" to "0",
+        )
+        "medium" -> mapOf(
+            "farclip" to "600", "horizonfarclip" to "2112", "frillDensity" to "128",
+            "detailDoodadAlpha" to "50", "smallCull" to "0.01", "baseMip" to "0", "lodDist" to "200",
+            "waterLOD" to "1", "specular" to "1", "pixelShaders" to "1", "M2UseShaders" to "1",
+        )
+        "high" -> mapOf(
+            "farclip" to "777", "horizonfarclip" to "2112", "frillDensity" to "256",
+            "detailDoodadAlpha" to "100", "smallCull" to "0.01", "baseMip" to "0", "lodDist" to "300",
+            "waterLOD" to "2", "specular" to "1", "pixelShaders" to "1", "M2UseShaders" to "1",
+        )
+        else -> emptyMap()
+    }
+    val settingLine = Regex("(?im)^[ \\t]*SET[ \\t]+([^ \\t]+)[ \\t]+[^\\r\\n]*")
+    val settingsByName = settings.entries.associate { it.key.lowercase() to it.value }
+    var updated = settingLine.replace(content) { match ->
+        settingsByName[match.groupValues[1].lowercase()]?.let { "SET ${match.groupValues[1]} \"$it\"" } ?: match.value
+    }
+    val present = settingLine.findAll(content).map { it.groupValues[1].lowercase() }.toSet()
+    val additions = settings.filterKeys { it.lowercase() !in present }.map { (key, value) -> "SET $key \"$value\"" }
+    if (additions.isNotEmpty()) updated += (if (updated.isEmpty() || updated.endsWith("\n")) "" else newline) + additions.joinToString(newline) + newline
+    if (updated != content || !config.exists()) {
+        config.writeBytes(bytes.copyOfRange(0, bomSize) + updated.toByteArray(charset))
+    }
+}
+
+private fun installRealmDeckVanillaAddon(context: Context, gameRoot: File, height: Int, cameraZoom: Float?) {
+    val addon = File(gameRoot, "Interface/AddOns/RealmDeckVanilla")
+    addon.mkdirs()
+    copyAssetTree(context, "vanilla/Round.lua", File(addon, "Round.lua"))
+    copyAssetTree(context, "vanilla/Touch.lua", File(addon, "Touch.lua"))
+    File(addon, "RealmDeckVanilla.toc").writeText("## Title: RealmDeck Vanilla\n## Interface: 11200\n## SavedVariablesPerCharacter: RealmDeckTouchLayout\nRealmDeckVanilla.lua\nRound.lua\nTouch.lua\n")
+    File(addon, "RealmDeckVanilla.lua").writeText(
+        """-- MobileContext: signature D3, enabled, interact, Vanilla layout profile 4, even parity.
+local hud = CreateFrame("Frame", nil, UIParent)
+hud:SetFrameStrata("TOOLTIP")
+hud:Hide()
+local px = UIParent:GetHeight() / $height
+hud:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -16 * px, -px)
+hud:SetWidth(52 * px)
+hud:SetHeight(44 * px)
+local bg = hud:CreateTexture(nil, "BACKGROUND")
+bg:SetAllPoints(hud)
+bg:SetTexture(0, 0, 0)
+for _, i in ipairs({0, 1, 4, 6, 7, 8, 12, 58}) do
+  local cell = hud:CreateTexture(nil, "OVERLAY")
+  cell:SetTexture(1, 1, 1)
+  cell:SetWidth(4 * px)
+  cell:SetHeight(4 * px)
+  cell:SetPoint("TOPLEFT", hud, "TOPLEFT", mod(i, 13) * 4 * px, -floor(i / 13) * 4 * px)
+end
+-- Panel bit and width 127/255: eight bits together preserve parity.
+local panel = CreateFrame("Frame", nil, hud)
+panel:SetAllPoints(hud)
+panel:Hide()
+for _, i in ipairs({9, 16, 17, 18, 19, 20, 21, 22}) do
+  local cell = panel:CreateTexture(nil, "OVERLAY")
+  cell:SetTexture(1, 1, 1)
+  cell:SetWidth(4 * px)
+  cell:SetHeight(4 * px)
+  cell:SetPoint("TOPLEFT", hud, "TOPLEFT", mod(i, 13) * 4 * px, -floor(i / 13) * 4 * px)
+end
+-- Vanilla uses the spare stick bytes for the wheel centre and percentage.
+local cells = {}
+local function makeCell(i)
+  local cell = hud:CreateTexture(nil, "OVERLAY")
+  cells[i] = cell
+  cell:SetTexture(1, 1, 1)
+  cell:SetWidth(4 * px)
+  cell:SetHeight(4 * px)
+  cell:SetPoint("TOPLEFT", hud, "TOPLEFT", mod(i, 13) * 4 * px, -floor(i / 13) * 4 * px)
+  cell:Hide()
+end
+makeCell(13)
+makeCell(64)
+for i = 24, 47 do makeCell(i) end
+-- Each pair of rows carries x, y, diameter, presence and even parity.
+for i = 65, 142 do makeCell(i) end
+local function writeControl(first, control)
+  local value = floor(control[1] * 255 / 1440 + 0.5) + 256 * floor(control[2] * 255 / 664 + 0.5) + 65536 * floor(control[3] * 255 / 664 + 0.5)
+  local parity = 1
+  for i = first, first + 23 do
+    if mod(value, 2) == 1 then cells[i]:Show(); parity = 1 - parity else cells[i]:Hide() end
+    value = floor(value / 2)
+  end
+  cells[first + 24]:Show()
+  if parity == 1 then cells[first + 25]:Show() else cells[first + 25]:Hide() end
+  return control
+end
+local lastStick, lastJump, lastSettings
+local lastX, lastY, lastSize, lastEdit
+hud:SetScript("OnUpdate", function()
+  if RealmDeckJump ~= lastJump then lastJump = writeControl(65, RealmDeckJump) end
+  if RealmDeckStick ~= lastStick then lastStick = writeControl(91, RealmDeckStick) end
+  if RealmDeckSettings ~= lastSettings then lastSettings = writeControl(117, RealmDeckSettings) end
+  if lastEdit ~= RealmDeckTouchEditing or lastX ~= RealmDeckWheelX or lastY ~= RealmDeckWheelY or lastSize ~= RealmDeckWheelPercent then
+    lastX, lastY, lastSize, lastEdit = RealmDeckWheelX, RealmDeckWheelY, RealmDeckWheelPercent, RealmDeckTouchEditing
+    local parity = lastEdit and 1 or 0
+    if lastEdit then cells[13]:Show() else cells[13]:Hide() end
+    local value = floor((lastX or 1320) * 255 / 1440 + 0.5) + 256 * floor((lastY or 414) * 255 / 664 + 0.5) + 65536 * (lastSize or 100)
+    for i = 24, 47 do
+      if mod(value, 2) == 1 then cells[i]:Show(); parity = 1 - parity else cells[i]:Hide() end
+      value = floor(value / 2)
+    end
+    if parity == 1 then cells[64]:Show() else cells[64]:Hide() end
+  end
+  if SpellBookFrame and SpellBookFrame:IsVisible() then panel:Show() else panel:Hide() end
+end)
+hud:RegisterEvent("PLAYER_ENTERING_WORLD")
+hud:RegisterEvent("PLAYER_LEAVING_WORLD")
+hud:SetScript("OnEvent", function()
+  if event == "PLAYER_ENTERING_WORLD" then hud:Show() else hud:Hide() end
+end)
+local target = ${cameraZoom?.coerceIn(1f, 50f) ?: "nil"}
+if target then
+  local frame = CreateFrame("Frame")
+  frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+  frame:SetScript("OnEvent", function()
+    SetCVar("cameraDistanceMax", "50")
+    CameraZoomIn(50)
+    frame:SetScript("OnUpdate", function()
+      CameraZoomOut(target)
+      frame:SetScript("OnUpdate", nil)
+      frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
+    end)
+  end)
+end
+""".trimIndent() + "\n",
+    )
 }
 
 private val CONFIG_DEFAULTS = linkedMapOf(
@@ -441,7 +661,7 @@ internal fun portalOf(root: File) =
         ?.substringAfter(" ")?.substringAfter(" ")?.trim('"')?.takeIf { it.isNotBlank() }
         ?: WowClientDownloader.readBuildInfo(File(root, BUILD_INFO))?.get("Branch")?.takeIf { it.isNotBlank() }?.uppercase() ?: "US"
 
-private fun installBundledComponents(context: Context, gpu: WowGraphicsProfile, onStatus: (String) -> Unit) {
+internal fun installBundledComponents(context: Context, gpu: WowGraphicsProfile, onStatus: (String) -> Unit) {
     installDriver(context, "Turnip-WoW-scheduler-test", "turnip-wow-scheduler-test.zip", onStatus)
     installDriver(context, "Turnip-V32-RP6sched", "turnip-V32-RP6sched.zip", onStatus)
     if (gpu.mali && gpu.driver != WowGraphicsProfile.SYSTEM_VULKAN_DRIVER) {

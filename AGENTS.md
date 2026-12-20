@@ -35,6 +35,8 @@ Desde `services/backend/`: `npm ci`, `npm run typecheck`, `npm run build`. Son c
 
 ## Convenciones y límites arquitectónicos
 
+- **Criterio permanente de RealmDeck:** Forever y Classic (Vanilla) deben compartir una única base de código en la medida de lo posible. Implementa una sola vez el launcher, la interfaz táctil, los ajustes, el chat, los addons y cualquier lógica común. Reutiliza lo existente en ambos clientes; separa únicamente lo que exijan diferencias reales del cliente (arranque, API de Lua, CVars). Este criterio también se aplica al código ya existente.
+
 - Sigue [las convenciones configuradas](docs/development/conventions.md), `.editorconfig` y los patrones del área afectada; cambios mínimos sin refactors, herramientas o dependencias ajenos al encargo.
 - Distingue APK, archivos del juego y componentes del runtime. Gradle empaqueta JNI precompilado; no está configurado para reconstruir automáticamente CMake ni Rust.
 - No confundas el renderer Android/XServer con el driver Vulkan del juego, ni el parcheador Classic Forever con el driver gráfico.

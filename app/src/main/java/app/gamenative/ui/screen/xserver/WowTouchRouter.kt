@@ -1,6 +1,7 @@
 package app.gamenative.ui.screen.xserver
 
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import com.winlator.xserver.Pointer
@@ -27,14 +28,19 @@ internal class WowTouchRouter {
         val owner: Owner,
         val downX: Float,
         val downY: Float,
+        val downTime: Long,
         var lastX: Float,
         var lastY: Float,
+        val controlTap: Boolean = false,
         var dragged: Boolean = false,
         var rightPressed: Boolean = false,
+        var leftPressed: Boolean = false,
         val keys: Set<XKeycode> = emptySet(),
     )
 
     private val fingers = mutableMapOf<Int, Finger>()
+    private var lastTapTime = -1L
+    private var lastTap = Offset.Zero
     private val keyUsers = mutableMapOf<XKeycode, Int>()
     internal val stickKnobOffset = mutableStateOf(Offset.Zero)
 
@@ -59,8 +65,11 @@ internal class WowTouchRouter {
                 val jumpRadius = context.jumpSize * viewport.height / 2f
                 val inJump = !editing && !context.typing && jumpRadius > 0f &&
                     hypot(x - jumpX, y - jumpY) <= jumpRadius
-                val inWheel = x >= viewport.left + viewport.width * 0.72f &&
-                    y >= viewport.top + viewport.height * 0.72f
+                val u = (x - viewport.left) / viewport.width
+                val v = (y - viewport.top) / viewport.height
+                val inWheel = if (context.rightClickInteract) {
+                    context.wheelBounds?.contains(Offset(u, v)) == true || context.settingsBounds?.contains(Offset(u, v)) == true
+                } else u >= 0.72f && v >= 0.72f
                 val stickX = viewport.left + context.stickX * viewport.width
                 val stickY = viewport.top + context.stickY * viewport.height
                 val radius = context.stickSize * viewport.height / 2f
@@ -70,12 +79,14 @@ internal class WowTouchRouter {
                     editing -> Owner.PANEL
                     inPanel -> Owner.PANEL
                     inJump -> Owner.JUMP
-                    inWheel -> Owner.PANEL
+                    inWheel && !context.rightClickInteract -> Owner.PANEL
                     inStick -> Owner.STICK
                     else -> Owner.WORLD
                 }
+                if (owner != Owner.WORLD || inWheel || fingers.isNotEmpty()) lastTapTime = -1L
                 val finger = Finger(
-                    owner, x, y, x, y,
+                    owner, x, y, event.eventTime, x, y,
+                    controlTap = inWheel,
                     keys = if (owner == Owner.JUMP) setOf(XKeycode.KEY_SPACE) else emptySet(),
                 )
                 fingers[id] = finger
@@ -104,11 +115,19 @@ internal class WowTouchRouter {
                         }
                         Owner.WORLD -> {
                             if (!finger.dragged && distance(finger, x, y) > 8f) {
+                                lastTapTime = -1L
                                 finger.dragged = true
-                                xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT)
-                                finger.rightPressed = true
+                                if (context.rightClickInteract && event.eventTime - finger.downTime >= 250L) {
+                                    xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
+                                    finger.leftPressed = true
+                                } else {
+                                    xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT)
+                                    finger.rightPressed = true
+                                }
                             }
-                            if (finger.dragged) {
+                            if (finger.leftPressed) {
+                                movePointer(xServer, x, y, width, height)
+                            } else if (finger.dragged) {
                                 val viewport = viewport(xServer, width, height)
                                 val dx = ((x - finger.lastX) * xServer.screenInfo.width / viewport.width).toInt()
                                 val dy = ((y - finger.lastY) * xServer.screenInfo.height / viewport.height).toInt()
@@ -138,10 +157,21 @@ internal class WowTouchRouter {
                     Owner.WORLD -> {
                         if (finger.rightPressed) {
                             xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT)
+                        } else if (finger.leftPressed) {
+                            movePointer(xServer, x, y, width, height)
+                            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT)
                         } else {
                             movePointer(xServer, x, y, width, height)
-                            xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
-                            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT)
+                            val tap = !finger.controlTap && context.rightClickInteract && event.actionMasked == MotionEvent.ACTION_UP &&
+                                event.downTime == finger.downTime && event.eventTime - finger.downTime < 250L
+                            val interact = tap && lastTapTime >= 0 &&
+                                finger.downTime - lastTapTime <= ViewConfiguration.getDoubleTapTimeout() &&
+                                hypot(x - lastTap.x, y - lastTap.y) <= height * 0.06f
+                            lastTapTime = if (tap && !interact) event.eventTime else -1L
+                            lastTap = Offset(x, y)
+                            val button = if (interact) Pointer.Button.BUTTON_RIGHT else Pointer.Button.BUTTON_LEFT
+                            xServer.injectPointerButtonPress(button)
+                            xServer.injectPointerButtonRelease(button)
                         }
                     }
                 }
@@ -156,9 +186,11 @@ internal class WowTouchRouter {
     }
 
     fun reset(xServer: XServer) {
+        lastTapTime = -1L
         fingers.values.forEach { finger ->
             if (finger.owner == Owner.PANEL) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT)
             if (finger.rightPressed) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT)
+            if (finger.leftPressed) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT)
             releaseKeys(finger.keys, xServer)
         }
         fingers.clear()

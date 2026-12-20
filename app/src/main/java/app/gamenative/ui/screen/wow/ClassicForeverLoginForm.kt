@@ -79,6 +79,66 @@ internal object ClassicForeverLoginForm {
         }
     }
 
+    suspend fun inspectOcto(): Boolean = withContext(Dispatchers.Main.immediate) {
+        withTimeoutOrNull(INSPECTION_TIMEOUT_MS) {
+            val surface = PluviaApp.xServerView as? SurfaceView ?: return@withTimeoutOrNull false
+            if (!usable(surface)) return@withTimeoutOrNull false
+            val size = surface.width to surface.height
+            val server = runCatching { PluviaApp.xServerView?.getxServer() }.getOrNull()
+                ?: return@withTimeoutOrNull false
+            val screen = runCatching { server.screenInfo }.getOrNull() ?: return@withTimeoutOrNull false
+            val sw = screen.width.toInt()
+            val sh = screen.height.toInt()
+            if (sw <= 0 || sh <= 0) return@withTimeoutOrNull false
+
+            val first = capture(surface, size.first, size.second, sw, sh) ?: return@withTimeoutOrNull false
+            val firstMatch = octoCredentialForm(first)
+            if (!firstMatch) return@withTimeoutOrNull false
+            delay(STABILITY_DELAY_MS)
+            if (!isActive || PluviaApp.xServerView !== surface || !usable(surface) ||
+                surface.width != size.first || surface.height != size.second
+            ) return@withTimeoutOrNull false
+            val second = capture(surface, size.first, size.second, sw, sh) ?: return@withTimeoutOrNull false
+            val secondMatch = octoCredentialForm(second)
+            firstMatch && secondMatch && PluviaApp.xServerView === surface && usable(surface) &&
+                surface.width == size.first && surface.height == size.second
+        } ?: false
+    }
+
+    private fun octoCredentialForm(bitmap: Bitmap): Boolean {
+        return try {
+            val accountY = 348.0 / 664.0
+            val passwordY = 414.0 / 664.0
+            fun field(centerY: Double): Boolean {
+                val left = px(727.0 / 1440.0 - .052, bitmap.width)
+                val right = px(727.0 / 1440.0 + .052, bitmap.width)
+                val top = py(centerY - .024, bitmap.height)
+                val bottom = py(centerY + .024, bitmap.height)
+                val area = (right - left) * (bottom - top)
+                val fill = count(bitmap, 727.0 / 1440.0 - .052, 727.0 / 1440.0 + .052,
+                    centerY - .024, centerY + .024) { r, g, b ->
+                    // The focused field is brown; the other is gray.
+                    (r in 55..125 && g in 38..100 && b in 25..78 &&
+                        r - g in 10..45 && g - b in 5..38) ||
+                        (r in 38..115 && maxOf(r, g, b) - minOf(r, g, b) <= 18)
+                }
+                val border = count(bitmap, 727.0 / 1440.0 - .052, 727.0 / 1440.0 + .052,
+                    centerY - .024, centerY + .024) { r, g, b -> r <= 70 && g <= 55 && b <= 45 }
+                return area > 0 && fill >= area * .20 && border >= area * .025
+            }
+            val button = count(bitmap, 727.0 / 1440.0 - .052, 727.0 / 1440.0 + .052,
+                467.0 / 664.0 - .025, 467.0 / 664.0 + .025) { r, g, b ->
+                r > 55 && r > g * 2.0 && r > b * 2.0 && r - g > 35
+            }
+            val buttonArea = (px(727.0 / 1440.0 + .052, bitmap.width) -
+                px(727.0 / 1440.0 - .052, bitmap.width)) *
+                (py(467.0 / 664.0 + .025, bitmap.height) - py(467.0 / 664.0 - .025, bitmap.height))
+            field(accountY) && field(passwordY) && buttonArea > 0 && button >= buttonArea * .25
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+
     private fun loginScreen(bitmap: Bitmap): Boolean {
         return try {
             // Remember Account and the central Login button remain visible beneath login-time dialogs.

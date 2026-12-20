@@ -39,7 +39,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "app.wowforever.mali"
+        applicationId = "app.realmdeck.vanilla"
 
         minSdk = 26
 
@@ -47,7 +47,7 @@ android {
         buildConfigField("boolean", "XR_BUILD", "false")
         buildConfigField("boolean", "ASSISTANT_ENABLED", assistantEnabled.toString())
 
-        versionCode = 242
+        versionCode = 243
         versionName = "0.1.0"
 
         buildConfigField("boolean", "GOLD", "false")

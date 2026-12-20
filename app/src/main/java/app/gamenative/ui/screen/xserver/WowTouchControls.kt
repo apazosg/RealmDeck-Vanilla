@@ -42,7 +42,21 @@ internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRo
         }
         val knobDiameter = viewport?.let { context.stickSize * it.height * 0.4f } ?: 0f
         if (viewport != null && knobDiameter > 0f) {
+            val stickDiameter = context.stickSize * viewport.height
             val knobOffset = touchRouter.stickKnobOffset.value
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (viewport.left + context.stickX * viewport.width - stickDiameter / 2f).roundToInt(),
+                            (viewport.top + context.stickY * viewport.height - stickDiameter / 2f).roundToInt(),
+                        )
+                    }
+                    .size(with(androidx.compose.ui.platform.LocalDensity.current) { stickDiameter.toDp() })
+                    .background(Color(0x664A4A4A), CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                    .alpha(opacity),
+            )
             Box(
                 modifier = Modifier
                     .offset {
@@ -63,6 +77,25 @@ internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRo
                     .alpha(opacity),
             )
         }
+        if (viewport != null && context.jumpSize > 0f) {
+            val jumpDiameter = context.jumpSize * viewport.height
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (viewport.left + context.jumpX * viewport.width - jumpDiameter / 2f).roundToInt(),
+                            (viewport.top + context.jumpY * viewport.height - jumpDiameter / 2f).roundToInt(),
+                        )
+                    }
+                    .size(with(androidx.compose.ui.platform.LocalDensity.current) { jumpDiameter.toDp() })
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f), CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape)
+                    .alpha(opacity),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("↑", color = MaterialTheme.colorScheme.onSurface, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            }
+        }
         if (context.interact) {
             Box(
                 modifier = Modifier
@@ -74,8 +107,14 @@ internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRo
                     .semantics { contentDescription = "Interacción" }
                     .clickable {
                         xServer?.let {
-                            it.injectKeyPress(XKeycode.KEY_F)
-                            it.injectKeyRelease(XKeycode.KEY_F)
+                            if (context.rightClickInteract) {
+                                it.injectPointerMove(it.screenInfo.width.toInt() / 2, it.screenInfo.height.toInt() / 2)
+                                it.injectPointerButtonPress(com.winlator.xserver.Pointer.Button.BUTTON_RIGHT)
+                                it.injectPointerButtonRelease(com.winlator.xserver.Pointer.Button.BUTTON_RIGHT)
+                            } else {
+                                it.injectKeyPress(XKeycode.KEY_F)
+                                it.injectKeyRelease(XKeycode.KEY_F)
+                            }
                             view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                         }
                     },

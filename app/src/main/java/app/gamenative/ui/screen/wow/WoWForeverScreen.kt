@@ -140,17 +140,8 @@ fun WoWForeverScreen(
     }
     val detectedGpu = remember { detectWowGpu(context) }
     var maliDriver by remember {
-        val savedDriver = prefs(context).getString("panvk_driver", null)
-        val selectedDriver = when {
-            savedDriver == null -> WowGraphicsProfile.PANVK_BETA_DRIVER
-            savedDriver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER -> WowGraphicsProfile.SYSTEM_VULKAN_DRIVER
-            else -> WowGraphicsProfile.panvkVersion(savedDriver).driver
-        }
-        mutableStateOf(WowGraphicsProfile.MALI_DRIVER_OPTIONS.first { it.driver == selectedDriver })
+        mutableStateOf(WowGraphicsProfile.savedMaliDriver(context, "wow_forever", WowGraphicsProfile.PANVK_BETA_DRIVER))
     }
-    val maliDriverLabel = if (maliDriver.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER) {
-        context.getString(R.string.cf_launcher_system_vulkan)
-    } else maliDriver.label
     val gpu = remember(detectedGpu, maliDriver) {
         if (detectedGpu.mali) detectedGpu.copy(driver = maliDriver.driver) else detectedGpu
     }
@@ -700,12 +691,9 @@ fun WoWForeverScreen(
     }
     val goldLine = Color(0xFFC69A48)
     BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF0C1115))) {
-        Box(Modifier.fillMaxSize()) {
-            Image(painterResource(launcherBackground.drawableRes), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xD9000000), Color.Transparent, Color(0x99000000)))))
-        }
+        WowLauncherBackdrop(launcherBackground.drawableRes)
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().height(52.dp).background(Color(0xB3101215)).padding(start = 12.dp, top = 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            WowLauncherHeader {
                 Row(Modifier.weight(1f).padding(start = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                     var showServers by remember { mutableStateOf(false) }
                     Box {
@@ -747,9 +735,9 @@ fun WoWForeverScreen(
                 if (serverMode == BattleNetSignIn.ServerMode.FOREVER_PLUS || serverMode == BattleNetSignIn.ServerMode.FOREVER_EU) TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if (serverMode == BattleNetSignIn.ServerMode.FOREVER_EU) "https://foreverwow.biz" else "https://wowforeverplus.net/"))) }, modifier = Modifier.height(36.dp).focusHighlight(ButtonDefaults.textShape)) { Text("WEB", color = Color(0xFFF3E6C8), fontSize = 11.sp) }
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 36.dp, vertical = 10.dp)) {
-                val compact = maxHeight < 560.dp || maxWidth < 760.dp
-                val mainPanelWidth = (maxWidth * if (compact) 0.52f else 0.58f).coerceAtMost(if (compact) 390.dp else 480.dp)
-                val quickPanelWidth = (maxWidth * 0.25f).coerceAtMost(if (compact) 190.dp else 210.dp)
+                val compact = wowLauncherCompact(maxWidth, maxHeight)
+                val mainPanelWidth = wowLauncherMainWidth(maxWidth, compact)
+                val quickPanelWidth = wowLauncherQuickWidth(maxWidth, compact)
                 val playersSuffix = when (serverMode) {
                     BattleNetSignIn.ServerMode.FOREVER_PLUS -> " · ${stringResource(R.string.cf_launcher_forever_plus_players_online, foreverPlusPlayers?.toString() ?: "—")}"
                     BattleNetSignIn.ServerMode.FOREVER_EU -> " · ${stringResource(R.string.cf_launcher_forever_plus_players_online, foreverEuPlayers?.toString() ?: "—")}"
@@ -785,15 +773,13 @@ fun WoWForeverScreen(
                                 }
                             }
                             Spacer(Modifier.height(6.dp))
-                            Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Button(onClick = { when { !files.hasStorageAccess -> StorageUtils.requestManageExternalStoragePermission(context); files.needsInstall -> performInstall(); else -> launchGame() } }, enabled = !isLaunching && !isUpdating && (!files.hasStorageAccess || files.needsInstall || !files.isWrongGame), modifier = Modifier.weight(1f).fillMaxHeight().focusHighlight(RoundedCornerShape(5.dp)), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = WowBronze), shape = RoundedCornerShape(5.dp)) {
-                                    Icon(if (files.needsInstall) Icons.Default.Download else Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(stringResource(when { !files.hasStorageAccess -> R.string.cf_launcher_allow_files; files.needsInstall -> if (files.isLegacyBeta) R.string.cf_launcher_update_client else R.string.cf_launcher_install_game; else -> R.string.cf_launcher_play }), fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 11.sp)
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.width(122.dp).fillMaxHeight().focusHighlight(RoundedCornerShape(5.dp)), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), shape = RoundedCornerShape(5.dp)) { Text(stringResource(R.string.cf_launcher_game_files), color = WowGold, fontSize = 10.sp, maxLines = 1) }
-                            }
+                            WowLauncherActionRow(
+                                primaryLabel = stringResource(when { !files.hasStorageAccess -> R.string.cf_launcher_allow_files; files.needsInstall -> if (files.isLegacyBeta) R.string.cf_launcher_update_client else R.string.cf_launcher_install_game; else -> R.string.cf_launcher_play }),
+                                primaryEnabled = !isLaunching && !isUpdating && (!files.hasStorageAccess || files.needsInstall || !files.isWrongGame),
+                                onPrimary = { when { !files.hasStorageAccess -> StorageUtils.requestManageExternalStoragePermission(context); files.needsInstall -> performInstall(); else -> launchGame() } },
+                                filesLabel = stringResource(R.string.cf_launcher_game_files), onFiles = { folderPicker.launch(null) },
+                                primaryIcon = if (files.needsInstall) Icons.Default.Download else Icons.Default.PlayArrow,
+                            )
                             ClientDowngradeControl(classicForever, classicLocalBuild, canDowngrade, ::showDowngradeVersions)
                             if (availableGameUpdate != null) {
                                 TextButton(onClick = ::performUpdate, enabled = canPlay, modifier = Modifier.fillMaxWidth().height(30.dp).focusHighlight(ButtonDefaults.textShape), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
@@ -820,11 +806,7 @@ fun WoWForeverScreen(
                             if (isUpdating) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = WowGold)
                         }
                         Column(Modifier.width(quickPanelWidth).align(Alignment.Bottom)) {
-                             OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp)) {
-                                 Icon(Icons.Default.Settings, contentDescription = null, tint = WowGold)
-                                 Spacer(Modifier.width(8.dp))
-                                 Text(stringResource(R.string.cf_launcher_settings), color = WowGold)
-                             }
+                             WowLauncherSettingsButton { showSettings = true }
                         }
                     } else {
                     Column(Modifier.width(mainPanelWidth).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
@@ -854,15 +836,13 @@ fun WoWForeverScreen(
                             Text("›", color = WowGold, fontSize = 18.sp)
                         }
                         Spacer(Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Button(onClick = { when { !files.hasStorageAccess -> StorageUtils.requestManageExternalStoragePermission(context); files.needsInstall -> performInstall(); else -> launchGame() } }, enabled = !isLaunching && !isUpdating && (!files.hasStorageAccess || files.needsInstall || !files.isWrongGame), modifier = Modifier.weight(1f).height(40.dp).focusHighlight(RoundedCornerShape(5.dp)), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = WowBronze), shape = RoundedCornerShape(5.dp)) {
-                                Icon(if (files.needsInstall) Icons.Default.Download else Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isLaunching) statusText else stringResource(when { isUpdating -> R.string.cf_launcher_updating; !files.hasStorageAccess -> R.string.cf_launcher_allow_files; files.needsInstall -> if (files.isLegacyBeta) R.string.cf_launcher_update_client else R.string.cf_launcher_install_game; else -> R.string.cf_launcher_play }), fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 11.sp)
-                            }
-                            Spacer(Modifier.width(8.dp))
-                             OutlinedButton(onClick = { folderPicker.launch(null) }, modifier = Modifier.width(122.dp).height(40.dp).focusHighlight(RoundedCornerShape(5.dp)), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), shape = RoundedCornerShape(5.dp)) { Text(stringResource(R.string.cf_launcher_game_files), color = WowGold, fontSize = 10.sp) }
-                        }
+                        WowLauncherActionRow(
+                            primaryLabel = if (isLaunching) statusText else stringResource(when { isUpdating -> R.string.cf_launcher_updating; !files.hasStorageAccess -> R.string.cf_launcher_allow_files; files.needsInstall -> if (files.isLegacyBeta) R.string.cf_launcher_update_client else R.string.cf_launcher_install_game; else -> R.string.cf_launcher_play }),
+                            primaryEnabled = !isLaunching && !isUpdating && (!files.hasStorageAccess || files.needsInstall || !files.isWrongGame),
+                            onPrimary = { when { !files.hasStorageAccess -> StorageUtils.requestManageExternalStoragePermission(context); files.needsInstall -> performInstall(); else -> launchGame() } },
+                            filesLabel = stringResource(R.string.cf_launcher_game_files), onFiles = { folderPicker.launch(null) },
+                            primaryIcon = if (files.needsInstall) Icons.Default.Download else Icons.Default.PlayArrow,
+                        )
                         ClientDowngradeControl(classicForever, classicLocalBuild, canDowngrade, ::showDowngradeVersions)
                         if (availableGameUpdate != null) {
                             TextButton(onClick = ::performUpdate, enabled = canPlay, modifier = Modifier.height(30.dp).focusHighlight(ButtonDefaults.textShape), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
@@ -879,16 +859,12 @@ fun WoWForeverScreen(
                         if (isLaunching || isUpdating) LinearProgressIndicator(Modifier.fillMaxWidth(0.8f), color = WowGold)
                     }
                         Column(Modifier.width(quickPanelWidth)) {
-                             OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth().height(56.dp).background(panel, RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp)) {
-                                 Icon(Icons.Default.Settings, contentDescription = null, tint = WowGold)
-                                 Spacer(Modifier.width(8.dp))
-                                 Text(stringResource(R.string.cf_launcher_settings), color = WowGold)
-                             }
+                              WowLauncherSettingsButton { showSettings = true }
                         }
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().height(44.dp).background(Color(0xB3101215)).padding(start = 32.dp, end = 32.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            WowLauncherFooter {
                 Text("${stringResource(R.string.cf_launcher_app_version, BuildConfig.VERSION_NAME)}   |   ${if (gpu.mali) "Mali / PanVK" else "Adreno / Turnip"}", Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Box(Modifier.weight(2f), contentAlignment = Alignment.Center) {
                     ControllerNavigationLegend(compact = true)
@@ -913,18 +889,13 @@ fun WoWForeverScreen(
             Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val twoColumns = maxWidth >= 600.dp
             val gameSettings: @Composable ColumnScope.() -> Unit = {
                 Text(stringResource(R.string.cf_launcher_graphics_driver), color = WowGold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 if (gpu.mali) {
-                    OptionMenu(stringResource(R.string.cf_launcher_mali_driver, maliDriverLabel), Icons.Default.Settings, WowGraphicsProfile.MALI_DRIVER_OPTIONS, maliDriver, {
-                        it.panvkVersion?.let { version -> context.getString(R.string.cf_launcher_panvk_details, version.label, version.releaseDate, version.mesaVersion) }
-                            ?: context.getString(R.string.cf_launcher_system_vulkan)
-                    }, true) {
+                    WowMaliDriverControl(maliDriver, true) {
                         maliDriver = it
                         context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE).edit().putString("panvk_driver", it.driver).apply()
                     }
-                    Text(stringResource(R.string.cf_launcher_panvk_order), color = WowMuted, fontSize = 10.sp)
                 } else {
                     Text("Adreno / Turnip", color = Color.White, fontSize = 14.sp)
                 }
@@ -944,21 +915,10 @@ fun WoWForeverScreen(
                     RenderResolution.save(context, it)
                     resolution = it
                 }
-                val renderScaleLabel = stringResource(R.string.cf_launcher_render_scale, renderScalePercent)
-                Text(renderScaleLabel, color = WowGold)
-                Slider(
-                    value = renderScalePercent.toFloat(),
-                    onValueChange = {
-                        val percent = it.roundToInt()
-                        if (percent != renderScalePercent) {
-                            renderScalePercent = percent
-                            prefs(context).edit().putInt(RENDER_SCALE_PERCENT, percent).apply()
-                        }
-                    },
-                    modifier = Modifier.focusHighlight(RoundedCornerShape(5.dp)).semantics { contentDescription = renderScaleLabel },
-                    valueRange = 33f..200f,
-                    colors = SliderDefaults.colors(thumbColor = WowGold, activeTrackColor = WowGold, inactiveTrackColor = WowBronze),
-                )
+                WowRenderScaleControl(renderScalePercent, true) { percent ->
+                    renderScalePercent = percent
+                    prefs(context).edit().putInt(RENDER_SCALE_PERCENT, percent).apply()
+                }
                 Text(stringResource(R.string.cf_launcher_graphics_quality_next_launch), color = WowMuted, fontSize = 10.sp)
                 OptionMenu(stringResource(R.string.cf_launcher_region, region.localizedLabel(context)), Icons.Default.Public, GameRegion.entries, region, { it.localizedLabel(context) }, !isLaunching) { GameRegion.save(context, it); region = it }
                 OutlinedTextField(
@@ -1029,34 +989,13 @@ fun WoWForeverScreen(
                 TextButton(onClick = { checkFiles(); checkVersionStatus(); checkAppUpdate(); if (classicForever) refreshClassicStatus() }, modifier = Modifier.focusHighlight(ButtonDefaults.textShape)) { Text(stringResource(R.string.cf_launcher_refresh_status), color = WowGold) }
                 if (hasSavedLogin) TextButton(onClick = { BattleNetSignIn.forget(context, serverMode); BattleNetSignIn.removeLoginFile(File(gamePath)); hasSavedLogin = false }, modifier = Modifier.focusHighlight(ButtonDefaults.textShape)) { Text(stringResource(R.string.cf_launcher_forget_login), color = WowGold) }
             }
-            Surface(
-                modifier = Modifier.widthIn(max = 1100.dp).fillMaxWidth().heightIn(max = 650.dp).frameBorder(),
-                shape = WowForeverDialogStyle.shape,
-                color = WowForeverDialogStyle.background,
-            ) {
-                Column(Modifier.padding(20.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.cf_launcher_settings), Modifier.weight(1f), color = WowGold, style = MaterialTheme.typography.titleLarge)
-                        if (!ControllerNavigation.isController) {
-                            TextButton(onClick = { showSettings = false }, modifier = Modifier.focusHighlight(ButtonDefaults.textShape), colors = ButtonDefaults.textButtonColors(contentColor = WowGold)) { Text(stringResource(R.string.cf_launcher_close)) }
-                        }
-                    }
-                    HorizontalDivider(color = WowForeverDialogStyle.border)
-                    Spacer(Modifier.height(8.dp))
-                    if (twoColumns) {
-                        Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                            Column(Modifier.weight(1f).border(1.dp, WowForeverDialogStyle.border, WowForeverDialogStyle.shape).background(WowForeverDialogStyle.panel, WowForeverDialogStyle.shape).padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = gameSettings)
-                            Column(Modifier.weight(1f).border(1.dp, WowForeverDialogStyle.border, WowForeverDialogStyle.shape).background(WowForeverDialogStyle.panel, WowForeverDialogStyle.shape).padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = appSettings)
-                        }
-                    } else {
-                        Column(Modifier.weight(1f, fill = false).border(1.dp, WowForeverDialogStyle.border, WowForeverDialogStyle.shape).background(WowForeverDialogStyle.panel, WowForeverDialogStyle.shape).padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            gameSettings()
-                            appSettings()
-                        }
-                    }
-                    ControllerNavigationLegend()
-                }
-            }
+            WowLauncherSettingsContent(
+                onDismiss = { showSettings = false },
+                gameSettings = gameSettings,
+                appSettings = appSettings,
+                legend = { ControllerNavigationLegend() },
+                showClose = !ControllerNavigation.isController,
+            )
         }
     }
 
@@ -1651,7 +1590,7 @@ private fun detectWowGpu(context: Context): GpuProfile {
  * non-16:9 screens (e.g. a foldable's near-square inner display) instead of being letterboxed.
  * The pixel count stays the same as [baseSize], so GPU cost matches the 16:9 default.
  */
-private fun fitScreenSizeToWindow(context: Context, baseSize: String): String {
+internal fun fitScreenSizeToWindow(context: Context, baseSize: String): String {
     val (windowWidth, windowHeight) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         context.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.let { it.width() to it.height() }
     } else {

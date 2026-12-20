@@ -78,6 +78,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.gamenative.R
 import app.gamenative.ui.screen.wow.WOW_CONTAINER_ID
+import app.gamenative.ui.screen.wow.VANILLA_CONTAINER_ID
+import app.gamenative.ui.screen.wow.BattleNetSignIn
+import app.gamenative.ui.screen.wow.ClassicForeverLoginForm
 import app.gamenative.ui.screen.wow.assistant.AssistantChatOverlay
 import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.ui.util.applyScreenEffectsConfig
@@ -191,6 +194,7 @@ import com.winlator.xserver.Window
 import com.winlator.xserver.WindowManager
 import com.winlator.xserver.XServer
 import com.winlator.xserver.XKeycode
+import com.winlator.xserver.Pointer
 import com.winlator.xserver.extensions.PresentExtension
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -552,6 +556,8 @@ fun XServerScreen(
     var win32AppWorkarounds: Win32AppWorkarounds? by remember { mutableStateOf(null) }
     var physicalControllerHandler: PhysicalControllerHandler? by remember { mutableStateOf(null) }
     val wowTouchRouter = remember { WowTouchRouter() }
+    val vanillaAutoLoginSending = remember(appId) { mutableStateOf(false) }
+    val vanillaAutoLoginCancelled = remember(appId) { mutableStateOf(false) }
     var exitWatchJob: Job? by remember { mutableStateOf(null) }
     val keyboardEscMenuHandler = remember(scope) { KeyboardEscMenuHandler(scope) }
 
@@ -588,7 +594,7 @@ fun XServerScreen(
         mutableStateOf(ShooterModeConfig.fromJson(container.getShooterConfig()))
     }
     fun shouldShowMouseCursor(): Boolean {
-        return !container.isDisableMouseInput &&
+        return appId != VANILLA_CONTAINER_ID && !container.isDisableMouseInput &&
             (!container.isTouchscreenMode || currentGestureConfig.showCursorInTouchscreenMode)
     }
     fun applyMouseCursorVisibility() {
@@ -1439,7 +1445,10 @@ fun XServerScreen(
     val gameBack: () -> Unit = { handleGameBack(allowOpenMenu = true) }
     val systemBack: () -> Unit = {
         handleGameBack(
-            allowOpenMenu = context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
+            allowOpenMenu = context.getSharedPreferences(
+                if (appId == VANILLA_CONTAINER_ID) "vanilla" else "wow_forever",
+                Context.MODE_PRIVATE,
+            )
                 .getString("overlay_access", "gesture") != "button",
         )
     }
@@ -1513,6 +1522,7 @@ fun XServerScreen(
     }
     val onKeyEvent: (AndroidEvent.KeyEvent) -> Boolean = {
         val isKeyboard = Keyboard.isKeyboardDevice(it.event.device)
+        if (isKeyboard && vanillaAutoLoginSending.value) vanillaAutoLoginCancelled.value = true
         val isPhysicalKeyboard = isKeyboard && it.event.device?.isVirtual != true
         val isGamepad = ExternalController.isGameController(it.event.device)
         val waitingForManualResume =
@@ -1772,6 +1782,18 @@ fun XServerScreen(
     val mobileContext = if (appId == WOW_CONTAINER_ID) {
         rememberMobileContext(xServerView?.getxServer())
     } else null
+    val vanillaHud = if (appId == VANILLA_CONTAINER_ID) rememberMobileContext(xServerView?.getxServer()) else null
+    val classicTouchActive = vanillaHud?.enabled == true
+    val touchContext = if (vanillaHud?.enabled == true) MobileContext.classic.copy(
+        panel = vanillaHud.panel, panelRight = vanillaHud.panelRight, editing = vanillaHud.editing,
+        wheelBounds = vanillaHud.wheelBounds, settingsBounds = vanillaHud.settingsBounds,
+        stickX = vanillaHud.stickX, stickY = vanillaHud.stickY, stickSize = vanillaHud.stickSize,
+        jumpX = vanillaHud.jumpX, jumpY = vanillaHud.jumpY, jumpSize = vanillaHud.jumpSize,
+    ) else mobileContext
+    val directTouch = remember { MobileContext.classic.copy(editing = true) }
+    LaunchedEffect(xServerView, appId) {
+        if (appId == VANILLA_CONTAINER_ID) applyMouseCursorVisibility()
+    }
     val lastPhysicalControllerForWow = remember(xServerView) { mutableStateOf<Boolean?>(null) }
     val lastPadSyncRequest = remember(xServerView) { mutableStateOf<Boolean?>(null) }
     val reloadShortcutSent = remember(xServerView) { mutableStateOf(false) }
@@ -1822,8 +1844,120 @@ fun XServerScreen(
             reloadShortcutSent.value = true
         }
     }
-    val mobileTouchActive = appId == WOW_CONTAINER_ID && mobileContext?.enabled == true &&
-        !mobileContext.pad && !hasPhysicalController
+    val mobileTouchActive = (appId == WOW_CONTAINER_ID && mobileContext?.enabled == true &&
+        !mobileContext.pad && !hasPhysicalController) || classicTouchActive
+    val vanillaEnteredWorld = remember(appId, xServerView) { mutableStateOf(false) }
+    val vanillaLoginRetry = remember(xServerView) { mutableStateOf(0) }
+    val vanillaLoginTimedOut = remember(xServerView) { mutableStateOf(false) }
+    LaunchedEffect(appId, xServerView, classicTouchActive, vanillaLoginRetry.value) {
+        if (appId != VANILLA_CONTAINER_ID) return@LaunchedEffect
+        vanillaLoginTimedOut.value = false
+        if (classicTouchActive) {
+            vanillaEnteredWorld.value = true
+            return@LaunchedEffect
+        }
+        val server = xServerView?.getxServer() ?: return@LaunchedEffect
+        val reconnect = vanillaEnteredWorld.value
+        if (reconnect) delay(1000) // Ignore brief HUD loss during loading.
+        val login = BattleNetSignIn.loadVanilla(context) ?: return@LaunchedEffect
+        val found = withTimeoutOrNull(if (reconnect) 30_000L else 120_000L) {
+            while (PluviaApp.xServerView?.getxServer() !== server || !ClassicForeverLoginForm.inspectOcto()) {
+                delay(if (reconnect) 750L else 250L)
+            }
+            true
+        }
+        if (found != true || !isActive) {
+            vanillaLoginTimedOut.value = reconnect && isActive
+            return@LaunchedEffect
+        }
+
+        fun keyCode(char: Char): Int? = when (char.lowercaseChar()) {
+            in 'a'..'z' -> KeyEvent.KEYCODE_A + (char.lowercaseChar() - 'a')
+            '0', ')' -> KeyEvent.KEYCODE_0; '1', '!' -> KeyEvent.KEYCODE_1
+            '2', '@' -> KeyEvent.KEYCODE_2; '3', '#' -> KeyEvent.KEYCODE_3
+            '4', '$' -> KeyEvent.KEYCODE_4; '5', '%' -> KeyEvent.KEYCODE_5
+            '6', '^' -> KeyEvent.KEYCODE_6; '7', '&' -> KeyEvent.KEYCODE_7
+            '8', '*' -> KeyEvent.KEYCODE_8; '9', '(' -> KeyEvent.KEYCODE_9
+            '-', '_' -> KeyEvent.KEYCODE_MINUS; '=', '+' -> KeyEvent.KEYCODE_EQUALS
+            '[', '{' -> KeyEvent.KEYCODE_LEFT_BRACKET; ']', '}' -> KeyEvent.KEYCODE_RIGHT_BRACKET
+            '\\', '|' -> KeyEvent.KEYCODE_BACKSLASH; ';', ':' -> KeyEvent.KEYCODE_SEMICOLON
+            '\'', '"' -> KeyEvent.KEYCODE_APOSTROPHE; ',', '<' -> KeyEvent.KEYCODE_COMMA
+            '.', '>' -> KeyEvent.KEYCODE_PERIOD; '/', '?' -> KeyEvent.KEYCODE_SLASH
+            '`', '~' -> KeyEvent.KEYCODE_GRAVE; ' ' -> KeyEvent.KEYCODE_SPACE
+            else -> null
+        }
+
+        if ((login.account + login.password).any { keyCode(it) == null }) {
+            SnackbarManager.show("Autologin omitido: esta entrada no admite algún carácter de la cuenta o contraseña.")
+            return@LaunchedEffect
+        }
+
+        val screenWidth = server.screenInfo.width.toInt()
+        val screenHeight = server.screenInfo.height.toInt()
+        suspend fun clickAt(referenceX: Int, referenceY: Int) {
+            if (vanillaAutoLoginCancelled.value) return
+            val x = (referenceX * screenWidth / 1440f).toInt()
+            val y = (referenceY * screenHeight / 664f).toInt()
+            server.injectPointerMove(x, y)
+            delay(100)
+            if (vanillaAutoLoginCancelled.value) return
+            server.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
+            try {
+                delay(80)
+            } finally {
+                server.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT)
+            }
+            delay(250)
+        }
+
+        fun clearField() {
+            server.injectKeyPress(XKeycode.KEY_CTRL_L)
+            server.injectKeyPress(XKeycode.KEY_A)
+            server.injectKeyRelease(XKeycode.KEY_A)
+            server.injectKeyRelease(XKeycode.KEY_CTRL_L)
+            server.injectKeyPress(XKeycode.KEY_DEL)
+            server.injectKeyRelease(XKeycode.KEY_DEL)
+            server.injectKeyPress(XKeycode.KEY_HOME)
+            server.injectKeyRelease(XKeycode.KEY_HOME)
+            server.injectKeyPress(XKeycode.KEY_SHIFT_L)
+            server.injectKeyPress(XKeycode.KEY_END)
+            server.injectKeyRelease(XKeycode.KEY_END)
+            server.injectKeyRelease(XKeycode.KEY_SHIFT_L)
+            server.injectKeyPress(XKeycode.KEY_DEL)
+            server.injectKeyRelease(XKeycode.KEY_DEL)
+        }
+
+        suspend fun typeText(text: String): Boolean {
+            for (char in text) {
+                if (vanillaAutoLoginCancelled.value) return false
+                val uppercase = char in 'A'..'Z'
+                val shifted = uppercase || char in "!@#$%^&*()_+{}|:\"<>?~"
+                val code = keyCode(char) ?: return false
+                val meta = if (shifted) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0
+                server.keyboard.onKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, code, 0, meta))
+                server.keyboard.onKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_UP, code, 0, meta))
+                delay(40)
+            }
+            return !vanillaAutoLoginCancelled.value
+        }
+
+        vanillaAutoLoginCancelled.value = false
+        vanillaAutoLoginSending.value = true
+        try {
+            clickAt(727, 348)
+            if (vanillaAutoLoginCancelled.value) return@LaunchedEffect
+            clearField()
+            if (!typeText(login.account)) return@LaunchedEffect
+            clickAt(727, 414)
+            if (reconnect && !ClassicForeverLoginForm.inspectOcto()) return@LaunchedEffect
+            if (vanillaAutoLoginCancelled.value) return@LaunchedEffect
+            clearField()
+            if (!typeText(login.password)) return@LaunchedEffect
+            clickAt(727, 467)
+        } finally {
+            vanillaAutoLoginSending.value = false
+        }
+    }
     var mobileImeRequested by remember { mutableStateOf(false) }
     LaunchedEffect(mobileTouchActive, mobileContext?.typing) {
         val shouldShow = mobileTouchActive && mobileContext?.typing == true
@@ -1929,13 +2063,25 @@ fun XServerScreen(
                     ?.dispatchTouchEvent(event) == true
                 if (overlayHandled) return@pointerInteropFilter true
 
-                if (mobileTouchActive && mobileContext != null) {
+                if (appId == VANILLA_CONTAINER_ID && (event.actionMasked == MotionEvent.ACTION_DOWN ||
+                        event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) &&
+                    vanillaAutoLoginSending.value) {
+                    vanillaAutoLoginCancelled.value = true
+                }
+
+                if (appId == VANILLA_CONTAINER_ID && !classicTouchActive && vanillaLoginTimedOut.value &&
+                    event.actionMasked == MotionEvent.ACTION_UP) {
+                    vanillaLoginRetry.value++
+                }
+                val inputContext = if (appId == VANILLA_CONTAINER_ID && !classicTouchActive) directTouch
+                    else if (mobileTouchActive) touchContext else null
+                if (inputContext != null) {
                     val server = xServerView?.getxServer()
                     if (server != null) {
                         val handled = wowTouchRouter.onTouchEvent(
                             event = event,
                             xServer = server,
-                            context = mobileContext,
+                            context = inputContext,
                             width = ((xServerView as? View)?.width ?: 1).coerceAtLeast(1).toFloat(),
                             height = ((xServerView as? View)?.height ?: 1).coerceAtLeast(1).toFloat(),
                         )
@@ -2688,23 +2834,29 @@ fun XServerScreen(
 
         if (appId == WOW_CONTAINER_ID) {
             AssistantChatOverlay(xServer = xServerView?.getxServer())
+        } else if (classicTouchActive && touchContext?.editing != true) {
+            app.gamenative.ui.screen.wow.VanillaChat(xServer = xServerView?.getxServer())
         }
 
-        if (mobileTouchActive && mobileContext != null) {
+        if (mobileTouchActive && touchContext != null && !(classicTouchActive && touchContext.editing)) {
             WowTouchControls(
-                context = mobileContext,
+                context = touchContext,
                 xServer = xServerView?.getxServer(),
                 touchRouter = wowTouchRouter,
             )
         }
 
-        if (context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
+        val overlayPreferences = context.getSharedPreferences(
+            if (appId == VANILLA_CONTAINER_ID) "vanilla" else "wow_forever",
+            Context.MODE_PRIVATE,
+        )
+        if (overlayPreferences
                 .getString("overlay_access", "gesture") == "button") {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val buttonSize = 44.dp
                 val maxX = (constraints.maxWidth - with(LocalDensity.current) { buttonSize.roundToPx() }).coerceAtLeast(0)
                 val maxY = (constraints.maxHeight - with(LocalDensity.current) { buttonSize.roundToPx() }).coerceAtLeast(0)
-                val overlayPrefs = remember(context) { context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE) }
+                val overlayPrefs = overlayPreferences
                 var xFraction by remember(overlayPrefs) {
                     mutableStateOf(overlayPrefs.getFloat("overlay_button_x", 0.9f).coerceIn(0f, 1f))
                 }
@@ -4030,6 +4182,7 @@ private fun getWineStartCommand(
                 guestProgramLauncherComponent.workingDir = hostDir
             }
         }
+        if (container.id == app.gamenative.ui.screen.wow.VANILLA_CONTAINER_ID) return executablePath
         val isArm64 = executablePath.contains("ARM64", ignoreCase = true)
         if (isArm64) {
             if (executablePath.contains(" ")) "\"$executablePath\"" else executablePath

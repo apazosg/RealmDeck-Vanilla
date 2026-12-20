@@ -20,7 +20,9 @@ import com.google.mlkit.genai.speechrecognition.speechRecognizerRequest
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -103,7 +105,7 @@ import java.util.Locale
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-internal fun AssistantChatOverlay(xServer: XServer?) {
+internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, onWrite: (() -> Unit)? = null) {
     if (xServer == null) return
     val context = LocalContext.current
     val settings = remember(context) { AssistantSettings(context) }
@@ -112,8 +114,7 @@ internal fun AssistantChatOverlay(xServer: XServer?) {
         val unsubscribe = settings.observeChatEnabled { chatEnabled = it }
         onDispose { unsubscribe() }
     }
-    val inWorld = rememberAssistantWorldMarker(xServer)
-    if (!chatEnabled || !inWorld) return
+    if (!vanilla && (!chatEnabled || !rememberAssistantWorldMarker(xServer))) return
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
@@ -416,15 +417,14 @@ internal fun AssistantChatOverlay(xServer: XServer?) {
             position.y.coerceIn(0f, limit.y),
         )
 
-        IconButton(
-            onClick = {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    startListening()
-                } else {
-                    microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            },
-            modifier = Modifier
+        fun dictate() {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                startListening()
+            } else {
+                microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+        val buttonModifier = Modifier
                 .align(AbsoluteAlignment.TopLeft)
                 .absoluteOffset {
                     val position = clamp(robotPosition)
@@ -444,9 +444,18 @@ internal fun AssistantChatOverlay(xServer: XServer?) {
                         change.consume()
                         robotPosition = clamp(clamp(robotPosition) + amount)
                     }
-                },
-        ) {
-            Icon(Icons.Default.Mic, contentDescription = "Dictado de voz local", modifier = Modifier.size(32.dp), tint = Color(0xFFFFDEA1))
+                }
+        if (onWrite != null) {
+            Box(
+                modifier = buttonModifier.combinedClickable(onClick = onWrite, onLongClick = ::dictate, onLongClickLabel = "Dictar"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.ChatBubble, contentDescription = "Escribir en el chat", modifier = Modifier.size(28.dp), tint = Color(0xFFFFDEA1))
+            }
+        } else {
+            IconButton(onClick = ::dictate, modifier = buttonModifier) {
+                Icon(Icons.Default.Mic, contentDescription = "Dictado de voz local", modifier = Modifier.size(32.dp), tint = Color(0xFFFFDEA1))
+            }
         }
     }
 

@@ -108,7 +108,19 @@ internal object ForeverAddons {
             installArchive(zip, null, onProgress)
         }
 
-        private fun installArchive(zip: File, metadata: PackageMetadata?, onProgress: (String) -> Unit) {
+        fun installCatalog(zip: File, name: String) = checked {
+            folder(name)
+            installArchive(zip, null, {}, "$name-master", name, "$name.toc")
+        }
+
+        private fun installArchive(
+            zip: File,
+            metadata: PackageMetadata?,
+            onProgress: (String) -> Unit,
+            archiveRoot: String? = null,
+            targetFolder: String? = null,
+            requiredToc: String? = null,
+        ) {
             requireClean()
             if (metadata != null && (metadata.source !in setOf("curseforge", "wowup") || metadata.projectId <= 0 || metadata.fileId <= 0 || metadata.title.length > 200 ||
                 metadata.requiredProjectIds.any { it <= 0 })) fail("metadata")
@@ -124,7 +136,7 @@ internal object ForeverAddons {
             var published = false
             try {
                 onProgress("validating")
-                val folders = extract(zip)
+                val folders = extract(zip, archiveRoot, targetFolder, requiredToc)
                 if (metadata?.source == "wowup") validateHubTocs(folders, current)
                 val occupied = (children(addons) + children(disabled)).map { key(it.fileName.toString()) }.toSet()
                 if (folders.any { key(it) in occupied }) fail("conflict")
@@ -322,11 +334,12 @@ internal object ForeverAddons {
             return result
         }
 
-        private fun extract(file: File): List<String> {
+        private fun extract(file: File, archiveRoot: String? = null, targetFolder: String? = null, requiredToc: String? = null): List<String> {
             if (!file.isFile || Files.isSymbolicLink(file.toPath()) || file.length() < 22) fail("archive")
             val count = validateCentralDirectory(file)
             val names = HashSet<String>()
             val tops = linkedSetOf<String>()
+            var foundRequiredToc = false
             var actual = 0
             ZipFile(file).use { zip ->
                 val entries = zip.entries()
@@ -341,8 +354,17 @@ internal object ForeverAddons {
                         fail("archive")
                     folder(parts.first())
                     if (!names.add(key(raw.removeSuffix("/")))) fail("archive")
-                    tops += parts.first()
-                    val target = stage.resolve(parts.joinToString("/"))
+                    if (archiveRoot != null) {
+                        if (parts.first() != archiveRoot) fail("archive")
+                        if (parts.size == 1) {
+                            if (!entry.isDirectory) fail("archive")
+                            continue
+                        }
+                        if (!entry.isDirectory && parts.drop(1).joinToString("/") == requiredToc) foundRequiredToc = true
+                    }
+                    val extractedParts = if (archiveRoot == null) parts else listOf(targetFolder!!) + parts.drop(1)
+                    tops += extractedParts.first()
+                    val target = stage.resolve(extractedParts.joinToString("/"))
                     if (entry.isDirectory) { mkdir(target); continue }
                     if (parts.size < 2 || entry.size < 0) fail("archive")
                     mkdir(target.parent)
@@ -363,7 +385,8 @@ internal object ForeverAddons {
                     if (size != entry.size || crc.value != entry.crc) fail("archive")
                 }
             }
-            if (actual != count || tops.isEmpty() || tops.any { toc(stage.resolve(it)) == null }) fail("archive")
+            if (actual != count || tops.isEmpty() || tops.any { toc(stage.resolve(it)) == null } ||
+                archiveRoot != null && !foundRequiredToc) fail("archive")
             val folded = tops.map(::key)
             if (folded.distinct().size != tops.size) fail("archive")
             return tops.toList()

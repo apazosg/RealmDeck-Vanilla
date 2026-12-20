@@ -30,9 +30,22 @@ internal data class MobileContext(
     val panelRight: Float, val stickX: Float, val stickY: Float, val stickSize: Float,
     val opacity: Float, val profile: Int, val reload: Boolean,
     val jumpX: Float, val jumpY: Float, val jumpSize: Float,
-)
+    val rightClickInteract: Boolean = false,
+    val wheelBounds: androidx.compose.ui.geometry.Rect? = null,
+    val settingsBounds: androidx.compose.ui.geometry.Rect? = null,
+) {
+    companion object {
+        val classic = MobileContext(
+            enabled = true, panel = false, bags = false, typing = false,
+            interact = false, editing = false, dragging = false, pad = false,
+            panelRight = 0f, stickX = 0.16f, stickY = 0.78f, stickSize = 0.27f,
+            opacity = 0.82f, profile = 1, reload = false,
+            jumpX = 0.86f, jumpY = 0.78f, jumpSize = 0.16f, rightClickInteract = true,
+        )
+    }
+}
 
-// MobileHUD.lua: 13 x 7 monochrome cells, 4 source pixels per side, LSB first.
+// 13 x 7 monochrome cells (13 x 11 for Vanilla), 4 source pixels per side, LSB first.
 private inline fun decodeMobile(pixel: (Int, Int) -> Int): MobileContext? {
     var bits = 0L
     for (i in 0..64) {
@@ -46,23 +59,47 @@ private inline fun decodeMobile(pixel: (Int, Int) -> Int): MobileContext? {
         if (i == 7 && bits != 0xD3L) return null
     }
     val profile = (bits ushr 56 and 127L).toInt()
-    if (profile !in 1..2) return null
-    // The last two rows encode Jump independently of the original controls.
-    var jump = 0
+    if (profile !in 1..2 && profile != 4) return null
+    val jump = decodeControl(5, pixel)
+    val base = mobileValues(bits, profile, jump)
+    if (profile != 4) return base
+    val stick = decodeControl(7, pixel)
+    val settings = decodeControl(9, pixel)
+    if (jump == 0 || stick == 0 || settings == 0) return null
+    val x = controlFraction(settings, 0)
+    val y = controlFraction(settings, 8)
+    val radius = controlFraction(settings, 16) / 2f
+    val scale = base.stickSize * 255f / 100f
+    return base.copy(
+        wheelBounds = androidx.compose.ui.geometry.Rect(
+            base.stickX - 256f * scale / 1440f, base.stickY - 256f * scale / 664f,
+            base.stickX + (117f * scale + 3f) / 1440f, base.stickY + (114f * scale + 2f) / 664f,
+        ),
+        stickX = controlFraction(stick, 0), stickY = controlFraction(stick, 8), stickSize = controlFraction(stick, 16),
+        settingsBounds = androidx.compose.ui.geometry.Rect(
+            x - (radius * 664 + 4) / 1440, y - radius - 3f / 664,
+            x + (radius * 664 + 4) / 1440, y + radius + 3f / 664,
+        ),
+    )
+}
+
+private fun controlFraction(value: Int, shift: Int) = (value ushr shift and 255) / 255f
+
+private inline fun decodeControl(row: Int, pixel: (Int, Int) -> Int): Int {
+    var value = 0
     for (i in 0..25) {
-        val rgb = pixel(i % 13, 5 + i / 13)
+        val rgb = pixel(i % 13, row + i / 13)
         val sum = (rgb and 255) + (rgb shr 8 and 255) + (rgb shr 16 and 255)
-        if (sum in 180..585) return mobileValues(bits, profile, 0)
-        if (sum > 585) jump = jump or (1 shl i)
+        if (sum in 180..585) return 0
+        if (sum > 585) value = value or (1 shl i)
     }
-    if (jump and (1 shl 24) == 0 || jump.countOneBits() % 2 != 0) jump = 0
-    return mobileValues(bits, profile, jump)
+    return if (value and (1 shl 24) != 0 && value.countOneBits() % 2 == 0) value else 0
 }
 
 private fun findMobile(buffer: Bitmap): MobileContext? {
     val pixels = IntArray(buffer.width * buffer.height)
     buffer.getPixels(pixels, 0, buffer.width, 0, 0, buffer.width, buffer.height)
-    fun pixel(x: Int, y: Int) = pixels[y * buffer.width + x]
+    fun pixel(x: Int, y: Int) = if (y < buffer.height) pixels[y * buffer.width + x] else 0
     decodeMobile { x, y -> pixel(2 + 4 * x, 2 + 4 * y) }?.let { return it }
     // Search the overscanned capture for the HUD cells when SurfaceView scaling or
     // viewport placement differs slightly from the screen-size-derived estimate.
@@ -98,7 +135,7 @@ internal fun rememberMobileContext(server: XServer?): MobileContext? {
     LaunchedEffect(server, lifecycle) {
         if (server == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val buffer = Bitmap.createBitmap(156, 60, Bitmap.Config.ARGB_8888)
+            val buffer = Bitmap.createBitmap(156, 76, Bitmap.Config.ARGB_8888)
             val handler = Handler(Looper.getMainLooper())
             var seen = 0L
             try {
@@ -133,7 +170,7 @@ private suspend fun SurfaceView.readMobile(server: XServer, buffer: Bitmap, hand
     val edge = (w + sw * scale) / 2
     val top = (h - sh * scale) / 2
     val regionWidth = (156 * scale).roundToInt()
-    val regionHeight = (60 * scale).roundToInt()
+    val regionHeight = (76 * scale).roundToInt()
     if (regionWidth > w || regionHeight > h) return null
     val left = ((edge - 120 * scale).roundToInt()).coerceIn(0, w - regionWidth)
     val regionTop = ((top - 19 * scale).roundToInt()).coerceIn(0, h - regionHeight)

@@ -33,6 +33,17 @@ internal data class WowGraphicsProfile(
             return PANVK_VERSIONS.firstOrNull { it.driver == currentDriver } ?: PANVK_VERSIONS.first()
         }
 
+        fun savedMaliDriver(context: android.content.Context, preferenceName: String, defaultDriver: String): MaliDriverOption {
+            val savedDriver = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)
+                .getString("panvk_driver", null)
+            val selectedDriver = when {
+                savedDriver == null -> defaultDriver
+                savedDriver == SYSTEM_VULKAN_DRIVER -> SYSTEM_VULKAN_DRIVER
+                else -> panvkVersion(savedDriver).driver
+            }
+            return MALI_DRIVER_OPTIONS.first { it.driver == selectedDriver }
+        }
+
         fun detect(renderer: String, adreno8xx: Boolean): WowGraphicsProfile {
             if (renderer.contains("Mali", ignoreCase = true)) {
                 return WowGraphicsProfile(PANVK_DRIVER, "", "1280x720", "Mali", "Mali / PanVK", mali = true)

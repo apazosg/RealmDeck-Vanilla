@@ -50,6 +50,7 @@ object BattleNetSignIn {
     private val loginWatchers = mutableMapOf<String, LoginWatcher>()
 
     data class Login(val email: String, val password: String)
+    data class VanillaLogin(val account: String, val password: String)
     enum class ServerMode(val prefsName: String, val label: String) {
         OFFICIAL("battle_net_login", "Battle.net"), CLASSIC_FOREVER("classic_forever_login", "Classic Forever"),
         FOREVER_PLUS("forever_plus_login", "Forever Plus"),
@@ -76,6 +77,33 @@ object BattleNetSignIn {
 
     fun forget(context: Context, mode: ServerMode = ServerMode.OFFICIAL) {
         prefs(context, mode).edit().clear().apply()
+    }
+
+    fun loadVanilla(context: Context): VanillaLogin? {
+        val prefs = context.getSharedPreferences(VANILLA_PREFS, Context.MODE_PRIVATE)
+        val sealedAccount = prefs.getString(VANILLA_KEY_ACCOUNT_ENCRYPTED, null) ?: return null
+        val sealedPassword = prefs.getString(VANILLA_KEY_PASSWORD, null) ?: return null
+        return try {
+            VanillaLogin(
+                String(Crypto.decrypt(Base64.decode(sealedAccount, Base64.NO_WRAP))),
+                String(Crypto.decrypt(Base64.decode(sealedPassword, Base64.NO_WRAP))),
+            )
+        } catch (_: Exception) {
+            forgetVanilla(context)
+            null
+        }
+    }
+
+    fun saveVanilla(context: Context, login: VanillaLogin) {
+        val prefs = context.getSharedPreferences(VANILLA_PREFS, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(VANILLA_KEY_ACCOUNT_ENCRYPTED, Base64.encodeToString(Crypto.encrypt(login.account.toByteArray()), Base64.NO_WRAP))
+            .putString(VANILLA_KEY_PASSWORD, Base64.encodeToString(Crypto.encrypt(login.password.toByteArray()), Base64.NO_WRAP))
+            .apply()
+    }
+
+    fun forgetVanilla(context: Context) {
+        context.getSharedPreferences(VANILLA_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
     fun writeLoginFile(gameRoot: File, login: Login) {
@@ -185,6 +213,9 @@ object BattleNetSignIn {
 
     private fun prefs(context: Context, mode: ServerMode) = context.getSharedPreferences(mode.prefsName, Context.MODE_PRIVATE)
 
+    private const val VANILLA_PREFS = "vanilla_autologin"
+    private const val VANILLA_KEY_ACCOUNT_ENCRYPTED = "account_encrypted"
+    private const val VANILLA_KEY_PASSWORD = "password_encrypted"
     private const val KEY_EMAIL = "email"
     private const val KEY_PASSWORD = "password"
     private const val WATCHER_TIMEOUT_MS = 600_000L

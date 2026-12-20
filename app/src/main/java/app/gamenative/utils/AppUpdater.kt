@@ -47,7 +47,7 @@ object AppUpdater {
         return false
     }
 
-    fun parseRelease(jsonString: String, currentVersion: String = BuildConfig.VERSION_NAME): Release? = runCatching {
+    fun parseRelease(jsonString: String, currentVersion: String = BuildConfig.VERSION_NAME, vanilla: Boolean = false): Release? = runCatching {
         val json = JSONObject(jsonString)
         val tag = json.optString("tag_name")
         if (!isNewer(tag, currentVersion)) return null
@@ -56,6 +56,7 @@ object AppUpdater {
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
             val name = asset.optString("name")
+            if (name.contains("vanilla", ignoreCase = true) != vanilla) continue
             val url = asset.optString("browser_download_url")
             if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
                 return Release(
@@ -72,7 +73,7 @@ object AppUpdater {
 
     suspend fun check(currentVersion: String = BuildConfig.VERSION_NAME): Release? = checkResult(currentVersion).release
 
-    suspend fun checkResult(currentVersion: String = BuildConfig.VERSION_NAME): CheckResult = withContext(Dispatchers.IO) {
+    suspend fun checkResult(currentVersion: String = BuildConfig.VERSION_NAME, vanilla: Boolean = false): CheckResult = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder()
                 .url(RELEASES_URL)
@@ -82,7 +83,7 @@ object AppUpdater {
             checkHttp.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext CheckResult(null, true)
                 val body = response.body?.string() ?: return@withContext CheckResult(null, true)
-                CheckResult(parseRelease(body, currentVersion), false)
+                CheckResult(parseRelease(body, currentVersion, vanilla), false)
             }
         } catch (e: CancellationException) {
             throw e
@@ -98,7 +99,7 @@ object AppUpdater {
         onProgress: (Float) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val dest = File(dir, "ClassicForever-Android-${release.version}.apk")
+        val dest = File(dir, "${context.packageName}-${release.version}.apk")
         if (dest.exists() && dest.length() == release.sizeBytes && release.sizeBytes > 0) {
             onProgress(1f)
             return@withContext dest
