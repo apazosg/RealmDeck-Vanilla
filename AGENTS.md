@@ -1,29 +1,29 @@
-# Entrada para agentes
+# Agent entry point
 
-Realmdeck (WoW Forever Mali) es un launcher Android para el cliente Windows ARM64 de WoW Forever sobre Wine/Proton y DXVK, con perfiles Mali/PanVK y Adreno/Turnip, modos opcionales Classic Forever y Forever Plus, backend Vercel y web pública en [realmdeck.fyi](https://realmdeck.fyi). El soporte de dispositivos es experimental: configuración implementada no significa juego verificado.
+Realmdeck (WoW Forever Mali) is an Android launcher for the WoW Forever Windows ARM64 client running on Wine/Proton and DXVK, with Mali/PanVK and Adreno/Turnip profiles, optional Classic Forever and Forever Plus modes, a Vercel backend, and the public website at [realmdeck.fyi](https://realmdeck.fyi). Device support is experimental: an implemented configuration does not mean the game has been verified.
 
-## Mapa y contexto mínimo
+## Map and essential context
 
-| Ruta | Responsabilidad / documento de entrada |
+| Path | Responsibility / entry document |
 |---|---|
-| `app/src/main/java/app/gamenative/ui/screen/wow/` | Launcher, instalación, login y addons; [dominio](docs/domain/overview.md) |
-| `app/src/main/java/app/gamenative/ui/screen/xserver/`, `app/src/main/java/com/winlator/` | Sesión, contenedores, entrada y presentación; [componentes](docs/architecture/components.md) |
-| `app/src/main/cpp/`, `app/src/{main,modern}/jniLibs/` | Fuentes nativas y binarios empaquetados; [runtime](docs/architecture/runtime-native.md) |
-| `native/forever-patcher/` | Rust JNI/core y contrato Classic Forever; [instrucciones locales](native/forever-patcher/AGENTS.md) |
-| `services/backend/` | APIs de addons, asistente e informes, con Supabase; [instrucciones locales](services/backend/AGENTS.md) |
-| `services/backend/public/index.html` | Landing pública, descarga APK y Ko-fi; proyecto estático Vercel `realmdeck-website`, separado del backend; [spec 009](specs/009-public-website/spec.md) y [despliegue](docs/development/deployment.md#web-pública) |
-| `tools/` | Preparación de runtime, build JNI y sincronización ADB |
-| `app/src/test/`, `app/src/androidTest/` | Pruebas JVM e instrumentadas; [pruebas](docs/development/testing.md) |
-| `specs/` | [Catálogo, plantillas y procedimiento SDD](specs/README.md) |
-| `docs/architecture/`, `docs/domain/`, `docs/development/` | [Arquitectura](docs/architecture/overview.md), [reglas observadas](docs/domain/business-rules.md), [puesta en marcha](docs/development/getting-started.md) |
+| `app/src/main/java/app/gamenative/ui/screen/wow/` | Launcher, installation, login, and addons; [domain](docs/domain/overview.md) |
+| `app/src/main/java/app/gamenative/ui/screen/xserver/`, `app/src/main/java/com/winlator/` | Session, containers, input, and presentation; [components](docs/architecture/components.md) |
+| `app/src/main/cpp/`, `app/src/{main,modern}/jniLibs/` | Native sources and packaged binaries; [runtime](docs/architecture/runtime-native.md) |
+| `native/forever-patcher/` | Rust JNI/core and Classic Forever contract; [local instructions](native/forever-patcher/AGENTS.md) |
+| `services/backend/` | Addon, assistant, and report APIs using Supabase; [local instructions](services/backend/AGENTS.md) |
+| `services/backend/public/index.html` | Public landing page, APK download, and Ko-fi; separate Vercel static project `realmdeck-website`; [spec 009](specs/009-public-website/spec.md) and [deployment](docs/development/deployment.md#web-pública) |
+| `tools/` | Runtime preparation, JNI builds, and ADB synchronization |
+| `app/src/test/`, `app/src/androidTest/` | JVM and instrumented tests; [testing](docs/development/testing.md) |
+| `specs/` | [Catalog, templates, and SDD process](specs/README.md) |
+| `docs/architecture/`, `docs/domain/`, `docs/development/` | [Architecture](docs/architecture/overview.md), [observed rules](docs/domain/business-rules.md), [getting started](docs/development/getting-started.md) |
 
-`README.md`, `MALI_PORT.md`, `PRUEBAS_Y_PROBLEMAS.md` y `.agents/planning/` contienen antecedentes con estados diferentes; consulta [evidencia de compatibilidad](docs/domain/compatibility-evidence.md). No tomes un plan histórico como instrucción vigente ni una baseline como requisito aprobado.
+`README.md`, `MALI_PORT.md`, `PRUEBAS_Y_PROBLEMAS.md`, and `.agents/planning/` contain historical material with differing statuses; consult [compatibility evidence](docs/domain/compatibility-evidence.md). Do not treat a historical plan as a current instruction or a baseline as an approved requirement.
 
-## Tecnologías y comandos
+## Technologies and commands
 
-Kotlin 2.1.21/Java 17, Compose/Hilt, Gradle 8.12.1/AGP 8.8.0; variante `modern`, ARM64, API mínima 29 y target 36. Rust JNI se construye aparte; backend TypeScript con lockfile npm. Requisitos, preparación y ejecución Android: [getting-started](docs/development/getting-started.md).
+Kotlin 2.1.21/Java 17, Compose/Hilt, Gradle 8.12.1/AGP 8.8.0; `modern` variant, ARM64, minimum API 29, and target 36. Rust JNI is built separately; the TypeScript backend uses an npm lockfile. Android requirements, setup, and execution: [getting started](docs/development/getting-started.md).
 
-Desde la raíz, después de preparar SDK y componentes:
+From the repository root, after preparing the SDK and components:
 
 ```bash
 ./gradlew assembleModernDebug
@@ -31,29 +31,28 @@ Desde la raíz, después de preparar SDK y componentes:
 cargo test --manifest-path native/forever-patcher/core/Cargo.toml --locked
 ```
 
-Desde `services/backend/`: `npm ci`, `npm run typecheck`, `npm run build`. Son comandos documentados, no resultados de esta fase. Lint, instrumentación y límites de pruebas: [testing](docs/development/testing.md). Firma y publicación: [deployment](docs/development/deployment.md).
+From `services/backend/`: `npm ci`, `npm run typecheck`, `npm run build`. These are documented commands, not results from this phase. See [testing](docs/development/testing.md) for lint, instrumentation, and test boundaries. See [deployment](docs/development/deployment.md) for signing and publishing.
 
-## Convenciones y límites arquitectónicos
+## Conventions and architectural boundaries
 
-- **Criterio permanente de RealmDeck:** Forever y Classic (Vanilla) deben compartir una única base de código en la medida de lo posible. Implementa una sola vez el launcher, la interfaz táctil, los ajustes, el chat, los addons y cualquier lógica común. Reutiliza lo existente en ambos clientes; separa únicamente lo que exijan diferencias reales del cliente (arranque, API de Lua, CVars). Este criterio también se aplica al código ya existente.
+- **Permanent RealmDeck criterion:** Forever and Classic (Vanilla) should share a single codebase as much as possible. Implement the launcher, touch UI, settings, chat, addons, and other shared logic once. Reuse existing code in both clients; separate only what real client differences require (startup, Lua API, CVars). This criterion also applies to existing code.
+- Follow the [configured conventions](docs/development/conventions.md), `.editorconfig`, and patterns in the affected area; make minimal changes without unrelated refactors, tools, or dependencies.
+- Distinguish the APK, game files, and runtime components. Gradle packages prebuilt JNI; it is not configured to rebuild CMake or Rust automatically.
+- Do not confuse the Android/XServer renderer with the game's Vulkan driver, or the Classic Forever patcher with the graphics driver.
+- Preserve the separation between official and Classic Forever credentials, and check both ends of Android/backend or Kotlin/Rust contracts when changing them.
+- This repository is public. Write documentation, specs, plans, and code comments in English. Follow Conventional Commits: `type(scope): concise imperative summary` (e.g. `fix(vanilla): restore touch controls on Pixel 10a`).
+- Distinguish static inspection, execution with evidence, reports, inferences, and pending work according to the [labels](docs/domain/compatibility-evidence.md#etiquetas); do not invent requirements, support, or results.
 
-- Sigue [las convenciones configuradas](docs/development/conventions.md), `.editorconfig` y los patrones del área afectada; cambios mínimos sin refactors, herramientas o dependencias ajenos al encargo.
-- Distingue APK, archivos del juego y componentes del runtime. Gradle empaqueta JNI precompilado; no está configurado para reconstruir automáticamente CMake ni Rust.
-- No confundas el renderer Android/XServer con el driver Vulkan del juego, ni el parcheador Classic Forever con el driver gráfico.
-- Conserva la separación de credenciales oficial/Classic Forever y contrasta cambios de contrato en ambos extremos Android/backend o Kotlin/Rust.
-- Documenta en español esta base SDD, conservando símbolos técnicos. La exigencia histórica de inglés del README no cambia el idioma expresamente solicitado para estos entregables.
-- Distingue inspección estática, ejecución con evidencia, reportes, inferencias y pendientes según [las etiquetas](docs/domain/compatibility-evidence.md#etiquetas); no inventes requisitos, soporte ni resultados.
+## Procedure and completion
 
-## Procedimiento y finalización
+1. Scope the request; locate the relevant spec, sources, and tests without rereading the whole repository.
+2. Follow the [SDD workflow](specs/README.md#flujo-para-un-cambio): specification, resolution of material ambiguities, design, and tasks proportionate to the change.
+3. Implement only what is authorized. In documentation-only phases, do not change functional code, tests, or dependencies.
+4. Run checks relevant to the change, not unrelated suites by default. For documentation, check links, references, and the diff; for code, use the relevant tests and build/lint checks described in the guide.
+5. Update affected specs/docs; check `git diff --check` and ensure there are no unrelated changes. Report changes, actual command results, and unverified limitations without claiming historical tests as your own.
 
-1. Acota la solicitud; localiza la spec, fuentes y pruebas del área sin releer todo el repositorio.
-2. Sigue [el flujo SDD](specs/README.md#flujo-para-un-cambio): especificación, ambigüedades relevantes resueltas, diseño y tareas proporcionales al cambio.
-3. Implementa solo lo autorizado. En fases documentales, no cambies código funcional, tests ni dependencias.
-4. Ejecuta las comprobaciones pertinentes al cambio, no suites ajenas por rutina. Para documentación, revisa enlaces, referencias y diff; para código, usa las pruebas del área y build/lint pertinentes descritos en la guía.
-5. Actualiza spec/docs afectadas; comprueba `git diff --check` y que no haya cambios ajenos. Informa cambios, comandos/resultados reales y límites no verificados, sin atribuirte ensayos históricos.
+## Operations with consequences
 
-## Operaciones con consecuencias
+Do not publish APKs, deploy, publish release notes, or change security settings without user authorization; public release notes require explicit approval according to the README. Explain and confirm incompatible migrations or actions with a real risk of data loss, financial loss, or production impact unless already authorized. Do not reconfirm local work included in the request.
 
-No publiques APKs, despliegues, notas de release ni cambios de seguridad fuera de la autorización del usuario; las notas públicas requieren aprobación expresa según README. Explica y confirma migraciones incompatibles o acciones con riesgo real de pérdida de datos, dinero o producción si no están ya autorizadas. No reconfirmes trabajo local incluido en el encargo.
-
-`tools/sync_wow_to_device.sh` **borra archivos remotos de `Data/` ausentes en el origen**; desinstalar para cambiar firma puede perder datos locales. No ejecutes esas acciones como parte implícita de una comprobación. No publiques credenciales, claves de firma, valores de entorno ni archivos del juego. Detalles y configuración: [despliegue](docs/development/deployment.md).
+`tools/sync_wow_to_device.sh` **deletes remote files in `Data/` that are absent from the source**; uninstalling to change the signing key can lose local data. Do not run these actions as an implicit part of verification. Do not publish credentials, signing keys, environment values, or game files. See [deployment](docs/development/deployment.md) for details and configuration.
