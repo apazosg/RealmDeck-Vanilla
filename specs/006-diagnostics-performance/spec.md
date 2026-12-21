@@ -2,6 +2,15 @@
 
 **Estado:** migración a Supabase verificada en producción el 25 de noviembre de 2026. Cambios del cliente verificados en local; prueba en móvil pendiente.
 
+## Vanilla frame pacing on Pixel 10a and POCO X8 Pro
+
+Baseline: `46be142`. At 60 Hz, SurfaceFlinger recorded 3 of 832 presentation intervals above 25 ms on the Pixel (maximum 33.3 ms). This short sample does not measure emulation time. Similar skips were reported on the POCO but have not been measured. The cause is unknown.
+
+1. **Reproduce the skips.** Run the same two-minute route with camera turns three times per device, with cold and warm caches. Keep refresh rate at 60 Hz and resolution and quality fixed per device. Record temperature, FPS, p95/p99 presentation intervals and skips above 25 ms per minute. Verify the active driver, D3D9 DLL and translator.
+2. **Isolate emulation.** Correlate skips with Wine threads, CPU activity and presentation in Perfetto. `WowLaunchPreparation.kt` selects `wowbox64` with Box64 0.4.2. Declaring FEXCore 2609-0 does not prove it runs. Check whether the installed runtime supports this 32-bit x86 client with FEX. If it launches, compare both translators with identical graphics settings. Otherwise compare available Box64 profiles.
+3. **Separate caching from synchronization.** Verify which caches DXVK 2.7.1 GPLAsync writes and reuses. If warm runs still show spikes, test the 60 FPS limiter and Wine synchronization separately where supported. If presentation stalls without CPU spikes, inspect the GL queue and HUD `PixelCopy` overhead.
+4. **Decide per device.** Change one variable at a time. Keep only repeatable reductions in median skips per minute without worsening p99, touch response or stability over 15 minutes. On the Pixel retain System Vulkan, full BCn emulation with caching and GPU transcoding, GL presentation and DXVK 2.7.1. Check colors, aspect ratio, joystick and startup after each change. Revert to baseline if there is no improvement.
+
 ## Objetivo y alcance
 
 Caracterizar captura local, cola y envío eventual de informes y muestreo de rendimiento. No fija SLA, presupuesto de rendimiento, retención legal ni obligación de telemetría.
