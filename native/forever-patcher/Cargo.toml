@@ -1,0 +1,15 @@
+[package]
+name = "forever-patcher-jni"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "forever_patcher_jni"
+crate-type = ["cdylib"]
+
+[dependencies]
+forever-patcher = { path = "core" }
+jni = "0.21"
+libc = "0.2"
+serde_json = "1"

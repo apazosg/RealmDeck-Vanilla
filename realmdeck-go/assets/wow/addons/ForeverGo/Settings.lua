@@ -1,0 +1,2 @@
+-- Replaced by the ForeverGo app at every launch (TouchSettingsLua), with a heartbeat it refreshes while the game runs.
+-- Without the app's settings ForeverGo stays off: the game was not started by the ForeverGo app.

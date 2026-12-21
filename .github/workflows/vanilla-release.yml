@@ -1,0 +1,78 @@
+name: Vanilla release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK and NDKs
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;24.0.8215888' 'ndk;27.3.13750724'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Prepare bundled Mali components
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/24.0.8215888"
+          tools/fetch_mali_components.sh
+
+      - name: Build Classic Forever patcher
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
+          tools/build_forever_patcher.sh app/src/main/jniLibs/arm64-v8a/libforever_patcher_jni.so
+
+      - name: Configure release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.VANILLA_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.VANILLA_KEYSTORE_PASSWORD }}
+        run: |
+          mkdir -p app/keystores
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > app/keystores/vanilla.p12
+          cat > app/keystores/keystore.properties <<EOF
+          storeFile=keystores/vanilla.p12
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=vanilla
+          keyPassword=$KEYSTORE_PASSWORD
+          EOF
+
+      - name: Build and verify signed APK
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          version="${RELEASE_VERSION#v}"
+          test "$version" = "$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n1)"
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          ./gradlew --no-daemon assembleModernRelease
+          apk=app/build/outputs/apk/modern/release/app-modern-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "versionName='$version'" >/dev/null
+          mkdir -p release
+          cp "$apk" "release/RealmDeck-Vanilla-$version.apk"
+          (cd release && sha256sum "RealmDeck-Vanilla-$version.apk" > "RealmDeck-Vanilla-$version.apk.sha256")
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          version="${RELEASE_VERSION#v}"
+          gh release create "$RELEASE_VERSION" \
+            "release/RealmDeck-Vanilla-$version.apk" \
+            "release/RealmDeck-Vanilla-$version.apk.sha256" \
+            --draft --title "RealmDeck-Vanilla-$version" --notes ""

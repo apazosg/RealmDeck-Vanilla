@@ -1,0 +1,5 @@
+ForeverGo, ForeverGo_Touch, ForeverGo_Controller — https://github.com/racha/ForeverGo
+Revision 3ad04b03787899a3464ef3707c228a45cf889e39, GPL v3 (see LICENSE.txt).
+RealmDeck adaptation, 2026-12-12: launcher-provided settings, mode switching
+and mobile HUD integration through RealmDeckBridge instead of the original beacon.
+Realmdeck Go fork, 2026-12-12: Realmdeck addon titles and Legacy Talents in place of Shop in the touch menu.

@@ -1,0 +1,263 @@
+package app.gamenative.ui.screen.xserver
+
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import com.winlator.xserver.Pointer
+import com.winlator.xserver.XKeycode
+import com.winlator.xserver.XServer
+import kotlin.math.hypot
+
+/** Routes each WoW touch from its initial down event until it ends. */
+internal class WowTouchRouter {
+    internal data class Viewport(val left: Float, val top: Float, val width: Float, val height: Float)
+
+    internal companion object {
+        fun centeredViewport(width: Float, height: Float, screenWidth: Float, screenHeight: Float): Viewport {
+            val scale = minOf(width / screenWidth, height / screenHeight)
+            val viewportWidth = screenWidth * scale
+            val viewportHeight = screenHeight * scale
+            return Viewport((width - viewportWidth) / 2f, (height - viewportHeight) / 2f, viewportWidth, viewportHeight)
+        }
+    }
+
+    private enum class Owner { STICK, JUMP, PANEL, WORLD }
+
+    private data class Finger(
+        val owner: Owner,
+        val downX: Float,
+        val downY: Float,
+        val downTime: Long,
+        var lastX: Float,
+        var lastY: Float,
+        val controlTap: Boolean = false,
+        var dragged: Boolean = false,
+        var rightPressed: Boolean = false,
+        var leftPressed: Boolean = false,
+        val keys: Set<XKeycode> = emptySet(),
+    )
+
+    private val fingers = mutableMapOf<Int, Finger>()
+    private var lastTapTime = -1L
+    private var lastTap = Offset.Zero
+    private val keyUsers = mutableMapOf<XKeycode, Int>()
+    internal val stickKnobOffset = mutableStateOf(Offset.Zero)
+
+    fun onTouchEvent(
+        event: MotionEvent,
+        xServer: XServer,
+        context: MobileContext,
+        width: Float,
+        height: Float,
+    ): Boolean {
+        val index = event.actionIndex
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val id = event.getPointerId(index)
+                val x = event.getX(index)
+                val y = event.getY(index)
+                val viewport = viewport(xServer, width, height)
+                val editing = context.editing || context.panelRight >= 1f
+                val inPanel = context.panel && x <= viewport.left + context.panelRight * viewport.width
+                val jumpX = viewport.left + context.jumpX * viewport.width
+                val jumpY = viewport.top + context.jumpY * viewport.height
+                val jumpRadius = context.jumpSize * viewport.height / 2f
+                val inJump = !editing && !context.typing && jumpRadius > 0f &&
+                    hypot(x - jumpX, y - jumpY) <= jumpRadius
+                val u = (x - viewport.left) / viewport.width
+                val v = (y - viewport.top) / viewport.height
+                val inWheel = if (context.rightClickInteract) {
+                    context.wheelBounds?.contains(Offset(u, v)) == true || context.settingsBounds?.contains(Offset(u, v)) == true
+                } else u >= 0.72f && v >= 0.72f
+                val stickX = viewport.left + context.stickX * viewport.width
+                val stickY = viewport.top + context.stickY * viewport.height
+                val radius = context.stickSize * viewport.height / 2f
+                val inStick = !editing && radius > 0f &&
+                    hypot(x - stickX, y - stickY) <= radius
+                val owner = when {
+                    editing -> Owner.PANEL
+                    inPanel -> Owner.PANEL
+                    inJump -> Owner.JUMP
+                    inWheel && !context.rightClickInteract -> Owner.PANEL
+                    inStick -> Owner.STICK
+                    else -> Owner.WORLD
+                }
+                if (owner != Owner.WORLD || inWheel || fingers.isNotEmpty()) lastTapTime = -1L
+                val finger = Finger(
+                    owner, x, y, event.eventTime, x, y,
+                    controlTap = inWheel,
+                    keys = if (owner == Owner.JUMP) setOf(XKeycode.KEY_SPACE) else emptySet(),
+                )
+                fingers[id] = finger
+                if (owner == Owner.STICK) updateStick(finger, xServer, x, y, width, height, context)
+                if (owner == Owner.JUMP) pressKeys(finger.keys, xServer)
+                if (owner == Owner.PANEL) {
+                    movePointer(xServer, x, y, width, height)
+                    xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
+                } else if (owner == Owner.WORLD) {
+                    movePointer(xServer, x, y, width, height)
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until event.pointerCount) {
+                    val id = event.getPointerId(i)
+                    val finger = fingers[id] ?: continue
+                    val x = event.getX(i)
+                    val y = event.getY(i)
+                    when (finger.owner) {
+                        Owner.STICK -> updateStick(finger, xServer, x, y, width, height, context)
+                        Owner.JUMP -> Unit
+                        Owner.PANEL -> {
+                            movePointer(xServer, x, y, width, height)
+                            finger.dragged = finger.dragged || distance(finger, x, y) > 8f
+                        }
+                        Owner.WORLD -> {
+                            if (!finger.dragged && distance(finger, x, y) > 8f) {
+                                lastTapTime = -1L
+                                finger.dragged = true
+                                if (context.rightClickInteract && event.eventTime - finger.downTime >= 250L) {
+                                    xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
+                                    finger.leftPressed = true
+                                } else {
+                                    xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT)
+                                    finger.rightPressed = true
+                                }
+                            }
+                            if (finger.leftPressed) {
+                                movePointer(xServer, x, y, width, height)
+                            } else if (finger.dragged) {
+                                val viewport = viewport(xServer, width, height)
+                                val dx = ((x - finger.lastX) * xServer.screenInfo.width / viewport.width).toInt()
+                                val dy = ((y - finger.lastY) * xServer.screenInfo.height / viewport.height).toInt()
+                                xServer.injectPointerMoveDelta(dx, dy)
+                            }
+                        }
+                    }
+                    finger.lastX = x
+                    finger.lastY = y
+                }
+                return fingers.isNotEmpty()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val finger = fingers.remove(event.getPointerId(index)) ?: return false
+                val x = event.getX(index)
+                val y = event.getY(index)
+                when (finger.owner) {
+                    Owner.STICK -> {
+                        releaseKeys(finger.keys, xServer)
+                        stickKnobOffset.value = Offset.Zero
+                    }
+                    Owner.JUMP -> releaseKeys(finger.keys, xServer)
+                    Owner.PANEL -> {
+                        movePointer(xServer, x, y, width, height)
+                        xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT)
+                    }
+                    Owner.WORLD -> {
+                        if (finger.rightPressed) {
+                            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT)
+                        } else if (finger.leftPressed) {
+                            movePointer(xServer, x, y, width, height)
+                            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT)
+                        } else {
+                            movePointer(xServer, x, y, width, height)
+                            val tap = !finger.controlTap && context.rightClickInteract && event.actionMasked == MotionEvent.ACTION_UP &&
+                                event.downTime == finger.downTime && event.eventTime - finger.downTime < 250L
+                            val interact = tap && lastTapTime >= 0 &&
+                                finger.downTime - lastTapTime <= ViewConfiguration.getDoubleTapTimeout() &&
+                                hypot(x - lastTap.x, y - lastTap.y) <= height * 0.06f
+                            lastTapTime = if (tap && !interact) event.eventTime else -1L
+                            lastTap = Offset(x, y)
+                            val button = if (interact) Pointer.Button.BUTTON_RIGHT else Pointer.Button.BUTTON_LEFT
+                            xServer.injectPointerButtonPress(button)
+                            xServer.injectPointerButtonRelease(button)
+                        }
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                reset(xServer)
+                return true
+            }
+        }
+        return fingers.isNotEmpty()
+    }
+
+    fun reset(xServer: XServer) {
+        lastTapTime = -1L
+        fingers.values.forEach { finger ->
+            if (finger.owner == Owner.PANEL) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT)
+            if (finger.rightPressed) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT)
+            if (finger.leftPressed) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT)
+            releaseKeys(finger.keys, xServer)
+        }
+        fingers.clear()
+        stickKnobOffset.value = Offset.Zero
+    }
+
+    private fun updateStick(
+        finger: Finger,
+        xServer: XServer,
+        x: Float,
+        y: Float,
+        width: Float,
+        height: Float,
+        context: MobileContext,
+    ) {
+        val viewport = viewport(xServer, width, height)
+        val stickSize = context.stickSize
+        val radius = (stickSize * viewport.height / 2f).coerceAtLeast(1f)
+        val offsetX = x - (viewport.left + context.stickX * viewport.width)
+        val offsetY = y - (viewport.top + context.stickY * viewport.height)
+        val distance = hypot(offsetX, offsetY)
+        val visualRadius = (radius - radius * 0.4f).coerceAtLeast(0f)
+        val visualScale = if (distance > visualRadius && distance > 0f) visualRadius / distance else 1f
+        stickKnobOffset.value = Offset(offsetX * visualScale, offsetY * visualScale)
+        val dx = (offsetX / radius).coerceIn(-1f, 1f)
+        val dy = (offsetY / radius).coerceIn(-1f, 1f)
+        val next = buildSet {
+            if (dy < -0.35f) add(XKeycode.KEY_W)
+            if (dy > 0.35f) add(XKeycode.KEY_S)
+            if (dx < -0.35f) add(XKeycode.KEY_A)
+            if (dx > 0.35f) add(XKeycode.KEY_D)
+        }
+        releaseKeys(finger.keys - next, xServer)
+        pressKeys(next - finger.keys, xServer)
+        fingers.entries.firstOrNull { it.value === finger }?.setValue(finger.copy(keys = next))
+    }
+
+    private fun pressKeys(keys: Set<XKeycode>, xServer: XServer) {
+        keys.forEach { key ->
+            val users = keyUsers.getOrDefault(key, 0)
+            keyUsers[key] = users + 1
+            if (users == 0) xServer.injectKeyPress(key)
+        }
+    }
+
+    private fun releaseKeys(keys: Set<XKeycode>, xServer: XServer) {
+        keys.forEach { key ->
+            val users = keyUsers.getOrDefault(key, 0)
+            if (users <= 1) {
+                keyUsers.remove(key)
+                xServer.injectKeyRelease(key)
+            } else keyUsers[key] = users - 1
+        }
+    }
+
+    private fun movePointer(xServer: XServer, x: Float, y: Float, width: Float, height: Float) {
+        val viewport = viewport(xServer, width, height)
+        val px = ((x - viewport.left) / viewport.width * xServer.screenInfo.width).toInt()
+            .coerceIn(0, xServer.screenInfo.width - 1)
+        val py = ((y - viewport.top) / viewport.height * xServer.screenInfo.height).toInt()
+            .coerceIn(0, xServer.screenInfo.height - 1)
+        xServer.injectPointerMove(px, py)
+    }
+
+    private fun viewport(xServer: XServer, width: Float, height: Float) = centeredViewport(
+        width, height, xServer.screenInfo.width.toFloat(), xServer.screenInfo.height.toFloat(),
+    )
+
+    private fun distance(finger: Finger, x: Float, y: Float) = hypot(x - finger.downX, y - finger.downY)
+}

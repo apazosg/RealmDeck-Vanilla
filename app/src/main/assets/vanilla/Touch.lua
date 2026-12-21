@@ -1,0 +1,831 @@
+-- RealmDeck Vanilla touch controls: a 1·5·7 action wheel and icon-only shortcuts.
+local screenWidth, screenHeight = 1440, 664
+local wheelX, wheelY, wheelScale = 1320, 414, 1.55
+local baseWheelX, baseWheelY, baseWheelScale = wheelX, wheelY, wheelScale
+local wheelPage, actionButtons = 1, {}
+local pageBars = { [2] = 6, [3] = 5, [4] = 3 }
+RealmDeckTouchEditing = RealmDeckTouchEditing or false
+RealmDeckTouchLayout = RealmDeckTouchLayout or {}
+local editing, shortcutsOpen, dragging = RealmDeckTouchEditing, false, false
+local shortcutButtons = {}
+local activeDragButton
+local wheelDragStartX, wheelDragStartY, wheelDragX, wheelDragY
+local innerAngles, outerAngles, attack, enemy, friend, pageAngles
+local enterEditing
+local selectForEdit, deviceFrames, settings
+local selectedKind, dragKind, dragStartControlX, dragStartControlY
+local editZones, componentState, originalComponentState
+local baseControls = {
+	stick = { 230.4, 517.92, 179.28 },
+	jump = { 1238.4, 517.92, 106.24 },
+	settings = { 1388, 610, 62 }
+}
+local controlState = {}
+componentState, originalComponentState, editZones = {}, {}, {}
+local function componentBoundsForFrame(frame)
+	if not frame then return end
+	local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	local left, right, top, bottom = frame:GetLeft(), frame:GetRight(), frame:GetTop(), frame:GetBottom()
+	if left and right and top and bottom then
+		left, right, top, bottom = left * scale, right * scale, top * scale, bottom * scale
+		return (left + right) / 2 / UIParent:GetWidth() * screenWidth,
+			(UIParent:GetHeight() - (top + bottom) / 2) / UIParent:GetHeight() * screenHeight,
+			(right - left) / UIParent:GetWidth() * screenWidth,
+			(top - bottom) / UIParent:GetHeight() * screenHeight
+	end
+end
+local function captureComponent(kind, frame)
+	if not frame then return end
+	if not originalComponentState[kind] then
+		local points, index = {}, 1
+		for index = 1, frame:GetNumPoints() do
+			local point, relativeTo, relativePoint, x, y = frame:GetPoint(index)
+			points[index] = { point, relativeTo, relativePoint, x, y }
+		end
+		originalComponentState[kind] = { points = points, scale = frame:GetScale() }
+	end
+	local x, y = componentBoundsForFrame(frame)
+	if x and y then componentState[kind] = { x, y, 1 } end
+end
+captureComponent("chat", ChatFrame1)
+captureComponent("minimap", MinimapCluster)
+local function publishControl(kind)
+	local state = controlState[kind]
+	local published = { state[1], state[2], state[3] }
+	if kind == "stick" then RealmDeckStick = published
+	elseif kind == "jump" then RealmDeckJump = published
+	else RealmDeckSettings = published end
+end
+local function updateOuterVisibility()
+	local index
+	local target = UnitExists("target")
+	for index = 6, 12 do
+		local button = actionButtons[index]
+		if target or editing or dragging then button:Show()
+		else button:Hide() end
+	end
+end
+
+local function anchor(button, x, y, size)
+	local sx, sy = UIParent:GetWidth() / screenWidth, UIParent:GetHeight() / screenHeight
+	local diameter = size * sx
+	button:SetWidth(diameter)
+	button:SetHeight(diameter)
+	button:ClearAllPoints()
+	button:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x * sx, UIParent:GetHeight() - y * sy)
+	button.touchX, button.touchY, button.touchSize = x, y, size
+end
+
+local function decorate(button, size)
+	RealmDeckDecorate(button)
+	button.touchDecorated = true
+end
+
+local function makeButton(name, x, y, size, icon, click, isWheel)
+	local button = CreateFrame("Button", name, UIParent)
+	button:SetFrameStrata("MEDIUM")
+	button:EnableMouse(true)
+	button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	if isWheel then button:RegisterForDrag("LeftButton") end
+	anchor(button, x, y, size)
+	decorate(button, size)
+	button.icon:SetTexture(icon)
+	button.ring:SetAlpha(0.65)
+	button:SetScript("OnClick", function() if not editing and click then click() end end)
+	button:SetScript("OnMouseDown", function()
+		button.ring:SetAlpha(1)
+		if editing and isWheel and selectForEdit then selectForEdit("wheel") end
+	end)
+	button:SetScript("OnMouseUp", function() button.ring:SetAlpha(0.65) end)
+	if isWheel then button:SetScript("OnDragStart", function()
+		if not editing then return end
+		if selectForEdit then selectForEdit("wheel") end
+		local cx, cy = GetCursorPosition()
+		local scale = UIParent:GetEffectiveScale()
+		wheelDragStartX, wheelDragStartY = cx / scale * screenWidth / UIParent:GetWidth(), (UIParent:GetHeight() - cy / scale) * screenHeight / UIParent:GetHeight()
+		wheelDragX, wheelDragY = wheelX, wheelY
+		activeDragButton = button
+		dragKind = "wheel"
+	end) end
+	if isWheel then button:SetScript("OnDragStop", function() activeDragButton = nil; dragKind = nil end) end
+	button:Show()
+	return button
+end
+
+local function actionPage()
+	if GetActionBarPage then return GetActionBarPage() end
+	return CURRENT_ACTIONBAR_PAGE or 1
+end
+
+local function actionSlot(index)
+	local bar = pageBars[wheelPage]
+	if bar then return (bar - 1) * 12 + index end
+	local bonus = GetBonusBarOffset and GetBonusBarOffset() or 0
+	if bonus and bonus > 0 then return (5 + bonus) * 12 + index end
+	return (actionPage() - 1) * 12 + index
+end
+
+local function place(button, x, y, size)
+	local resized = size ~= button.touchSize
+	anchor(button, x, y, size)
+	if resized then RealmDeckResize(button) end
+end
+
+local function saveWheelLayout()
+	RealmDeckTouchLayout.wheel = { wheelX, wheelY, math.floor(wheelScale / baseWheelScale * 100 + 0.5) }
+	RealmDeckWheelX, RealmDeckWheelY, RealmDeckWheelPercent = wheelX, wheelY, RealmDeckTouchLayout.wheel[3]
+end
+
+local function layoutWheel()
+	local index, angle
+	for index, angle in ipairs(innerAngles) do
+		place(actionButtons[index], wheelX + 86 * wheelScale * math.cos(math.rad(angle)), wheelY - 86 * wheelScale * math.sin(math.rad(angle)), 40 * wheelScale)
+	end
+	for index, angle in ipairs(outerAngles) do
+		place(actionButtons[index + 5], wheelX + 142 * wheelScale * math.cos(math.rad(angle)), wheelY - 142 * wheelScale * math.sin(math.rad(angle)), 40 * wheelScale)
+	end
+	place(attack, wheelX, wheelY, 64 * wheelScale)
+	for index, angle in ipairs(pageAngles) do
+		place(actionButtons[index].pageDot, wheelX + 45 * wheelScale * math.cos(math.rad(angle)), wheelY - 45 * wheelScale * math.sin(math.rad(angle)), 18 * wheelScale)
+	end
+	place(enemy, wheelX + 54 * wheelScale, wheelY - 52 * wheelScale, 42 * wheelScale)
+	place(friend, wheelX + 54 * wheelScale, wheelY + 52 * wheelScale, 42 * wheelScale)
+	local crossIndex, crossBar
+	for crossIndex, crossBar in ipairs(friend.crossBars or {}) do
+		crossBar:SetWidth(friend:GetWidth() * crossBar.touchWidth)
+		crossBar:SetHeight(friend:GetHeight() * crossBar.touchHeight)
+	end
+end
+
+local function applyWheel(x, y, percent)
+	local toolbarBottom = 58
+	local leftExtent, rightExtent, topExtent, bottomExtent = 162, 75, 162, 73
+	local maxScale = (screenHeight - toolbarBottom) / (topExtent + bottomExtent)
+	local maxPercent = math.floor(maxScale / baseWheelScale * 100)
+	percent = math.max(50, math.min(maxPercent, percent))
+	wheelScale = baseWheelScale * percent / 100
+	wheelX = math.max(leftExtent * wheelScale, math.min(screenWidth - rightExtent * wheelScale, x))
+	wheelY = math.max(toolbarBottom + topExtent * wheelScale, math.min(screenHeight - bottomExtent * wheelScale, y))
+	layoutWheel()
+	saveWheelLayout()
+	if selectedKind == "wheel" and selectForEdit then selectForEdit("wheel") end
+end
+
+local function updateAction(button)
+	local slot = button.actionSlot
+	local texture, start, duration, enabled, count
+	if slot then
+		texture = GetActionTexture(slot)
+		start, duration, enabled = GetActionCooldown(slot)
+		count = GetActionCount and GetActionCount(slot) or 0
+	end
+	if texture ~= button.lastTexture then
+		button.icon:SetTexture(texture)
+		if texture then button.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+		button.lastTexture = texture
+	end
+	button.ring:SetAlpha(texture and 0.85 or 0.34)
+	button.number:SetText(count and count > 1 and count or "")
+	if start and start > 0 and duration and duration > 0 then
+		RealmDeckCooldown(button, start, duration, enabled)
+	else
+		RealmDeckCooldown(button, 0, 0, 0)
+	end
+	if texture and IsUsableAction then
+		local usable, noMana = IsUsableAction(slot)
+		if usable then button.icon:SetVertexColor(1, 1, 1)
+		elseif noMana then button.icon:SetVertexColor(0.5, 0.5, 1)
+		else button.icon:SetVertexColor(0.4, 0.4, 0.4) end
+	end
+end
+
+local function updateWheel()
+	local index
+	for index = 1, 12 do
+		local button = actionButtons[index]
+		button.actionSlot = actionSlot(index)
+		updateAction(button)
+	end
+	for index = 1, 4 do
+		local dot = actionButtons[index].pageDot
+		if dot then dot.ring:SetAlpha(index == wheelPage and 1 or 0.3) end
+	end
+end
+
+-- The native cursor is hidden in touch mode. Keep the dragged icon above the finger.
+local preview = CreateFrame("Frame", nil, UIParent)
+preview:Hide()
+preview:SetFrameStrata("TOOLTIP")
+preview:EnableMouse(false)
+local previewIcon = preview:CreateTexture(nil, "ARTWORK")
+previewIcon:SetAllPoints(preview)
+local function followFinger()
+	local x, y = GetCursorPosition()
+	local scale = UIParent:GetEffectiveScale()
+	local r = preview:GetWidth() / 2
+	x = math.max(r, math.min(UIParent:GetWidth() - r, x / scale))
+	y = y / scale
+	if y + 3 * r > UIParent:GetHeight() then y = y - 2 * r else y = y + 2 * r end
+	preview:ClearAllPoints()
+	preview:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+end
+preview:SetScript("OnUpdate", followFinger)
+local function showDrag(texture)
+	dragging = true
+	updateOuterVisibility()
+	if not texture then return end
+	local size = 64 * UIParent:GetWidth() / screenWidth
+	preview:SetWidth(size)
+	preview:SetHeight(size)
+	previewIcon:SetTexture(texture)
+	followFinger()
+	preview:Show()
+end
+local function stopDrag()
+	preview:Hide()
+	dragging = false
+	updateOuterVisibility()
+end
+
+local function hookSpellDrag(button)
+	local start = button:GetScript("OnDragStart")
+	local stop = button:GetScript("OnDragStop")
+	if not start then return end
+	button:SetScript("OnDragStart", function()
+		if editing then return end
+		local icon = getglobal(button:GetName() .. "IconTexture")
+		start()
+		if icon and CursorHasSpell() then showDrag(icon:GetTexture()) end
+	end)
+	button:SetScript("OnDragStop", function()
+		stopDrag()
+		if stop then stop() end
+	end)
+end
+for i = 1, SPELLS_PER_PAGE do
+	local button = getglobal("SpellButton" .. i)
+	if button then hookSpellDrag(button) end
+end
+
+local function makeAction(index, x, y, size)
+	local button = CreateFrame("Button", "RealmDeckTouchAction" .. index, UIParent)
+	button:SetFrameStrata("MEDIUM")
+	button:EnableMouse(true)
+	button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	button:RegisterForDrag("LeftButton")
+	anchor(button, x, y, size)
+	decorate(button, size)
+	button.number = button:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+	button.number:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -3, 3)
+	button:SetScript("OnClick", function()
+		local button = this
+		if editing then return end
+		local slot = button.actionSlot
+		if not slot then return end
+		if (CursorHasItem and CursorHasItem()) or (CursorHasSpell and CursorHasSpell()) or (CursorHasMacro and CursorHasMacro()) or (CursorHasAction and CursorHasAction()) then
+			PlaceAction(slot)
+		else
+			UseAction(slot, 0)
+		end
+	end)
+	button:SetScript("OnReceiveDrag", function() if not editing and button.actionSlot then PlaceAction(button.actionSlot) end end)
+	button:SetScript("OnDragStart", function()
+		local button = this
+		if editing then
+			if selectForEdit then selectForEdit("wheel") end
+			local cx, cy = GetCursorPosition()
+			local scale = UIParent:GetEffectiveScale()
+			wheelDragStartX, wheelDragStartY = cx / scale * screenWidth / UIParent:GetWidth(), (UIParent:GetHeight() - cy / scale) * screenHeight / UIParent:GetHeight()
+			wheelDragX, wheelDragY = wheelX, wheelY
+			activeDragButton = button
+			dragKind = "wheel"
+			updateOuterVisibility()
+			return
+		end
+		if button.actionSlot and HasAction(button.actionSlot) then
+			showDrag(GetActionTexture(button.actionSlot))
+			PickupAction(button.actionSlot)
+		end
+	end)
+	button:SetScript("OnDragStop", function()
+		if editing then
+			activeDragButton = nil
+			dragKind = nil
+			stopDrag()
+		else stopDrag() end
+	end)
+	button:SetScript("OnEnter", function()
+		if editing then return end
+		local button = this
+		if button.actionSlot and GameTooltip.SetAction and HasAction(button.actionSlot) then
+			GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+			GameTooltip:SetAction(button.actionSlot)
+			GameTooltip:Show()
+		end
+	end)
+	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	button:SetScript("OnMouseDown", function() if editing and selectForEdit then selectForEdit("wheel") end end)
+	button:Show()
+	return button
+end
+
+-- Five inner and seven outer slots face upper-left; empty slots keep a visible Vanilla border for drag-and-drop.
+innerAngles = { 72, 100, 128, 156, 184 }
+outerAngles = { 72, 90, 108, 126, 144, 162, 180 }
+local i, angle
+for i, angle in ipairs(innerAngles) do
+	local button = makeAction(i, wheelX + 86 * wheelScale * math.cos(math.rad(angle)), wheelY - 86 * wheelScale * math.sin(math.rad(angle)), 40 * wheelScale)
+	actionButtons[i] = button
+end
+for i, angle in ipairs(outerAngles) do
+	local index = i + 5
+	local button = makeAction(index, wheelX + 142 * wheelScale * math.cos(math.rad(angle)), wheelY - 142 * wheelScale * math.sin(math.rad(angle)), 40 * wheelScale)
+	actionButtons[index] = button
+end
+
+local defaultAttack = "Interface\\Icons\\Ability_MeleeDamage"
+local shooting = false
+local function wandTexture()
+	-- In Vanilla these classes can only equip wands in the ranged slot.
+	local _, class = UnitClass("player")
+	if class == "MAGE" or class == "PRIEST" or class == "WARLOCK" then
+		return GetInventoryItemTexture("player", 18)
+	end
+end
+
+local function updateAttack()
+	attack.icon:SetTexture(wandTexture() or GetInventoryItemTexture("player", 16) or defaultAttack)
+	attack.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+end
+
+attack = makeButton("RealmDeckTouchAttack", wheelX, wheelY, 64 * wheelScale, defaultAttack, function()
+	if editing then return end
+	if not UnitExists("target") and TargetNearestEnemy then TargetNearestEnemy() end
+	if not UnitExists("target") then return end
+	if wandTexture() then
+		if shooting then return end
+		local slot = 1
+		while GetSpellName(slot, BOOKTYPE_SPELL) do
+			local texture = GetSpellTexture(slot, BOOKTYPE_SPELL)
+			if texture and string.find(string.lower(texture), "ability_shootwand$") then
+				CastSpell(slot, BOOKTYPE_SPELL)
+				return
+			end
+			slot = slot + 1
+		end
+	end
+	if AttackTarget then AttackTarget() end
+end, true)
+attack.ring:SetAlpha(0.9)
+updateAttack()
+
+local function setPage(page)
+	wheelPage = page
+	updateWheel()
+end
+
+pageAngles = { 82, 112, 142, 172 }
+local pageIndex, pageAngle
+for pageIndex, pageAngle in ipairs(pageAngles) do
+	local page = pageIndex
+	local dot = makeButton("RealmDeckTouchPage" .. page, wheelX + 45 * wheelScale * math.cos(math.rad(pageAngle)), wheelY - 45 * wheelScale * math.sin(math.rad(pageAngle)), 18 * wheelScale,
+		"Interface\\Buttons\\WHITE8X8", function() setPage(page) end, true)
+	dot.icon:Hide()
+	dot.ring:SetAlpha(page == wheelPage and 1 or 0.3)
+	actionButtons[page].pageDot = dot
+end
+
+enemy = makeButton("RealmDeckTouchEnemy", wheelX + 54 * wheelScale, wheelY - 52 * wheelScale, 42 * wheelScale,
+	"Interface\\TargetingFrame\\UI-RaidTargetingIcons", function() if TargetNearestEnemy then TargetNearestEnemy() end end, true)
+enemy.icon:SetTexCoord(0.75, 1, 0.25, 0.5) -- Raid marker 8: skull
+enemy.ring:SetTexture(1, 0.18, 0.12)
+
+friend = makeButton("RealmDeckTouchFriend", wheelX + 54 * wheelScale, wheelY + 52 * wheelScale, 42 * wheelScale,
+	nil, function() if TargetNearestFriend then TargetNearestFriend() end end, true)
+friend.ring:SetTexture(0.18, 1, 0.48)
+friend.crossBars = {}
+local function crossBar(width, height)
+	local bar = friend:CreateTexture(nil, "ARTWORK")
+	bar:SetTexture(0.32, 1, 0.56)
+	bar.touchWidth, bar.touchHeight = width, height
+	bar:SetWidth(friend:GetWidth() * width)
+	bar:SetHeight(friend:GetHeight() * height)
+	bar:SetPoint("CENTER", friend, "CENTER", 0, 0)
+	table.insert(friend.crossBars, bar)
+end
+crossBar(0.58, 0.18)
+crossBar(0.18, 0.58)
+
+local shortcuts = {
+	{ "Bags", "Interface\\Icons\\INV_Misc_Bag_08", function()
+		if ToggleBackpack then ToggleBackpack() elseif ToggleAllBags then ToggleAllBags() end
+	end },
+	{ "Character", "Interface\\Icons\\INV_Misc_Head_Human_01", function() if ToggleCharacter then ToggleCharacter("PaperDollFrame") end end },
+	{ "Spells", "Interface\\Icons\\INV_Misc_Book_09", function() if ToggleSpellBook then ToggleSpellBook(BOOKTYPE_SPELL) end end },
+	{ "Map", "Interface\\Icons\\INV_Misc_Map_01", function() if ToggleWorldMap then ToggleWorldMap() end end },
+	{ "Quests", "Interface\\Icons\\INV_Letter_15", function() if ToggleQuestLog then ToggleQuestLog() end end },
+	{ "Menu", "Interface\\Icons\\INV_Misc_Note_01", function()
+		if ToggleGameMenu then ToggleGameMenu()
+		elseif GameMenuFrame then
+			if GameMenuFrame:IsShown() then HideUIPanel(GameMenuFrame) else ShowUIPanel(GameMenuFrame) end
+		end
+	end },
+	{ "Edit", "Interface\\Icons\\Trade_Engineering", function() if enterEditing then enterEditing() end end }
+}
+
+settings = makeButton("RealmDeckTouchSettings", screenWidth - 52, screenHeight - 54, 62,
+	"Interface\\Icons\\Trade_Engineering", function()
+		shortcutsOpen = not shortcutsOpen
+		local index
+		for index = 1, table.getn(shortcutButtons) do
+			if shortcutsOpen then shortcutButtons[index]:Show() else shortcutButtons[index]:Hide() end
+		end
+	end)
+deviceFrames = {}
+local kind, defaults
+for kind, defaults in pairs(baseControls) do
+	controlState[kind] = { defaults[1], defaults[2], defaults[3] }
+	if kind == "settings" then
+		anchor(settings, defaults[1], defaults[2], defaults[3])
+		settings:RegisterForDrag("LeftButton")
+	else
+		local button = CreateFrame("Button", "RealmDeckTouch" .. (kind == "stick" and "Stick" or "Jump") .. "EditProxy", UIParent)
+		button:SetFrameStrata("MEDIUM")
+		button:EnableMouse(true)
+		button:RegisterForClicks("LeftButtonUp")
+		button:RegisterForDrag("LeftButton")
+		anchor(button, defaults[1], defaults[2], defaults[3])
+		decorate(button, defaults[3])
+		button.icon:SetTexture(kind == "stick" and "Interface\\Icons\\Ability_Rogue_Sprint" or "Interface\\Icons\\Ability_Kick")
+		local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		label:SetPoint("CENTER", button, "CENTER", 0, 0)
+		label:SetText(kind == "stick" and "JOYSTICK" or "JUMP")
+		deviceFrames[kind] = button
+		button:Hide()
+	end
+	publishControl(kind)
+end
+
+local shortcutIndex
+for shortcutIndex = 1, table.getn(shortcuts) do
+	local item = shortcuts[shortcutIndex]
+	local button = makeButton("RealmDeckTouch" .. item[1], 500 + (shortcutIndex - 1) * 66, 56, 54, item[2], item[3])
+	if item[1] == "Edit" then
+		local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		label:SetPoint("BOTTOM", button, "BOTTOM", 0, 2)
+		label:SetText("Editar")
+	end
+	shortcutButtons[shortcutIndex] = button
+	button:Hide()
+end
+
+local editButton = CreateFrame("Frame", "RealmDeckTouchEditBar", UIParent)
+editButton:SetFrameStrata("DIALOG")
+editButton:EnableMouse(true)
+anchor(editButton, screenWidth / 2, 30, 520)
+editButton:SetHeight(48 * UIParent:GetWidth() / screenWidth)
+local editBackground = editButton:CreateTexture(nil, "BACKGROUND")
+editBackground:SetAllPoints(editButton)
+editBackground:SetTexture(0.06, 0.04, 0.02, 0.94)
+local editLabel = editButton:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+editLabel:SetPoint("LEFT", editButton, "LEFT", 12, 0)
+editLabel:SetText("EDIT MODE")
+local editPercent = editButton:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+editPercent:SetWidth(52 * UIParent:GetWidth() / screenWidth)
+editPercent:SetPoint("RIGHT", editButton, "RIGHT", -130 * UIParent:GetWidth() / screenWidth, 0)
+local function updateEditPercent()
+	local percent
+	if selectedKind and selectedKind ~= "wheel" and controlState[selectedKind] then
+		percent = math.floor(controlState[selectedKind][3] / baseControls[selectedKind][3] * 100 + 0.5)
+	elseif selectedKind == "chat" or selectedKind == "minimap" then
+		percent = math.floor(componentState[selectedKind][3] * 100 + 0.5)
+	else
+		percent = math.floor(wheelScale / baseWheelScale * 100 + 0.5)
+	end
+	editPercent:SetText(tostring(percent) .. "%")
+end
+local function editControl(text, width, x, callback)
+	local control = CreateFrame("Button", nil, editButton)
+	control:SetWidth(width * UIParent:GetWidth() / screenWidth)
+	control:SetHeight(36 * UIParent:GetWidth() / screenWidth)
+	control:SetPoint("RIGHT", editButton, "RIGHT", x * UIParent:GetWidth() / screenWidth, 0)
+	local label = control:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	label:SetPoint("CENTER", control, "CENTER", 0, 0)
+	label:SetText(text)
+	control:SetScript("OnClick", callback)
+	return control
+end
+local selectionFrame = CreateFrame("Frame", nil, UIParent)
+selectionFrame:SetFrameStrata("TOOLTIP")
+selectionFrame:EnableMouse(false)
+local selectionFill = selectionFrame:CreateTexture(nil, "BACKGROUND")
+selectionFill:SetAllPoints(selectionFrame)
+selectionFill:SetTexture(0.08, 1, 0.18, 0.16)
+local selectionBorders = {}
+local borderIndex
+for borderIndex = 1, 4 do
+	selectionBorders[borderIndex] = selectionFrame:CreateTexture(nil, "OVERLAY")
+	selectionBorders[borderIndex]:SetTexture(0.15, 1, 0.24, 0.9)
+end
+local function placeSelection(x, y, width, height)
+	local sx, sy = UIParent:GetWidth() / screenWidth, UIParent:GetHeight() / screenHeight
+	local line = 3 * sx
+	selectionFrame:SetWidth(width * sx)
+	selectionFrame:SetHeight(height * sy)
+	selectionFrame:ClearAllPoints()
+	selectionFrame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x * sx, UIParent:GetHeight() - y * sy)
+	selectionBorders[1]:ClearAllPoints(); selectionBorders[1]:SetPoint("TOPLEFT", selectionFrame, "TOPLEFT", 0, 0); selectionBorders[1]:SetPoint("TOPRIGHT", selectionFrame, "TOPRIGHT", 0, 0); selectionBorders[1]:SetHeight(line)
+	selectionBorders[2]:ClearAllPoints(); selectionBorders[2]:SetPoint("BOTTOMLEFT", selectionFrame, "BOTTOMLEFT", 0, 0); selectionBorders[2]:SetPoint("BOTTOMRIGHT", selectionFrame, "BOTTOMRIGHT", 0, 0); selectionBorders[2]:SetHeight(line)
+	selectionBorders[3]:ClearAllPoints(); selectionBorders[3]:SetPoint("TOPLEFT", selectionFrame, "TOPLEFT", 0, 0); selectionBorders[3]:SetPoint("BOTTOMLEFT", selectionFrame, "BOTTOMLEFT", 0, 0); selectionBorders[3]:SetWidth(line)
+	selectionBorders[4]:ClearAllPoints(); selectionBorders[4]:SetPoint("TOPRIGHT", selectionFrame, "TOPRIGHT", 0, 0); selectionBorders[4]:SetPoint("BOTTOMRIGHT", selectionFrame, "BOTTOMRIGHT", 0, 0); selectionBorders[4]:SetWidth(line)
+	selectionFrame:Show()
+end
+local refreshZones
+selectForEdit = function(kind)
+	if not editing then return end
+	selectedKind = kind
+	if kind == "wheel" then
+		local leftExtent, rightExtent, topExtent, bottomExtent = 162, 75, 162, 73
+		placeSelection(wheelX + (rightExtent - leftExtent) * wheelScale / 2, wheelY + (bottomExtent - topExtent) * wheelScale / 2,
+			(leftExtent + rightExtent) * wheelScale, (topExtent + bottomExtent) * wheelScale)
+	elseif controlState[kind] then
+		local state = controlState[kind]
+		placeSelection(state[1], state[2], state[3], state[3])
+	elseif componentState[kind] then
+		local frame = kind == "chat" and ChatFrame1 or MinimapCluster
+		local x, y, width, height = componentBoundsForFrame(frame)
+		if x then placeSelection(x, y, width, height) end
+	end
+	if refreshZones then refreshZones() end
+	updateEditPercent()
+end
+local function saveControl(kind, x, y, diameter)
+	local state = { x, y, diameter }
+	controlState[kind] = state
+	RealmDeckTouchLayout[kind] = { x, y, diameter }
+	if kind == "settings" then
+		place(settings, x, y, diameter)
+	else
+		place(deviceFrames[kind], x, y, diameter)
+	end
+	publishControl(kind)
+	if selectedKind == kind then selectForEdit(kind) end
+end
+local function beginSelectedDrag(kind)
+	if not editing then return end
+	selectForEdit(kind)
+	local cx, cy = GetCursorPosition()
+	local scale = UIParent:GetEffectiveScale()
+	dragStartControlX = cx / scale * screenWidth / UIParent:GetWidth()
+	dragStartControlY = (UIParent:GetHeight() - cy / scale) * screenHeight / UIParent:GetHeight()
+	dragKind = kind
+	activeDragButton = kind == "settings" and settings or deviceFrames[kind]
+end
+local function finishSelectedDrag()
+	activeDragButton = nil
+	dragKind = nil
+end
+local function applyComponent(kind, x, y, scale)
+	local frame = kind == "chat" and ChatFrame1 or MinimapCluster
+	local original = originalComponentState[kind]
+	if not frame or not original then return end
+	componentState[kind] = { x, y, scale }
+	frame:SetScale(original.scale * scale)
+	frame:ClearAllPoints()
+	local scaleRatio = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x * UIParent:GetWidth() / screenWidth / scaleRatio,
+		(UIParent:GetHeight() - y * UIParent:GetHeight() / screenHeight) / scaleRatio)
+	RealmDeckTouchLayout[kind] = { x, y, scale }
+	if selectedKind == kind then selectForEdit(kind) end
+end
+local function restoreComponent(kind)
+	local frame = kind == "chat" and ChatFrame1 or MinimapCluster
+	local original = originalComponentState[kind]
+	if not frame or not original then return end
+	frame:ClearAllPoints()
+	local index
+	for index = 1, table.getn(original.points) do
+		local point = original.points[index]
+		frame:SetPoint(point[1], point[2], point[3], point[4], point[5])
+	end
+	frame:SetScale(original.scale)
+	captureComponent(kind, frame)
+	componentState[kind][3] = 1
+	RealmDeckTouchLayout[kind] = nil
+	if selectedKind == kind then selectForEdit(kind) end
+end
+local function componentBounds(kind)
+	if kind == "wheel" then
+		local leftExtent, rightExtent, topExtent, bottomExtent = 162, 75, 162, 73
+		return wheelX + (rightExtent - leftExtent) * wheelScale / 2, wheelY + (bottomExtent - topExtent) * wheelScale / 2,
+			(leftExtent + rightExtent) * wheelScale, (topExtent + bottomExtent) * wheelScale
+	elseif controlState[kind] then
+		local state = controlState[kind]
+		return state[1], state[2], state[3], state[3]
+	elseif componentState[kind] then
+		local frame = kind == "chat" and ChatFrame1 or MinimapCluster
+		return componentBoundsForFrame(frame)
+	end
+end
+local zoneKinds = { "wheel", "stick", "jump", "settings", "chat", "minimap" }
+local zoneNames = { wheel = "WHEEL", stick = "JOYSTICK", jump = "JUMP", settings = "SETTINGS", chat = "CHAT", minimap = "MINIMAP" }
+local function setZoneColor(zone, kind)
+	if kind == selectedKind then zone.fill:SetTexture(0.08, 1, 0.18, 0.30); zone.label:SetTextColor(0.75, 1, 0.75)
+	else zone.fill:SetTexture(0.1, 0.55, 1, 0.20); zone.label:SetTextColor(0.8, 0.9, 1) end
+end
+refreshZones = function()
+	if not editing then return end
+	local kind, zone
+	for kind, zone in pairs(editZones) do
+		local x, y, width, height = componentBounds(kind)
+		if x and width and width > 0 and height > 0 then
+			local sx, sy = UIParent:GetWidth() / screenWidth, UIParent:GetHeight() / screenHeight
+			zone:SetWidth(math.max(width * sx, 42 * sx)); zone:SetHeight(math.max(height * sy, 34 * sy))
+			zone:ClearAllPoints(); zone:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x * sx, UIParent:GetHeight() - y * sy)
+			zone:Show()
+		else zone:Hide() end
+		setZoneColor(zone, kind)
+	end
+end
+local zoneIndex
+for zoneIndex = 1, table.getn(zoneKinds) do
+	local kind = zoneKinds[zoneIndex]
+	local zone = CreateFrame("Button", nil, UIParent)
+	zone:SetFrameStrata("DIALOG"); zone:EnableMouse(true); zone:RegisterForClicks("LeftButtonUp"); zone:RegisterForDrag("LeftButton")
+	zone.fill = zone:CreateTexture(nil, "BACKGROUND"); zone.fill:SetAllPoints(zone)
+	zone.label = zone:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); zone.label:SetPoint("CENTER", zone, "CENTER", 0, 0); zone.label:SetText(zoneNames[kind])
+	zone:SetScript("OnMouseDown", function() selectForEdit(kind) end)
+	zone:SetScript("OnClick", function() selectForEdit(kind) end)
+	zone:SetScript("OnDragStart", function()
+		if not editing then return end
+		selectForEdit(kind)
+		local cx, cy = GetCursorPosition(); local scale = UIParent:GetEffectiveScale()
+		if kind == "wheel" then
+			wheelDragStartX, wheelDragStartY = cx / scale * screenWidth / UIParent:GetWidth(), (UIParent:GetHeight() - cy / scale) * screenHeight / UIParent:GetHeight()
+			wheelDragX, wheelDragY = wheelX, wheelY
+		else
+			dragStartControlX = cx / scale * screenWidth / UIParent:GetWidth()
+			dragStartControlY = (UIParent:GetHeight() - cy / scale) * screenHeight / UIParent:GetHeight()
+		end
+		activeDragButton = zone; dragKind = kind
+	end)
+	zone:SetScript("OnDragStop", finishSelectedDrag)
+	editZones[kind] = zone; zone:Hide()
+end
+local deviceKind
+for deviceKind in pairs(deviceFrames) do
+	local kind = deviceKind
+	local button = deviceFrames[kind]
+	button:SetScript("OnMouseDown", function() if editing then selectForEdit(kind) end end)
+	button:SetScript("OnClick", function() if editing then selectForEdit(kind) end end)
+	button:SetScript("OnDragStart", function() beginSelectedDrag(kind) end)
+	button:SetScript("OnDragStop", finishSelectedDrag)
+end
+settings:SetScript("OnMouseDown", function() if editing then selectForEdit("settings") end end)
+settings:SetScript("OnDragStart", function() beginSelectedDrag("settings") end)
+settings:SetScript("OnDragStop", finishSelectedDrag)
+editControl("Listo", 66, -10, function()
+	editing = false
+	RealmDeckTouchEditing = false
+	activeDragButton = nil
+	dragKind = nil
+	editButton:Hide()
+	selectionFrame:Hide()
+	local zoneKind, zone
+	for zoneKind, zone in pairs(editZones) do zone:Hide() end
+	local deviceKind
+	for deviceKind in pairs(deviceFrames) do deviceFrames[deviceKind]:Hide() end
+	updateOuterVisibility()
+end)
+editControl("+", 36, -85, function()
+	if not editing then return end
+	if selectedKind == "wheel" or not selectedKind then applyWheel(wheelX, wheelY, math.floor(wheelScale / baseWheelScale * 100 + 0.5) + 10)
+	elseif controlState[selectedKind] then local state = controlState[selectedKind]; saveControl(selectedKind, state[1], state[2], state[3] * 1.1)
+	else local state = componentState[selectedKind]; applyComponent(selectedKind, state[1], state[2], state[3] * 1.1) end
+	updateEditPercent()
+end)
+editControl("-", 36, -185, function()
+	if not editing then return end
+	if selectedKind == "wheel" or not selectedKind then applyWheel(wheelX, wheelY, math.floor(wheelScale / baseWheelScale * 100 + 0.5) - 10)
+	elseif controlState[selectedKind] then local state = controlState[selectedKind]; saveControl(selectedKind, state[1], state[2], state[3] / 1.1)
+	else local state = componentState[selectedKind]; applyComponent(selectedKind, state[1], state[2], state[3] / 1.1) end
+	updateEditPercent()
+end)
+editControl("Reiniciar", 88, -235, function()
+	if editing then
+		if selectedKind == "wheel" or not selectedKind then
+			RealmDeckTouchLayout.wheel = nil
+			applyWheel(baseWheelX, baseWheelY, 100)
+		elseif controlState[selectedKind] then
+			local defaults = baseControls[selectedKind]
+			saveControl(selectedKind, defaults[1], defaults[2], defaults[3])
+		else
+			restoreComponent(selectedKind)
+		end
+		updateEditPercent()
+	end
+end)
+updateEditPercent()
+editButton:Hide()
+enterEditing = function()
+	editing = true
+	RealmDeckTouchEditing = true
+	shortcutsOpen = false
+	local index
+	for index = 1, table.getn(shortcutButtons) do shortcutButtons[index]:Hide() end
+	editButton:Show()
+	local kind
+	for kind in pairs(deviceFrames) do deviceFrames[kind]:Show() end
+	refreshZones()
+	selectForEdit("wheel")
+	updateOuterVisibility()
+end
+if editing then
+	editButton:Show()
+	local kind
+	for kind in pairs(deviceFrames) do deviceFrames[kind]:Show() end
+	refreshZones()
+	selectForEdit("wheel")
+end
+
+if MainMenuBar then MainMenuBar:Hide() end
+
+local updates = CreateFrame("Frame")
+updates:RegisterEvent("PLAYER_ENTERING_WORLD")
+updates:RegisterEvent("ACTIONBAR_PAGE_CHANGED")
+updates:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
+updates:RegisterEvent("ACTIONBAR_UPDATE_COOLDOWN")
+updates:RegisterEvent("ACTIONBAR_UPDATE_USABLE")
+updates:RegisterEvent("ACTIONBAR_UPDATE_STATE")
+updates:RegisterEvent("UPDATE_BONUS_ACTIONBAR")
+updates:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
+updates:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
+updates:RegisterEvent("PLAYER_TARGET_CHANGED")
+updates:RegisterEvent("UNIT_INVENTORY_CHANGED")
+updates:RegisterEvent("START_AUTOREPEAT_SPELL")
+updates:RegisterEvent("STOP_AUTOREPEAT_SPELL")
+updates:SetScript("OnEvent", function()
+	if event == "START_AUTOREPEAT_SPELL" then shooting = true return end
+	if event == "STOP_AUTOREPEAT_SPELL" then shooting = false return end
+	if event == "UNIT_INVENTORY_CHANGED" then
+		if arg1 == "player" then updateAttack() end
+		return
+	end
+	local index
+	if event == "PLAYER_ENTERING_WORLD" then
+		updateAttack()
+		local savedWheel = RealmDeckTouchLayout.wheel
+		if savedWheel then applyWheel(savedWheel[1], savedWheel[2], savedWheel[3]) else saveWheelLayout() end
+		local kind, defaults, saved
+		for kind, defaults in pairs(baseControls) do
+			saved = RealmDeckTouchLayout[kind]
+			if saved and saved[1] and saved[2] and saved[3] then
+				saveControl(kind, saved[1], saved[2], saved[3])
+			else
+				saveControl(kind, defaults[1], defaults[2], defaults[3])
+			end
+		end
+		captureComponent("chat", ChatFrame1)
+		captureComponent("minimap", MinimapCluster)
+		local componentKind, savedComponent
+		for componentKind in pairs(originalComponentState) do
+			savedComponent = RealmDeckTouchLayout[componentKind]
+			if savedComponent and savedComponent[1] and savedComponent[2] and savedComponent[3] then
+				applyComponent(componentKind, savedComponent[1], savedComponent[2], savedComponent[3])
+			end
+		end
+		updateEditPercent()
+		refreshZones()
+	end
+	updateWheel()
+	updateOuterVisibility()
+end)
+updates:SetScript("OnUpdate", function()
+	if not editing or not activeDragButton then return end
+	local cx, cy = GetCursorPosition()
+	local scale = UIParent:GetEffectiveScale()
+	local x = cx / scale * screenWidth / UIParent:GetWidth()
+	local y = (UIParent:GetHeight() - cy / scale) * screenHeight / UIParent:GetHeight()
+	if dragKind == "wheel" then
+		local percent = math.floor(wheelScale / baseWheelScale * 100 + 0.5)
+		applyWheel(wheelDragX + x - wheelDragStartX, wheelDragY + y - wheelDragStartY, percent)
+		selectForEdit("wheel")
+	elseif controlState[dragKind] then
+		local state = controlState[dragKind]
+		local diameter = state[3]
+		local newX = math.max(diameter / 2, math.min(screenWidth - diameter / 2, state[1] + x - dragStartControlX))
+		local newY = math.max(diameter / 2, math.min(screenHeight - diameter / 2, state[2] + y - dragStartControlY))
+		dragStartControlX, dragStartControlY = x, y
+		saveControl(dragKind, newX, newY, diameter)
+	else
+		local state = componentState[dragKind]
+		local newX = state[1] + x - dragStartControlX
+		local newY = state[2] + y - dragStartControlY
+		dragStartControlX, dragStartControlY = x, y
+		applyComponent(dragKind, newX, newY, state[3])
+	end
+	refreshZones()
+	updateEditPercent()
+end)
+updateWheel()
+updateOuterVisibility()
