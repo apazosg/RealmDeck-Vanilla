@@ -121,7 +121,7 @@ internal fun WowResolutionControl(
             ) {
                 Icon(Icons.Default.Settings, contentDescription = null, tint = Color(0xFFC69A48), modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Resolución · ${selected.label}", Modifier.weight(1f), color = Color(0xFFC69A48), fontSize = 12.sp)
+                Text("Resolution · ${selected.label}", Modifier.weight(1f), color = Color(0xFFC69A48), fontSize = 12.sp)
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFFC69A48), modifier = Modifier.size(18.dp))
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -135,14 +135,14 @@ internal fun WowResolutionControl(
             }
         }
         Spacer(Modifier.height(4.dp))
-        Text("Presupuesto adaptado a la proporción de la ventana", color = Color(0xFFAAA29A), fontSize = 10.sp, modifier = Modifier.padding(horizontal = 4.dp))
+        Text("Resolution scaled to the window aspect ratio", color = Color(0xFFAAA29A), fontSize = 10.sp, modifier = Modifier.padding(horizontal = 4.dp))
     }
 }
 
 internal enum class VanillaRenderResolution(val size: String, val label: String, val fitWindow: Boolean) {
-    HD("1280x720", "720p ajustada", true),
-    FULL_HD("1920x1080", "1080p ajustada", true),
-    FIXED_HD("1280x720", "1280×720 fija", false),
+    HD("1280x720", "720p fitted", true),
+    FULL_HD("1920x1080", "1080p fitted", true),
+    FIXED_HD("1280x720", "1280×720 fixed", false),
 }
 
 internal fun scaledRenderResolution(baseSize: String, percent: Int): String {

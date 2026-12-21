@@ -104,7 +104,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, onWrite: (() -> Unit)? = null) {
     if (xServer == null) return
     val context = LocalContext.current

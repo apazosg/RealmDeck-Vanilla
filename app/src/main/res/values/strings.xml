@@ -5,8 +5,8 @@
     <string name="controller_legend_back">Back</string>
     <string name="app_name">Realmdeck</string>
     <string name="vanilla_title">RealmDeck Vanilla</string>
-    <string name="vanilla_play">Jugar</string>
-    <string name="vanilla_launch_failed">No se pudo iniciar OctoWoW.</string>
+    <string name="vanilla_play">Play</string>
+    <string name="vanilla_launch_failed">Could not launch OctoWoW.</string>
     <string name="home">Home</string>
     <string name="download">Download</string>
     <string name="install">Install</string>

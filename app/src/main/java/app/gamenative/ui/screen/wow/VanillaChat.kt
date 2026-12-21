@@ -62,7 +62,7 @@ internal fun VanillaChat(xServer: XServer?) {
                         value = text,
                         onValueChange = { text = it },
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                        label = { Text("Mensaje") },
+                        label = { Text("Message") },
                         singleLine = false,
                     )
                     Text("Canal: Say", style = MaterialTheme.typography.bodySmall)
@@ -82,11 +82,11 @@ internal fun VanillaChat(xServer: XServer?) {
                             }
                         }
                     },
-                ) { Text("Enviar") }
+                ) { Text("Send") }
             },
             dismissButton = {
                 Row(Modifier.padding(end = 8.dp)) {
-                    Button(onClick = { if (!sending) open = false }) { Text("Cerrar") }
+                    Button(onClick = { if (!sending) open = false }) { Text("Close") }
                 }
             },
         )

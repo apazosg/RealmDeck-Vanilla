@@ -69,11 +69,11 @@ private data class VanillaAddonCatalogEntry(
 
 private val vanillaAddonCatalog = listOf(
     VanillaAddonCatalogEntry(
-        "pfUI", "Interfaz completa para Vanilla 1.12.1.",
+        "pfUI", "Complete interface for Vanilla 1.12.1.",
         "https://github.com/shagu/pfUI/archive/master.zip", "https://github.com/shagu/pfUI",
     ),
     VanillaAddonCatalogEntry(
-        "pfQuest", "Buscador de misiones y base de datos para Vanilla.",
+        "pfQuest", "Quest tracker and database for Vanilla.",
         "https://github.com/shagu/pfQuest/archive/master.zip", "https://github.com/shagu/pfQuest",
     ),
 )
@@ -109,7 +109,7 @@ internal fun VanillaAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                     .filterNot { it.folders.any { folder -> folder.equals("RealmDeckVanilla", ignoreCase = true) } }
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                error = failure.message ?: "No se pudo leer la carpeta de addons."
+                error = failure.message ?: "Couldn't read the addons folder."
             } finally { busy = false }
         }
     }
@@ -126,7 +126,7 @@ internal fun VanillaAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                     .filterNot { it.folders.any { folder -> folder.equals("RealmDeckVanilla", ignoreCase = true) } }
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
-                error = failure.message ?: "No se pudo completar la operación."
+                error = failure.message ?: "Couldn't complete the operation."
             } finally { busy = false }
         }
     }
@@ -137,7 +137,7 @@ internal fun VanillaAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
             withContext(Dispatchers.IO) {
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(temp).use { output -> input.copyTo(output) }
-                } ?: throw IOException("No se pudo abrir el ZIP.")
+                } ?: throw IOException("Couldn't open the ZIP.")
                 rejectInternalAddon(temp)
                 ForeverAddons.Store(root).installLocal(temp)
             }
@@ -153,7 +153,7 @@ internal fun VanillaAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                 rejectInternalAddon(temp)
                 ForeverAddons.Store(root).installCatalog(temp, entry.name)
             }
-            message = "${entry.name} instalado."
+            message = "${entry.name} installed."
         } finally { withContext(Dispatchers.IO) { temp.delete() } }
     }
 
@@ -171,37 +171,37 @@ internal fun VanillaAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 40.dp)) {
-                    Text("Addons Vanilla 1.12", modifier = Modifier.weight(1f), color = VanillaGold,
+                    Text("Vanilla 1.12 Addons", modifier = Modifier.weight(1f), color = VanillaGold,
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     TextButton(onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                         enabled = !busy, modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
-                        colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Importar ZIP") }
+                        colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Import ZIP") }
                     if (!ControllerNavigation.isController) TextButton(onClick = onDismiss,
                         modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
-                        colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Cerrar") }
+                        colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Close") }
                 }
                 androidx.compose.material3.HorizontalDivider(color = WowForeverDialogStyle.border)
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Instalados · ${File(root, "Interface/AddOns").absolutePath}", color = VanillaMuted,
+                    Text("Installed · ${File(root, "Interface/AddOns").absolutePath}", color = VanillaMuted,
                         style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     message?.let { Text(it, color = VanillaGold, style = MaterialTheme.typography.bodySmall) }
                     if (busy) Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(color = VanillaGold, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp)); Text("Procesando addon…", color = VanillaGold)
+                        Spacer(Modifier.width(8.dp)); Text("Processing addon…", color = VanillaGold)
                     }
-                    if (addons.isEmpty() && !busy && error == null) Text("No hay addons instalados.", color = VanillaMuted)
+                    if (addons.isEmpty() && !busy && error == null) Text("No addons installed.", color = VanillaMuted)
                     addons.forEach { addon ->
                         Column(Modifier.fillMaxWidth().background(VanillaCard, RoundedCornerShape(10.dp))
                             .padding(horizontal = 12.dp, vertical = 7.dp)) {
                             Text(addon.title, color = VanillaGold, fontWeight = FontWeight.SemiBold)
-                            Text("${addon.version ?: "Versión desconocida"} · ${addon.folders.joinToString()}",
+                            Text("${addon.version ?: "Unknown version"} · ${addon.folders.joinToString()}",
                                 color = VanillaMuted, style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (addon.manageable && addon.folders.none { it.equals("RealmDeckVanilla", true) }) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(if (addon.enabled) "Activado" else "Desactivado", modifier = Modifier.weight(1f),
+                                    Text(if (addon.enabled) "Enabled" else "Disabled", modifier = Modifier.weight(1f),
                                         color = VanillaMuted, style = MaterialTheme.typography.bodySmall)
                                     Switch(checked = addon.enabled, enabled = !busy,
                                         onCheckedChange = { enabled -> operation {
@@ -211,13 +211,13 @@ internal fun VanillaAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                                     TextButton(enabled = !busy, onClick = { operation {
                                         withContext(Dispatchers.IO) { ForeverAddons.Store(root).uninstall(addon.id) }
                                     } }, modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
-                                        colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Quitar") }
+                                        colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Remove") }
                                 }
-                            } else Text("Carpeta gestionada manualmente", color = VanillaMuted,
+                            } else Text("Manually managed folder", color = VanillaMuted,
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    Text("Catálogo compatible", color = VanillaGold, style = MaterialTheme.typography.titleSmall,
+                    Text("Compatible catalog", color = VanillaGold, style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold)
                     vanillaAddonCatalog.forEach { entry ->
                         Column(Modifier.fillMaxWidth().background(VanillaCard, RoundedCornerShape(10.dp))
@@ -227,19 +227,19 @@ internal fun VanillaAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(onClick = { runCatching { uriHandler.openUri(entry.projectUrl) } },
                                     modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
-                                    colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Proyecto") }
+                                    colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Project") }
                                 Spacer(Modifier.weight(1f))
                                 Button(enabled = !busy, onClick = { installCatalog(entry) },
                                     modifier = Modifier.focusHighlight(ButtonDefaults.shape),
                                     colors = ButtonDefaults.buttonColors(containerColor = VanillaGold, contentColor = VanillaInk)) {
-                                    Text("Instalar ZIP")
+                                    Text("Install ZIP")
                                 }
                             }
                         }
                     }
                     TextButton(enabled = !busy, onClick = ::refresh,
                         modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
-                        colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Actualizar lista") }
+                        colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Refresh list") }
                 }
                 ControllerNavigationLegend()
             }
@@ -252,6 +252,6 @@ private fun rejectInternalAddon(zip: File) {
         val includesInternalAddon = archive.entries().asSequence().any { entry ->
             entry.name.substringBefore('/').equals("RealmDeckVanilla", ignoreCase = true)
         }
-        if (includesInternalAddon) throw IOException("RealmDeckVanilla es un addon interno y no se puede sustituir.")
+        if (includesInternalAddon) throw IOException("RealmDeckVanilla is an internal addon and cannot be replaced.")
     }
 }

@@ -256,7 +256,7 @@ private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsPr
     }
 }
 
-internal fun prepareVanillaLaunch(
+internal suspend fun prepareVanillaLaunch(
     context: Context,
     gamePath: String,
     driver: String,
@@ -265,13 +265,10 @@ internal fun prepareVanillaLaunch(
     onStatus: (String) -> Unit,
 ): String {
     val effectiveScreenSize = scaledRenderResolution(screenSize, renderScalePercent.coerceIn(33, 200))
-    val defaultGamePath = File(context.getExternalFilesDir(null), "OctoWoW").absolutePath
-    val gameRoot = File(
-        context.getSharedPreferences("vanilla", Context.MODE_PRIVATE).getString("game_path", gamePath)
-            ?: defaultGamePath,
-    ).absoluteFile
+    val gameRoot = File(gamePath).absoluteFile
     val executable = File(gameRoot, "WoW.exe")
     check(executable.isFile) { "OctoWoW client not found at ${executable.absolutePath}" }
+    installVanillaD3d9(context, gameRoot)
     val gpu = WowGraphicsProfile.detect(com.winlator.core.GPUInformation.getRenderer(context), false).copy(
         driver = driver,
         screenSize = effectiveScreenSize,
@@ -281,14 +278,25 @@ internal fun prepareVanillaLaunch(
     )
     installBundledComponents(context, gpu, onStatus)
     onStatus("Configuring RealmDeck Vanilla container")
+    val mesaCache = File(context.cacheDir, "vanilla-mesa/${gpu.driver}").apply { mkdirs() }
+    val dxvkCache = File(gameRoot, ".dxvk-cache").apply { mkdirs() }
+    val systemVulkan = gpu.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER
+    val graphicsConfig = if (systemVulkan) {
+        val options = WowGraphicsProfile.MALI_GRAPHICS_OPTIONS
+            .replace("bcnEmulation=none", "bcnEmulation=full")
+            .replace("bcnEmulationCache=0", "bcnEmulationCache=1") + ",transcoder=gpu"
+        graphicsDriverConfig(gpu, options)
+    } else graphicsDriverConfig(gpu)
     val config = JSONObject().apply {
         put("id", VANILLA_CONTAINER_ID)
         put("name", "RealmDeck Vanilla")
         put("screenSize", effectiveScreenSize)
-        put("envVars", "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=fifo WINEDLLOVERRIDES=d3d9=n,b DXVK_HUD=fps,frametimes")
+        put("envVars", "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=fifo WINEDLLOVERRIDES=d3d9=n,b DXVK_HUD=fps " +
+            "MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB MESA_SHADER_CACHE_DIR=${mesaCache.path} " +
+            "DXVK_SHADER_CACHE=1 DXVK_SHADER_CACHE_PATH=G:/${dxvkCache.name}")
         put("graphicsDriver", "wrapper-gamenative")
         put("graphicsDriverVersion", gpu.driver)
-        put("graphicsDriverConfig", graphicsDriverConfig(gpu))
+        put("graphicsDriverConfig", graphicsConfig)
         put("displayRendererMode", "gl")
         put("dxwrapper", "dxvk-$DXVK_VERSION-1")
         put("dxwrapperConfig", dxvkConfig(gpu))
@@ -322,7 +330,35 @@ internal fun prepareVanillaLaunch(
     return VANILLA_CONTAINER_ID
 }
 
+internal val isVanillaPixel10a: Boolean get() = android.os.Build.MODEL == "Pixel 10a"
+
+private fun installVanillaD3d9(context: Context, gameRoot: File) {
+    val dll = File(gameRoot, "d3d9.dll")
+    if (dll.exists()) {
+        if (!isVanillaPixel10a || dll.length() != 8_097_792L) return
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(dll.readBytes())
+        if (hash.joinToString("") { "%02x".format(it) } != "6db168cd45c664e8143d69936f5f70bbb7e1f51e806537e1b95f21843bf2edfb") return
+    }
+
+    val bundle = if (isVanillaPixel10a) "dxvk-2.7.1-gplasync" else "dxvk-3.2"
+    val temporary = File.createTempFile("d3d9-", ".tmp", gameRoot)
+    try {
+        context.assets.open("$bundle/x32/d3d9.dll").use { input -> temporary.outputStream().use(input::copyTo) }
+        android.system.Os.rename(temporary.path, dll.path)
+    } finally {
+        temporary.delete()
+    }
+}
+
 private fun ensureVanillaConfig(gameRoot: File, screenSize: String, quality: String?) {
+    val server = "play.octowow.st"
+    val realmList = File(gameRoot, "realmlist.wtf")
+    val directive = "set realmlist \"$server\""
+    val previous = if (realmList.isFile) realmList.readText() else ""
+    val realmLine = Regex("(?im)^[ \\t]*set[ \\t]+realmlist[ \\t]+[^\\r\\n]*")
+    val updatedRealm = if (realmLine.containsMatchIn(previous)) realmLine.replace(previous, directive)
+        else "$directive\r\n$previous"
+    if (updatedRealm != previous) realmList.writeText(updatedRealm)
     val config = File(gameRoot, "WTF/Config.wtf")
     config.parentFile?.mkdirs()
     val bytes = if (config.isFile) config.readBytes() else byteArrayOf()
@@ -334,11 +370,11 @@ private fun ensureVanillaConfig(gameRoot: File, screenSize: String, quality: Str
     }
     val content = String(bytes, bomSize, bytes.size - bomSize, charset)
     val newline = if ("\r\n" in content) "\r\n" else "\n"
-    val settings = linkedMapOf("gxResolution" to screenSize, "gxCursor" to "1") + when (quality?.lowercase()) {
+    val settings = linkedMapOf("realmList" to server, "gxResolution" to screenSize, "gxCursor" to "1") + when (quality?.lowercase()) {
         "low" -> mapOf(
-            "farclip" to "400", "horizonfarclip" to "2112", "frillDensity" to "48",
+            "farclip" to "300", "horizonfarclip" to "2112", "frillDensity" to "16",
             "detailDoodadAlpha" to "0", "smallCull" to "0.01", "baseMip" to "1", "lodDist" to "100",
-            "waterLOD" to "0", "specular" to "0", "pixelShaders" to "0", "M2UseShaders" to "0",
+            "waterLOD" to "0", "specular" to "0", "pixelShaders" to "1", "M2UseShaders" to "1",
         )
         "medium" -> mapOf(
             "farclip" to "600", "horizonfarclip" to "2112", "frillDensity" to "128",
@@ -457,12 +493,11 @@ if target then
   local frame = CreateFrame("Frame")
   frame:RegisterEvent("PLAYER_ENTERING_WORLD")
   frame:SetScript("OnEvent", function()
-    SetCVar("cameraDistanceMax", "50")
-    CameraZoomIn(50)
     frame:SetScript("OnUpdate", function()
-      CameraZoomOut(target)
       frame:SetScript("OnUpdate", nil)
-      frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
+      SetCVar("cameraDistanceMaxFactor", "1")
+      SetCVar("cameraDistanceMax", tostring(target))
+      CameraZoomOut(50)
     end)
   end)
 end

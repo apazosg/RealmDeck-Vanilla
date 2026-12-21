@@ -181,6 +181,7 @@ local function updateAction(button)
 	end
 	if texture ~= button.lastTexture then
 		button.icon:SetTexture(texture)
+		if texture then button.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
 		button.lastTexture = texture
 	end
 	button.ring:SetAlpha(texture and 0.85 or 0.34)
@@ -342,16 +343,41 @@ for i, angle in ipairs(outerAngles) do
 	actionButtons[index] = button
 end
 
-attack = makeButton("RealmDeckTouchAttack", wheelX, wheelY, 64 * wheelScale, "Interface\\Icons\\Ability_MeleeDamage", function()
-	if editing then return end
-	if UnitExists("target") then
-		if AttackTarget then AttackTarget() end
-	elseif TargetNearestEnemy then
-		TargetNearestEnemy()
-		if UnitExists("target") and AttackTarget then AttackTarget() end
+local defaultAttack = "Interface\\Icons\\Ability_MeleeDamage"
+local shooting = false
+local function wandTexture()
+	-- In Vanilla these classes can only equip wands in the ranged slot.
+	local _, class = UnitClass("player")
+	if class == "MAGE" or class == "PRIEST" or class == "WARLOCK" then
+		return GetInventoryItemTexture("player", 18)
 	end
+end
+
+local function updateAttack()
+	attack.icon:SetTexture(wandTexture() or GetInventoryItemTexture("player", 16) or defaultAttack)
+	attack.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+end
+
+attack = makeButton("RealmDeckTouchAttack", wheelX, wheelY, 64 * wheelScale, defaultAttack, function()
+	if editing then return end
+	if not UnitExists("target") and TargetNearestEnemy then TargetNearestEnemy() end
+	if not UnitExists("target") then return end
+	if wandTexture() then
+		if shooting then return end
+		local slot = 1
+		while GetSpellName(slot, BOOKTYPE_SPELL) do
+			local texture = GetSpellTexture(slot, BOOKTYPE_SPELL)
+			if texture and string.find(string.lower(texture), "ability_shootwand$") then
+				CastSpell(slot, BOOKTYPE_SPELL)
+				return
+			end
+			slot = slot + 1
+		end
+	end
+	if AttackTarget then AttackTarget() end
 end, true)
 attack.ring:SetAlpha(0.9)
+updateAttack()
 
 local function setPage(page)
 	wheelPage = page
@@ -370,7 +396,8 @@ for pageIndex, pageAngle in ipairs(pageAngles) do
 end
 
 enemy = makeButton("RealmDeckTouchEnemy", wheelX + 54 * wheelScale, wheelY - 52 * wheelScale, 42 * wheelScale,
-	"Interface\\Icons\\INV_Misc_Bone_Skull_01", function() if TargetNearestEnemy then TargetNearestEnemy() end end, true)
+	"Interface\\TargetingFrame\\UI-RaidTargetingIcons", function() if TargetNearestEnemy then TargetNearestEnemy() end end, true)
+enemy.icon:SetTexCoord(0.75, 1, 0.25, 0.5) -- Raid marker 8: skull
 enemy.ring:SetTexture(1, 0.18, 0.12)
 
 friend = makeButton("RealmDeckTouchFriend", wheelX + 54 * wheelScale, wheelY + 52 * wheelScale, 42 * wheelScale,
@@ -432,7 +459,7 @@ for kind, defaults in pairs(baseControls) do
 		button.icon:SetTexture(kind == "stick" and "Interface\\Icons\\Ability_Rogue_Sprint" or "Interface\\Icons\\Ability_Kick")
 		local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 		label:SetPoint("CENTER", button, "CENTER", 0, 0)
-		label:SetText(kind == "stick" and "JOYSTICK" or "SALTAR")
+		label:SetText(kind == "stick" and "JOYSTICK" or "JUMP")
 		deviceFrames[kind] = button
 		button:Hide()
 	end
@@ -462,7 +489,7 @@ editBackground:SetAllPoints(editButton)
 editBackground:SetTexture(0.06, 0.04, 0.02, 0.94)
 local editLabel = editButton:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 editLabel:SetPoint("LEFT", editButton, "LEFT", 12, 0)
-editLabel:SetText("MODO EDICIÓN")
+editLabel:SetText("EDIT MODE")
 local editPercent = editButton:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 editPercent:SetWidth(52 * UIParent:GetWidth() / screenWidth)
 editPercent:SetPoint("RIGHT", editButton, "RIGHT", -130 * UIParent:GetWidth() / screenWidth, 0)
@@ -601,7 +628,7 @@ local function componentBounds(kind)
 	end
 end
 local zoneKinds = { "wheel", "stick", "jump", "settings", "chat", "minimap" }
-local zoneNames = { wheel = "RUEDA", stick = "JOYSTICK", jump = "SALTO", settings = "AJUSTES", chat = "CHAT", minimap = "MINIMAPA" }
+local zoneNames = { wheel = "WHEEL", stick = "JOYSTICK", jump = "JUMP", settings = "SETTINGS", chat = "CHAT", minimap = "MINIMAP" }
 local function setZoneColor(zone, kind)
 	if kind == selectedKind then zone.fill:SetTexture(0.08, 1, 0.18, 0.30); zone.label:SetTextColor(0.75, 1, 0.75)
 	else zone.fill:SetTexture(0.1, 0.55, 1, 0.20); zone.label:SetTextColor(0.8, 0.9, 1) end
@@ -734,9 +761,19 @@ updates:RegisterEvent("UPDATE_BONUS_ACTIONBAR")
 updates:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 updates:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
 updates:RegisterEvent("PLAYER_TARGET_CHANGED")
+updates:RegisterEvent("UNIT_INVENTORY_CHANGED")
+updates:RegisterEvent("START_AUTOREPEAT_SPELL")
+updates:RegisterEvent("STOP_AUTOREPEAT_SPELL")
 updates:SetScript("OnEvent", function()
+	if event == "START_AUTOREPEAT_SPELL" then shooting = true return end
+	if event == "STOP_AUTOREPEAT_SPELL" then shooting = false return end
+	if event == "UNIT_INVENTORY_CHANGED" then
+		if arg1 == "player" then updateAttack() end
+		return
+	end
 	local index
 	if event == "PLAYER_ENTERING_WORLD" then
+		updateAttack()
 		local savedWheel = RealmDeckTouchLayout.wheel
 		if savedWheel then applyWheel(savedWheel[1], savedWheel[2], savedWheel[3]) else saveWheelLayout() end
 		local kind, defaults, saved

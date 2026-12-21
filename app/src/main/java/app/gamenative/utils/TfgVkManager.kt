@@ -1,6 +1,8 @@
 package app.gamenative.utils
 
 import android.content.Context
+import app.gamenative.ui.screen.wow.VANILLA_CONTAINER_ID
+import app.gamenative.ui.screen.wow.WOW_CONTAINER_ID
 import com.winlator.container.Container
 import com.winlator.core.FileUtils
 import com.winlator.core.envvars.EnvVars
@@ -12,7 +14,6 @@ import java.io.File
 /** Installs and enables the TFG Vulkan layer for the WoW Mali PanVK/System Vulkan and Adreno Turnip containers. */
 object TfgVkManager {
     private const val TAG = "TfgVkManager"
-    private const val WOW_CONTAINER_ID = "wow_forever"
     private const val LAYER_NAME = "VK_LAYER_TFG_framegen"
     private const val LIB_FILENAME = "libtfg.so"
     private const val MANIFEST_FILENAME = "VkLayer_TFG_framegen.json"
@@ -22,7 +23,7 @@ object TfgVkManager {
 
     @JvmStatic
     fun isTarget(container: Container): Boolean =
-        container.id == WOW_CONTAINER_ID &&
+        (container.id == WOW_CONTAINER_ID || container.id == VANILLA_CONTAINER_ID) &&
             container.containerVariant.equals(Container.BIONIC, ignoreCase = true) &&
             (container.graphicsDriverVersion.contains("panvk", ignoreCase = true) ||
                 container.graphicsDriverVersion.contains("turnip", ignoreCase = true) ||

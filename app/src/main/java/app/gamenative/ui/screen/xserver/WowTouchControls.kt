@@ -1,5 +1,6 @@
 package app.gamenative.ui.screen.xserver
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,8 +17,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -93,7 +96,22 @@ internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRo
                     .alpha(opacity),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("↑", color = MaterialTheme.colorScheme.onSurface, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                val tint = MaterialTheme.colorScheme.onSurface
+                Canvas(Modifier.fillMaxSize(0.56f).semantics { contentDescription = "Saltar" }) {
+                    val unit = size.minDimension / 24f
+                    fun limb(x1: Float, y1: Float, x2: Float, y2: Float) {
+                        drawLine(tint, Offset(x1, y1) * unit, Offset(x2, y2) * unit, 2.4f * unit, StrokeCap.Round)
+                    }
+                    drawCircle(tint, 2.4f * unit, Offset(13f, 4f) * unit)
+                    limb(4f, 5f, 8f, 9f)
+                    limb(8f, 9f, 16f, 8f)
+                    limb(16f, 8f, 20f, 2f)
+                    limb(12f, 9f, 10f, 15f)
+                    limb(10f, 15f, 6f, 20f)
+                    limb(6f, 20f, 2f, 17f)
+                    limb(10f, 15f, 17f, 13f)
+                    limb(17f, 13f, 20f, 19f)
+                }
             }
         }
         if (context.interact) {

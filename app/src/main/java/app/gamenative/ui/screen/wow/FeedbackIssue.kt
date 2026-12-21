@@ -262,7 +262,7 @@ private fun submitFeedback(payload: JSONObject): Pair<Int, String>? {
         val response = JSONObject(request.inputStream.bufferedReader().use { it.readText() })
         val number = response.getInt("number")
         val url = response.getString("url")
-        if (number <= 0 || url != "https://github.com/apazosg/Realmdeck-Android/issues/$number") null else number to url
+        if (number <= 0 || url != "https://github.com/apazosg/RealmDeck-Vanilla/issues/$number") null else number to url
     } catch (_: Exception) {
         null
     } finally {

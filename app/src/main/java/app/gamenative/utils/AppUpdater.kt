@@ -16,7 +16,8 @@ import org.json.JSONObject
 import timber.log.Timber
 
 object AppUpdater {
-    private const val RELEASES_URL = "https://api.github.com/repos/apazosg/Realmdeck-Android/releases/latest"
+    private const val FOREVER_RELEASES_URL = "https://api.github.com/repos/apazosg/Realmdeck-Android/releases/latest"
+    private const val VANILLA_RELEASES_URL = "https://api.github.com/repos/apazosg/RealmDeck-Vanilla/releases/latest"
     private val checkHttp by lazy { Net.http.newBuilder().callTimeout(8, TimeUnit.SECONDS).build() }
 
     data class Release(
@@ -76,7 +77,7 @@ object AppUpdater {
     suspend fun checkResult(currentVersion: String = BuildConfig.VERSION_NAME, vanilla: Boolean = false): CheckResult = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder()
-                .url(RELEASES_URL)
+                .url(if (vanilla) VANILLA_RELEASES_URL else FOREVER_RELEASES_URL)
                 .header("User-Agent", "WoW-Forever-Android")
                 .header("Accept", "application/vnd.github+json")
                 .build()
