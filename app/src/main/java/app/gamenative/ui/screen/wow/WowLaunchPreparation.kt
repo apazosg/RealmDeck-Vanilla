@@ -291,12 +291,12 @@ internal suspend fun prepareVanillaLaunch(
         put("id", VANILLA_CONTAINER_ID)
         put("name", "RealmDeck Vanilla")
         put("screenSize", effectiveScreenSize)
-        put("envVars", "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=fifo WINEDLLOVERRIDES=d3d9=n,b DXVK_HUD=fps " +
+        put("envVars", "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=mailbox WINEDLLOVERRIDES=d3d9=n,b DXVK_HUD=fps " +
             "MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB MESA_SHADER_CACHE_DIR=${mesaCache.path} " +
             "DXVK_SHADER_CACHE=1 DXVK_SHADER_CACHE_PATH=G:/${dxvkCache.name}")
         put("graphicsDriver", "wrapper-gamenative")
         put("graphicsDriverVersion", gpu.driver)
-        put("graphicsDriverConfig", graphicsConfig)
+        put("graphicsDriverConfig", "$graphicsConfig,presentMode=mailbox")
         put("displayRendererMode", "gl")
         put("dxwrapper", "dxvk-$DXVK_VERSION-1")
         put("dxwrapperConfig", dxvkConfig(gpu))
