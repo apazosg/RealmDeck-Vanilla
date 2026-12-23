@@ -611,6 +611,8 @@ local function applyComponent(kind, x, y, scale)
 	local original = originalComponentState[kind]
 	if not frame or not original then return end
 	componentState[kind] = { x, y, scale }
+	-- Keep Vanilla's dock manager from restoring the bottom-left anchor.
+	if kind == "chat" then frame:SetUserPlaced(true) end
 	frame:SetScale(original.scale * scale)
 	frame:ClearAllPoints()
 	local scaleRatio = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
