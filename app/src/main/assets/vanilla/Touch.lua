@@ -1,6 +1,6 @@
 -- RealmDeck Vanilla touch controls: a 1·5·7 action wheel and icon-only shortcuts.
 local screenWidth, screenHeight = 1440, 664
-local wheelX, wheelY, wheelScale = 1320, 414, 1.55
+local wheelX, wheelY, wheelScale = 1294, 507, 1.86
 local baseWheelX, baseWheelY, baseWheelScale = wheelX, wheelY, wheelScale
 local wheelPage, actionButtons = 1, {}
 local pageBars = { [2] = 6, [3] = 5, [4] = 3 }
@@ -16,9 +16,30 @@ local selectForEdit, deviceFrames, settings
 local selectedKind, dragKind, dragStartControlX, dragStartControlY
 local editZones, componentState, originalComponentState
 local baseControls = {
-	stick = { 230.4, 517.92, 179.28 },
-	jump = { 1238.4, 517.92, 106.24 },
-	settings = { 1388, 610, 62 }
+	stick = { 152, 526, 178 },
+	jump = { 1209, 594, 88 },
+	settings = { 1406, 180, 62 }
+}
+-- Older builds persisted even untouched defaults on entering the world.
+local function upgradeLayout(layout)
+	if layout.version then return end
+	local previous = {
+		stick = { 230.4, 517.92, 179.28 }, jump = { 1238.4, 517.92, 106.24 },
+		settings = { 1388, 610, 62 }, wheel = { 1320, 414, 100 }
+	}
+	for kind, old in pairs(previous) do
+		local saved = layout[kind]
+		if saved and saved[1] == old[1] and saved[2] == old[2] and saved[3] == old[3] then
+			layout[kind] = nil
+		elseif kind == "wheel" and saved and saved[3] then
+			saved[3] = math.floor(saved[3] * 1.55 / baseWheelScale + 0.5)
+		end
+	end
+	layout.version = 2
+end
+local baseComponents = {
+	chat = { screenWidth / 2, screenHeight - 64, 1 },
+	minimap = { screenWidth - 80, 80, 1 }
 }
 local controlState = {}
 componentState, originalComponentState, editZones = {}, {}, {}
@@ -599,6 +620,11 @@ local function applyComponent(kind, x, y, scale)
 	if selectedKind == kind then selectForEdit(kind) end
 end
 local function restoreComponent(kind)
+	if kind == "chat" then
+		local defaults = baseComponents.chat
+		applyComponent(kind, defaults[1], defaults[2], defaults[3])
+		return
+	end
 	local frame = kind == "chat" and ChatFrame1 or MinimapCluster
 	local original = originalComponentState[kind]
 	if not frame or not original then return end
@@ -751,6 +777,7 @@ end
 if MainMenuBar then MainMenuBar:Hide() end
 
 local updates = CreateFrame("Frame")
+local pendingChatLayout
 updates:RegisterEvent("PLAYER_ENTERING_WORLD")
 updates:RegisterEvent("ACTIONBAR_PAGE_CHANGED")
 updates:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
@@ -774,6 +801,7 @@ updates:SetScript("OnEvent", function()
 	local index
 	if event == "PLAYER_ENTERING_WORLD" then
 		updateAttack()
+		upgradeLayout(RealmDeckTouchLayout)
 		local savedWheel = RealmDeckTouchLayout.wheel
 		if savedWheel then applyWheel(savedWheel[1], savedWheel[2], savedWheel[3]) else saveWheelLayout() end
 		local kind, defaults, saved
@@ -785,13 +813,16 @@ updates:SetScript("OnEvent", function()
 				saveControl(kind, defaults[1], defaults[2], defaults[3])
 			end
 		end
-		captureComponent("chat", ChatFrame1)
+		pendingChatLayout = true
 		captureComponent("minimap", MinimapCluster)
 		local componentKind, savedComponent
 		for componentKind in pairs(originalComponentState) do
 			savedComponent = RealmDeckTouchLayout[componentKind]
 			if savedComponent and savedComponent[1] and savedComponent[2] and savedComponent[3] then
 				applyComponent(componentKind, savedComponent[1], savedComponent[2], savedComponent[3])
+			else
+				local defaults = baseComponents[componentKind]
+				if defaults then applyComponent(componentKind, defaults[1], defaults[2], defaults[3]) end
 			end
 		end
 		updateEditPercent()
@@ -801,6 +832,13 @@ updates:SetScript("OnEvent", function()
 	updateOuterVisibility()
 end)
 updates:SetScript("OnUpdate", function()
+	-- Vanilla can reposition the dock during PLAYER_ENTERING_WORLD.
+	if pendingChatLayout and ChatFrame1 then
+		pendingChatLayout = nil
+		captureComponent("chat", ChatFrame1)
+		local chat = RealmDeckTouchLayout.chat or baseComponents.chat
+		applyComponent("chat", chat[1], chat[2], chat[3])
+	end
 	if not editing or not activeDragButton then return end
 	local cx, cy = GetCursorPosition()
 	local scale = UIParent:GetEffectiveScale()
