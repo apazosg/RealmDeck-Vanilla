@@ -335,15 +335,14 @@ internal val isVanillaPixel10a: Boolean get() = android.os.Build.MODEL == "Pixel
 private fun installVanillaD3d9(context: Context, gameRoot: File) {
     val dll = File(gameRoot, "d3d9.dll")
     if (dll.exists()) {
-        if (!isVanillaPixel10a || dll.length() != 8_097_792L) return
+        if (dll.length() != 8_097_792L) return
         val hash = java.security.MessageDigest.getInstance("SHA-256").digest(dll.readBytes())
         if (hash.joinToString("") { "%02x".format(it) } != "6db168cd45c664e8143d69936f5f70bbb7e1f51e806537e1b95f21843bf2edfb") return
     }
 
-    val bundle = if (isVanillaPixel10a) "dxvk-2.7.1-gplasync" else "dxvk-3.2"
     val temporary = File.createTempFile("d3d9-", ".tmp", gameRoot)
     try {
-        context.assets.open("$bundle/x32/d3d9.dll").use { input -> temporary.outputStream().use(input::copyTo) }
+        context.assets.open("dxvk-2.7.1-gplasync/x32/d3d9.dll").use { input -> temporary.outputStream().use(input::copyTo) }
         android.system.Os.rename(temporary.path, dll.path)
     } finally {
         temporary.delete()
