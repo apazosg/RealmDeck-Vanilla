@@ -369,7 +369,7 @@ private fun ensureVanillaConfig(gameRoot: File, screenSize: String, quality: Str
     }
     val content = String(bytes, bomSize, bytes.size - bomSize, charset)
     val newline = if ("\r\n" in content) "\r\n" else "\n"
-    val settings = linkedMapOf("realmList" to server, "gxResolution" to screenSize, "gxCursor" to "1") + when (quality?.lowercase()) {
+    val settings = linkedMapOf("realmList" to server, "gxResolution" to screenSize, "gxCursor" to "1", "scriptMemory" to "0") + when (quality?.lowercase()) {
         "low" -> mapOf(
             "farclip" to "300", "horizonfarclip" to "2112", "frillDensity" to "16",
             "detailDoodadAlpha" to "0", "smallCull" to "0.01", "baseMip" to "1", "lodDist" to "100",
