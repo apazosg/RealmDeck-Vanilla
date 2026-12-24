@@ -107,6 +107,11 @@ local function decorate(button, size)
 	button.touchDecorated = true
 end
 
+local function setRingAlpha(button, alpha)
+	button.baseRingAlpha = alpha
+	button.ring:SetAlpha(alpha)
+end
+
 local function makeButton(name, x, y, size, icon, click, isWheel)
 	local button = CreateFrame("Button", name, UIParent)
 	button:SetFrameStrata("MEDIUM")
@@ -116,13 +121,13 @@ local function makeButton(name, x, y, size, icon, click, isWheel)
 	anchor(button, x, y, size)
 	decorate(button, size)
 	button.icon:SetTexture(icon)
-	button.ring:SetAlpha(0.65)
+	setRingAlpha(button, 0.65)
 	button:SetScript("OnClick", function() if not editing and click then click() end end)
 	button:SetScript("OnMouseDown", function()
 		button.ring:SetAlpha(1)
 		if editing and isWheel and selectForEdit then selectForEdit("wheel") end
 	end)
-	button:SetScript("OnMouseUp", function() button.ring:SetAlpha(0.65) end)
+	button:SetScript("OnMouseUp", function() button.ring:SetAlpha(button.baseRingAlpha or 0.65) end)
 	if isWheel then button:SetScript("OnDragStart", function()
 		if not editing then return end
 		if selectForEdit then selectForEdit("wheel") end
@@ -210,7 +215,7 @@ local function updateAction(button)
 		if texture then button.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
 		button.lastTexture = texture
 	end
-	button.ring:SetAlpha(texture and 0.85 or 0.34)
+	setRingAlpha(button, texture and 0.85 or 0.34)
 	button.number:SetText(count and count > 1 and count or "")
 	if start and start > 0 and duration and duration > 0 then
 		RealmDeckCooldown(button, start, duration, enabled)
@@ -234,7 +239,11 @@ local function updateWheel()
 	end
 	for index = 1, 4 do
 		local dot = actionButtons[index].pageDot
-		if dot then dot.ring:SetAlpha(index == wheelPage and 1 or 0.3) end
+		if dot then
+			local active = index == wheelPage
+			dot.well:SetAlpha(active and 1 or 0.45)
+			setRingAlpha(dot, active and 1 or 0.3)
+		end
 	end
 end
 
@@ -371,6 +380,7 @@ end
 
 local defaultAttack = "Interface\\Icons\\Ability_MeleeDamage"
 local shooting = false
+local attacking = false
 local function wandTexture()
 	-- In Vanilla these classes can only equip wands in the ranged slot.
 	local _, class = UnitClass("player")
@@ -402,14 +412,36 @@ attack = makeButton("RealmDeckTouchAttack", wheelX, wheelY, 64 * wheelScale, def
 	end
 	if AttackTarget then AttackTarget() end
 end, true)
-attack.ring:SetAlpha(0.9)
+local function paintAttack()
+	local active = attacking or shooting
+	if active then
+		attack.ring:SetTexture(1, 0.24, 0.14)
+		setRingAlpha(attack, 1)
+		attack.glow:SetAlpha(0.35)
+	else
+		attack.ring:SetTexture(0.94, 0.77, 0.46)
+		setRingAlpha(attack, 0.9)
+		attack.glow:SetAlpha(0)
+	end
+end
+attack:SetScript("OnUpdate", function()
+	if not (attacking or shooting) then return end
+	attack.glow:SetAlpha(0.35 + 0.22 * math.sin(GetTime() * 6))
+end)
 updateAttack()
+paintAttack()
 
 local function setPage(page)
 	wheelPage = page
 	updateWheel()
 end
 
+local pageColors = {
+	{ 1.00, 0.76, 0.24 },
+	{ 0.30, 0.72, 1.00 },
+	{ 0.35, 0.95, 0.45 },
+	{ 0.82, 0.46, 1.00 },
+}
 pageAngles = { 82, 112, 142, 172 }
 local pageIndex, pageAngle
 for pageIndex, pageAngle in ipairs(pageAngles) do
@@ -417,13 +449,17 @@ for pageIndex, pageAngle in ipairs(pageAngles) do
 	local dot = makeButton("RealmDeckTouchPage" .. page, wheelX + 45 * wheelScale * math.cos(math.rad(pageAngle)), wheelY - 45 * wheelScale * math.sin(math.rad(pageAngle)), 18 * wheelScale,
 		"Interface\\Buttons\\WHITE8X8", function() setPage(page) end, true)
 	dot.icon:Hide()
-	dot.ring:SetAlpha(page == wheelPage and 1 or 0.3)
+	local color = pageColors[page]
+	dot.well:SetTexture(color[1], color[2], color[3])
+	dot.ring:SetTexture(color[1], color[2], color[3])
+	dot.well:SetAlpha(page == wheelPage and 1 or 0.45)
+	setRingAlpha(dot, page == wheelPage and 1 or 0.3)
 	actionButtons[page].pageDot = dot
 end
 
 enemy = makeButton("RealmDeckTouchEnemy", wheelX + 54 * wheelScale, wheelY - 52 * wheelScale, 42 * wheelScale,
 	"Interface\\TargetingFrame\\UI-RaidTargetingIcons", function() if TargetNearestEnemy then TargetNearestEnemy() end end, true)
-enemy.icon:SetTexCoord(0.75, 1, 0.25, 0.5) -- Raid marker 8: skull
+enemy.icon:SetTexCoord(0.5, 0.75, 0.25, 0.5) -- Raid marker 7: red cross
 enemy.ring:SetTexture(1, 0.18, 0.12)
 
 friend = makeButton("RealmDeckTouchFriend", wheelX + 54 * wheelScale, wheelY + 52 * wheelScale, 42 * wheelScale,
@@ -857,12 +893,20 @@ updates:RegisterEvent("PLAYER_TARGET_CHANGED")
 updates:RegisterEvent("UNIT_INVENTORY_CHANGED")
 updates:RegisterEvent("START_AUTOREPEAT_SPELL")
 updates:RegisterEvent("STOP_AUTOREPEAT_SPELL")
+updates:RegisterEvent("PLAYER_ENTER_COMBAT")
+updates:RegisterEvent("PLAYER_LEAVE_COMBAT")
 updates:SetScript("OnEvent", function()
-	if event == "START_AUTOREPEAT_SPELL" then shooting = true return end
-	if event == "STOP_AUTOREPEAT_SPELL" then shooting = false return end
+	if event == "START_AUTOREPEAT_SPELL" then shooting = true; paintAttack(); return end
+	if event == "STOP_AUTOREPEAT_SPELL" then shooting = false; paintAttack(); return end
+	if event == "PLAYER_ENTER_COMBAT" then attacking = true; paintAttack(); return end
+	if event == "PLAYER_LEAVE_COMBAT" then attacking = false; paintAttack(); return end
 	if event == "UNIT_INVENTORY_CHANGED" then
 		if arg1 == "player" then updateAttack() end
 		return
+	end
+	if event == "PLAYER_TARGET_CHANGED" and not UnitExists("target") and (attacking or shooting) then
+		attacking, shooting = false, false
+		paintAttack()
 	end
 	local index
 	if event == "PLAYER_ENTERING_WORLD" then

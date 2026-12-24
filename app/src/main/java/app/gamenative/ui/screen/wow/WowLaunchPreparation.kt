@@ -445,6 +445,8 @@ private fun installRealmDeckVanillaAddon(context: Context, gameRoot: File, heigh
     val addon = File(gameRoot, "Interface/AddOns/RealmDeckVanilla")
     addon.mkdirs()
     copyAssetTree(context, "vanilla/Round.lua", File(addon, "Round.lua"))
+    copyAssetTree(context, "vanilla/RoundCircle.tga", File(addon, "RoundCircle.tga"))
+    copyAssetTree(context, "vanilla/RoundRing.tga", File(addon, "RoundRing.tga"))
     copyAssetTree(context, "vanilla/Touch.lua", File(addon, "Touch.lua"))
     File(addon, "RealmDeckVanilla.toc").writeText("## Title: RealmDeck Vanilla\n## Interface: 11200\n## SavedVariablesPerCharacter: RealmDeckTouchLayout\nRealmDeckVanilla.lua\nRound.lua\nTouch.lua\n")
     File(addon, "RealmDeckVanilla.lua").writeText(
