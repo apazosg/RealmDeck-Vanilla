@@ -1789,6 +1789,7 @@ fun XServerScreen(
         wheelBounds = vanillaHud.wheelBounds, settingsBounds = vanillaHud.settingsBounds,
         stickX = vanillaHud.stickX, stickY = vanillaHud.stickY, stickSize = vanillaHud.stickSize,
         jumpX = vanillaHud.jumpX, jumpY = vanillaHud.jumpY, jumpSize = vanillaHud.jumpSize,
+        autoLoot = vanillaHud.autoLoot,
     ) else mobileContext
     val directTouch = remember { MobileContext.classic.copy(editing = true) }
     LaunchedEffect(xServerView, appId) {

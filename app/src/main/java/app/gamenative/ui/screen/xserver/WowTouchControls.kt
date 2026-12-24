@@ -127,8 +127,13 @@ internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRo
                         xServer?.let {
                             if (context.rightClickInteract) {
                                 it.injectPointerMove(it.screenInfo.width.toInt() / 2, it.screenInfo.height.toInt() / 2)
-                                it.injectPointerButtonPress(com.winlator.xserver.Pointer.Button.BUTTON_RIGHT)
-                                it.injectPointerButtonRelease(com.winlator.xserver.Pointer.Button.BUTTON_RIGHT)
+                                if (context.autoLoot) it.injectKeyPress(XKeycode.KEY_SHIFT_L)
+                                try {
+                                    it.injectPointerButtonPress(com.winlator.xserver.Pointer.Button.BUTTON_RIGHT)
+                                    it.injectPointerButtonRelease(com.winlator.xserver.Pointer.Button.BUTTON_RIGHT)
+                                } finally {
+                                    if (context.autoLoot) it.injectKeyRelease(XKeycode.KEY_SHIFT_L)
+                                }
                             } else {
                                 it.injectKeyPress(XKeycode.KEY_F)
                                 it.injectKeyRelease(XKeycode.KEY_F)

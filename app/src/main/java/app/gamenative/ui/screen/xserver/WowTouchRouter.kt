@@ -170,8 +170,18 @@ internal class WowTouchRouter {
                             lastTapTime = if (tap && !interact) event.eventTime else -1L
                             lastTap = Offset(x, y)
                             val button = if (interact) Pointer.Button.BUTTON_RIGHT else Pointer.Button.BUTTON_LEFT
-                            xServer.injectPointerButtonPress(button)
-                            xServer.injectPointerButtonRelease(button)
+                            if (interact) {
+                                if (context.autoLoot) xServer.injectKeyPress(XKeycode.KEY_SHIFT_L)
+                                try {
+                                    xServer.injectPointerButtonPress(button)
+                                    xServer.injectPointerButtonRelease(button)
+                                } finally {
+                                    if (context.autoLoot) xServer.injectKeyRelease(XKeycode.KEY_SHIFT_L)
+                                }
+                            } else {
+                                xServer.injectPointerButtonPress(button)
+                                xServer.injectPointerButtonRelease(button)
+                            }
                         }
                     }
                 }

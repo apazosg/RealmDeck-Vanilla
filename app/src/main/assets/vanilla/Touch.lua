@@ -437,6 +437,15 @@ end
 crossBar(0.58, 0.18)
 crossBar(0.18, 0.58)
 
+local autoLootLabel
+local function updateAutoLootLabel()
+	if RealmDeckTouchLayout.autoLoot then
+		autoLootLabel:SetText("AutoLoot\n|cff55ff55ON|r")
+	else
+		autoLootLabel:SetText("AutoLoot\n|cffffaaaaOFF|r")
+	end
+end
+
 local shortcuts = {
 	{ "Bags", "Interface\\Icons\\INV_Misc_Bag_08", function()
 		if ToggleBackpack then ToggleBackpack() elseif ToggleAllBags then ToggleAllBags() end
@@ -451,7 +460,11 @@ local shortcuts = {
 			if GameMenuFrame:IsShown() then HideUIPanel(GameMenuFrame) else ShowUIPanel(GameMenuFrame) end
 		end
 	end },
-	{ "Edit", "Interface\\Icons\\Trade_Engineering", function() if enterEditing then enterEditing() end end }
+	{ "Edit", "Interface\\Icons\\Trade_Engineering", function() if enterEditing then enterEditing() end end },
+	{ "AutoLoot", "Interface\\Icons\\INV_Misc_Coin_01", function()
+		RealmDeckTouchLayout.autoLoot = not RealmDeckTouchLayout.autoLoot
+		updateAutoLootLabel()
+	end }
 }
 
 settings = makeButton("RealmDeckTouchSettings", screenWidth - 52, screenHeight - 54, 62,
@@ -495,6 +508,10 @@ for shortcutIndex = 1, table.getn(shortcuts) do
 		local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 		label:SetPoint("BOTTOM", button, "BOTTOM", 0, 2)
 		label:SetText("Editar")
+	elseif item[1] == "AutoLoot" then
+		autoLootLabel = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		autoLootLabel:SetPoint("TOP", button, "BOTTOM", 0, 0)
+		updateAutoLootLabel()
 	end
 	shortcutButtons[shortcutIndex] = button
 	button:Hide()
@@ -778,6 +795,40 @@ end
 
 if MainMenuBar then MainMenuBar:Hide() end
 
+-- Keep XP visible independently of the hidden action bar.
+do
+	local xp = CreateFrame("StatusBar", nil, UIParent)
+	xp:SetHeight(4)
+	xp:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+	xp:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", 0, 0)
+	xp:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+	local background = xp:CreateTexture(nil, "BACKGROUND")
+	background:SetAllPoints(xp)
+	background:SetTexture(0.06, 0.04, 0.10, 0.9)
+	xp:RegisterEvent("UPDATE_EXHAUSTION")
+	xp:RegisterEvent("PLAYER_ENTERING_WORLD")
+	xp:RegisterEvent("PLAYER_XP_UPDATE")
+	xp:RegisterEvent("PLAYER_LEVEL_UP")
+	xp:SetScript("OnEvent", function()
+		local current, maximum = UnitXP("player"), UnitXPMax("player")
+		if maximum <= 0 then xp:Hide() return end
+		xp:SetMinMaxValues(0, maximum)
+		xp:SetValue(current)
+		if (GetXPExhaustion() or 0) > 0 then
+			xp:SetStatusBarColor(0, 0.55, 1)
+		else
+			xp:SetStatusBarColor(0.55, 0.24, 0.85)
+		end
+		xp:Show()
+	end)
+end
+
+local function enlargePanel(frame, scale)
+	if not frame then return end
+	frame:SetScale(math.min(scale, (UIParent:GetHeight() - 60) / frame:GetHeight()))
+	frame:SetClampedToScreen(true)
+end
+
 local updates = CreateFrame("Frame")
 local pendingChatLayout
 updates:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -802,6 +853,9 @@ updates:SetScript("OnEvent", function()
 	end
 	local index
 	if event == "PLAYER_ENTERING_WORLD" then
+		enlargePanel(LootFrame, 1.65)
+		enlargePanel(SpellBookFrame, 1.4)
+		updateAutoLootLabel()
 		updateAttack()
 		upgradeLayout(RealmDeckTouchLayout)
 		local savedWheel = RealmDeckTouchLayout.wheel

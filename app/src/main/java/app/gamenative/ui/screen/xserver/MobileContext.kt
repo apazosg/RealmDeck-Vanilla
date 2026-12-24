@@ -31,6 +31,7 @@ internal data class MobileContext(
     val opacity: Float, val profile: Int, val reload: Boolean,
     val jumpX: Float, val jumpY: Float, val jumpSize: Float,
     val rightClickInteract: Boolean = false,
+    val autoLoot: Boolean = false,
     val wheelBounds: androidx.compose.ui.geometry.Rect? = null,
     val settingsBounds: androidx.compose.ui.geometry.Rect? = null,
 ) {
@@ -58,10 +59,10 @@ private inline fun decodeMobile(pixel: (Int, Int) -> Int): MobileContext? {
         } else if (on) bits = bits or (1L shl i)
         if (i == 7 && bits != 0xD3L) return null
     }
-    val profile = (bits ushr 56 and 127L).toInt()
+    val profile = (bits ushr 56 and 63L).toInt()
     if (profile !in 1..2 && profile != 4) return null
     val jump = decodeControl(5, pixel)
-    val base = mobileValues(bits, profile, jump)
+    val base = mobileValues(bits, profile, jump).copy(autoLoot = bits and (1L shl 62) != 0L)
     if (profile != 4) return base
     val stick = decodeControl(7, pixel)
     val settings = decodeControl(9, pixel)

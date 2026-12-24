@@ -521,6 +521,7 @@ local function makeCell(i)
   cell:Hide()
 end
 makeCell(13)
+makeCell(62)
 makeCell(64)
 for i = 24, 47 do makeCell(i) end
 -- Each pair of rows carries x, y, diameter, presence and even parity.
@@ -537,21 +538,22 @@ local function writeControl(first, control)
   return control
 end
 local lastStick, lastJump, lastSettings
-local lastX, lastY, lastSize, lastEdit
+local lastX, lastY, lastSize, lastEdit, lastAutoLoot
 hud:SetScript("OnUpdate", function()
   if RealmDeckJump ~= lastJump then lastJump = writeControl(65, RealmDeckJump) end
   if RealmDeckStick ~= lastStick then lastStick = writeControl(91, RealmDeckStick) end
   if RealmDeckSettings ~= lastSettings then lastSettings = writeControl(117, RealmDeckSettings) end
-  if lastEdit ~= RealmDeckTouchEditing or lastX ~= RealmDeckWheelX or lastY ~= RealmDeckWheelY or lastSize ~= RealmDeckWheelPercent then
-    lastX, lastY, lastSize, lastEdit = RealmDeckWheelX, RealmDeckWheelY, RealmDeckWheelPercent, RealmDeckTouchEditing
-    local parity = lastEdit and 1 or 0
+  if lastEdit ~= RealmDeckTouchEditing or lastX ~= RealmDeckWheelX or lastY ~= RealmDeckWheelY or lastSize ~= RealmDeckWheelPercent or lastAutoLoot ~= RealmDeckTouchLayout.autoLoot then
+    lastX, lastY, lastSize, lastEdit, lastAutoLoot = RealmDeckWheelX, RealmDeckWheelY, RealmDeckWheelPercent, RealmDeckTouchEditing, RealmDeckTouchLayout.autoLoot
+    if lastAutoLoot then cells[62]:Show() else cells[62]:Hide() end
+    local parity = (lastEdit and 1 or 0) + (lastAutoLoot and 1 or 0)
     if lastEdit then cells[13]:Show() else cells[13]:Hide() end
     local value = floor((lastX or 1320) * 255 / 1440 + 0.5) + 256 * floor((lastY or 414) * 255 / 664 + 0.5) + 65536 * (lastSize or 100)
     for i = 24, 47 do
       if mod(value, 2) == 1 then cells[i]:Show(); parity = 1 - parity else cells[i]:Hide() end
       value = floor(value / 2)
     end
-    if parity == 1 then cells[64]:Show() else cells[64]:Hide() end
+    if mod(parity, 2) == 1 then cells[64]:Show() else cells[64]:Hide() end
   end
   if SpellBookFrame and SpellBookFrame:IsVisible() then panel:Show() else panel:Hide() end
 end)
