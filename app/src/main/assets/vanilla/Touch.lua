@@ -43,6 +43,11 @@ local baseComponents = {
 }
 local controlState = {}
 componentState, originalComponentState, editZones = {}, {}, {}
+local function componentFrame(kind)
+	if kind == "castbar" then return CastingBarFrame end
+	if kind == "chat" then return ChatFrame1 end
+	return MinimapCluster
+end
 local function componentBoundsForFrame(frame)
 	if not frame then return end
 	local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
@@ -535,7 +540,7 @@ local function updateEditPercent()
 	local percent
 	if selectedKind and selectedKind ~= "wheel" and controlState[selectedKind] then
 		percent = math.floor(controlState[selectedKind][3] / baseControls[selectedKind][3] * 100 + 0.5)
-	elseif selectedKind == "chat" or selectedKind == "minimap" then
+	elseif componentState[selectedKind] then
 		percent = math.floor(componentState[selectedKind][3] * 100 + 0.5)
 	else
 		percent = math.floor(wheelScale / baseWheelScale * 100 + 0.5)
@@ -590,7 +595,7 @@ selectForEdit = function(kind)
 		local state = controlState[kind]
 		placeSelection(state[1], state[2], state[3], state[3])
 	elseif componentState[kind] then
-		local frame = kind == "chat" and ChatFrame1 or MinimapCluster
+		local frame = componentFrame(kind)
 		local x, y, width, height = componentBoundsForFrame(frame)
 		if x then placeSelection(x, y, width, height) end
 	end
@@ -624,12 +629,16 @@ local function finishSelectedDrag()
 	dragKind = nil
 end
 local function applyComponent(kind, x, y, scale)
-	local frame = kind == "chat" and ChatFrame1 or MinimapCluster
+	local frame = componentFrame(kind)
 	local original = originalComponentState[kind]
 	if not frame or not original then return end
 	componentState[kind] = { x, y, scale }
 	-- Keep Vanilla's dock manager from restoring the bottom-left anchor.
 	if kind == "chat" then frame:SetUserPlaced(true) end
+	if kind == "castbar" and UIPARENT_MANAGED_FRAME_POSITIONS then
+		original.managed = original.managed or UIPARENT_MANAGED_FRAME_POSITIONS.CastingBarFrame
+		UIPARENT_MANAGED_FRAME_POSITIONS.CastingBarFrame = nil
+	end
 	frame:SetScale(original.scale * scale)
 	frame:ClearAllPoints()
 	local scaleRatio = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
@@ -644,9 +653,12 @@ local function restoreComponent(kind)
 		applyComponent(kind, defaults[1], defaults[2], defaults[3])
 		return
 	end
-	local frame = kind == "chat" and ChatFrame1 or MinimapCluster
+	local frame = componentFrame(kind)
 	local original = originalComponentState[kind]
 	if not frame or not original then return end
+	if kind == "castbar" and original.managed then
+		UIPARENT_MANAGED_FRAME_POSITIONS.CastingBarFrame = original.managed
+	end
 	frame:ClearAllPoints()
 	local index
 	for index = 1, table.getn(original.points) do
@@ -668,12 +680,12 @@ local function componentBounds(kind)
 		local state = controlState[kind]
 		return state[1], state[2], state[3], state[3]
 	elseif componentState[kind] then
-		local frame = kind == "chat" and ChatFrame1 or MinimapCluster
+		local frame = componentFrame(kind)
 		return componentBoundsForFrame(frame)
 	end
 end
-local zoneKinds = { "wheel", "stick", "jump", "settings", "chat", "minimap" }
-local zoneNames = { wheel = "WHEEL", stick = "JOYSTICK", jump = "JUMP", settings = "SETTINGS", chat = "CHAT", minimap = "MINIMAP" }
+local zoneKinds = { "wheel", "stick", "jump", "settings", "chat", "minimap", "castbar" }
+local zoneNames = { wheel = "WHEEL", stick = "JOYSTICK", jump = "JUMP", settings = "SETTINGS", chat = "CHAT", minimap = "MINIMAP", castbar = "CAST BAR" }
 local function setZoneColor(zone, kind)
 	if kind == selectedKind then zone.fill:SetTexture(0.08, 1, 0.18, 0.30); zone.label:SetTextColor(0.75, 1, 0.75)
 	else zone.fill:SetTexture(0.1, 0.55, 1, 0.20); zone.label:SetTextColor(0.8, 0.9, 1) end
@@ -697,6 +709,7 @@ for zoneIndex = 1, table.getn(zoneKinds) do
 	local kind = zoneKinds[zoneIndex]
 	local zone = CreateFrame("Button", nil, UIParent)
 	zone:SetFrameStrata("DIALOG"); zone:EnableMouse(true); zone:RegisterForClicks("LeftButtonUp"); zone:RegisterForDrag("LeftButton")
+	if kind == "castbar" then zone:SetFrameLevel(editZones.chat:GetFrameLevel() + 1) end
 	zone.fill = zone:CreateTexture(nil, "BACKGROUND"); zone.fill:SetAllPoints(zone)
 	zone.label = zone:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); zone.label:SetPoint("CENTER", zone, "CENTER", 0, 0); zone.label:SetText(zoneNames[kind])
 	zone:SetScript("OnMouseDown", function() selectForEdit(kind) end)
@@ -871,6 +884,7 @@ updates:SetScript("OnEvent", function()
 		end
 		pendingChatLayout = true
 		captureComponent("minimap", MinimapCluster)
+		captureComponent("castbar", CastingBarFrame)
 		local componentKind, savedComponent
 		for componentKind in pairs(originalComponentState) do
 			savedComponent = RealmDeckTouchLayout[componentKind]
