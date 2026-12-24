@@ -268,6 +268,7 @@ internal suspend fun prepareVanillaLaunch(
     val gameRoot = File(gamePath).absoluteFile
     val executable = File(gameRoot, "WoW.exe")
     check(executable.isFile) { "OctoWoW client not found at ${executable.absolutePath}" }
+    installClassicApi(gameRoot, onStatus)
     installVanillaD3d9(context, gameRoot)
     val gpu = WowGraphicsProfile.detect(com.winlator.core.GPUInformation.getRenderer(context), false).copy(
         driver = driver,
@@ -291,7 +292,7 @@ internal suspend fun prepareVanillaLaunch(
         put("id", VANILLA_CONTAINER_ID)
         put("name", "RealmDeck Vanilla")
         put("screenSize", effectiveScreenSize)
-        put("envVars", "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=mailbox WINEDLLOVERRIDES=d3d9=n,b DXVK_HUD=fps " +
+        put("envVars", "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=mailbox WINEDLLOVERRIDES=d3d9,winmm=n,b DXVK_HUD=fps " +
             "MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB MESA_SHADER_CACHE_DIR=${mesaCache.path} " +
             "DXVK_SHADER_CACHE=1 DXVK_SHADER_CACHE_PATH=G:/${dxvkCache.name}")
         put("graphicsDriver", "wrapper-gamenative")
@@ -407,7 +408,39 @@ private fun installRealmDeckVanillaAddon(context: Context, gameRoot: File, heigh
     copyAssetTree(context, "vanilla/Touch.lua", File(addon, "Touch.lua"))
     File(addon, "RealmDeckVanilla.toc").writeText("## Title: RealmDeck Vanilla\n## Interface: 11200\n## SavedVariablesPerCharacter: RealmDeckTouchLayout\nRealmDeckVanilla.lua\nRound.lua\nTouch.lua\n")
     File(addon, "RealmDeckVanilla.lua").writeText(
-        """-- MobileContext: signature D3, enabled, interact, Vanilla layout profile 4, even parity.
+        """-- Turtle Smallfolk uses a plain quote search in applyChar. Scan bytes instead,
+-- only during decoding, and leave escaped quotes and validation to the parser.
+if type(Smallfolk) == "table" and type(Smallfolk.loads) == "function" and type(applyChar) == "function" then
+  local loads = Smallfolk.loads
+  Smallfolk.loads = function(msg, limit)
+    local find = string.find
+    string.find = function(text, pattern, start, plain)
+      if text == msg and pattern == '"' and plain and start and start > 0 then
+        for i = start, string.len(text) do
+          if string.byte(text, i) == 34 then return i, i end
+        end
+        error("Unterminated Smallfolk string at byte " .. start)
+      end
+      return find(text, pattern, start, plain)
+    end
+    local ok, value = pcall(loads, msg, limit)
+    string.find = find
+    if not ok then error(value, 0) end
+    return value
+  end
+end
+
+-- The server sends OctoRadio blocks even to clients without the radio addon.
+-- Register last: AIO rejects duplicates and keeps the existing handler.
+if type(AIO) == "table" and type(AIO.RegisterEvent) == "function" then
+  local radio = CreateFrame("Frame")
+  radio:RegisterEvent("PLAYER_LOGIN")
+  radio:SetScript("OnEvent", function()
+    pcall(AIO.RegisterEvent, "OctoRadio", function() end)
+  end)
+end
+
+-- MobileContext: signature D3, enabled, interact, Vanilla layout profile 4, even parity.
 local hud = CreateFrame("Frame", nil, UIParent)
 hud:SetFrameStrata("TOOLTIP")
 hud:Hide()

@@ -248,7 +248,7 @@ internal fun VanillaAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                 val priorFolders = existing?.folders.orEmpty()
                 val before = addons.map { it.id }.toSet()
                 try {
-                    withContext(Dispatchers.IO) { ForeverAddons.Store(root).installLocal(temp) }
+                    withContext(Dispatchers.IO) { ForeverAddons.Store(root).installCatalog(temp, entry.name) }
                 } catch (failure: Exception) {
                     if (backup != null && existing != null) {
                         try {
