@@ -23,6 +23,7 @@ import com.winlator.xenvironment.ImageFsInstaller
 import org.json.JSONObject
 import timber.log.Timber
 import java.io.File
+import java.util.zip.ZipOutputStream
 
 internal const val WOW_CONTAINER_ID = "wow_forever"
 internal const val VANILLA_CONTAINER_ID = "realmdeck_vanilla_112"
@@ -268,6 +269,7 @@ internal suspend fun prepareVanillaLaunch(
     val gameRoot = File(gamePath).absoluteFile
     val executable = File(gameRoot, "WoW.exe")
     check(executable.isFile) { "OctoWoW client not found at ${executable.absolutePath}" }
+    installBundledQuestie(context, gameRoot)
     installClassicApi(gameRoot, onStatus)
     installVanillaD3d9(context, gameRoot)
     val gpu = WowGraphicsProfile.detect(com.winlator.core.GPUInformation.getRenderer(context), false).copy(
@@ -329,6 +331,44 @@ internal suspend fun prepareVanillaLaunch(
         if (vanillaPrefs.contains("camera_zoom")) vanillaPrefs.getFloat("camera_zoom", 1f) else null,
     )
     return VANILLA_CONTAINER_ID
+}
+
+internal fun installBundledQuestie(context: Context, gameRoot: File) {
+    val store = ForeverAddons.Store(gameRoot)
+    if (store.hasPendingTransaction()) store.recover()
+    for (addon in store.list()) {
+        val folder = addon.folders.firstOrNull { it.equals("Questie-Octo", ignoreCase = true) } ?: continue
+        val base = if (addon.enabled) "AddOns" else ".forever-addons/disabled"
+        val arrow = File(gameRoot, "Interface/$base/$folder/Map/Arrow.lua")
+        if (arrow.isFile) {
+            val source = arrow.readText()
+            val anchor = "frame:SetPoint(\"CENTER\",UIParent,\"CENTER\",0,"
+            val updated = source.replace("${anchor}-100)", "${anchor}135)")
+                .replace("${anchor}-80)", "${anchor}135)")
+            if (updated != source) arrow.writeText(updated)
+        }
+        return
+    }
+
+    val archive = File.createTempFile("questie-octo-", ".zip", context.cacheDir)
+    try {
+        ZipOutputStream(archive.outputStream().buffered()).use { zip ->
+            fun addTree(assetPath: String, archivePath: String) {
+                val entries = context.assets.list(assetPath).orEmpty()
+                if (entries.isEmpty()) {
+                    zip.putNextEntry(java.util.zip.ZipEntry(archivePath))
+                    context.assets.open(assetPath).use { it.copyTo(zip) }
+                    zip.closeEntry()
+                } else {
+                    entries.forEach { entry -> addTree("$assetPath/$entry", "$archivePath/$entry") }
+                }
+            }
+            addTree("vanilla/addons/Questie-Octo", "Questie-Octo")
+        }
+        store.installLocal(archive)
+    } finally {
+        archive.delete()
+    }
 }
 
 internal val isVanillaPixel10a: Boolean get() = android.os.Build.MODEL == "Pixel 10a"

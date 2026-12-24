@@ -51,6 +51,7 @@ import app.gamenative.ui.component.ControllerNavigationLegend
 import app.gamenative.ui.component.focusHighlight
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
+import app.gamenative.ui.screen.wow.installBundledQuestie
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -183,15 +184,23 @@ internal fun VanillaAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
             busy = true
             error = null
             try {
-                val loaded = withContext(Dispatchers.IO) { fetchVanillaCatalog() }
-                catalog = loaded
+                addons = withContext(Dispatchers.IO) {
+                    installBundledQuestie(context, root)
+                    ForeverAddons.Store(root).list()
+                }.filterNot { it.folders.any { folder -> folder.equals("RealmDeckVanilla", ignoreCase = true) } }
                 sources = loadSources()
-                addons = withContext(Dispatchers.IO) { ForeverAddons.Store(root).list() }
-                    .filterNot { it.folders.any { folder -> folder.equals("RealmDeckVanilla", ignoreCase = true) } }
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
                 error = failure.message ?: "Couldn't load addons."
+                busy = false
+                return@launch
             } finally { busy = false }
+            try {
+                catalog = withContext(Dispatchers.IO) { fetchVanillaCatalog() }
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                error = failure.message ?: "Couldn't load addon catalog."
+            }
         }
     }
 
