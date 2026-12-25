@@ -450,7 +450,13 @@ private fun installRealmDeckVanillaAddon(context: Context, gameRoot: File, heigh
     copyAssetTree(context, "vanilla/RoundCircle.tga", File(addon, "RoundCircle.tga"))
     copyAssetTree(context, "vanilla/RoundRing.tga", File(addon, "RoundRing.tga"))
     copyAssetTree(context, "vanilla/Touch.lua", File(addon, "Touch.lua"))
-    File(addon, "RealmDeckVanilla.toc").writeText("## Title: RealmDeck Vanilla\n## Interface: 11200\n## SavedVariablesPerCharacter: RealmDeckTouchLayout\nRealmDeckVanilla.lua\nRound.lua\nTouch.lua\n")
+    context.assets.open("assistant/AssistantChatWorldVanilla.lua").use { input ->
+        File(addon, "AssistantChatWorldVanilla.lua").outputStream().use(input::copyTo)
+    }
+    context.assets.open("assistant/AssistantChatWorldBindings.xml").use { input ->
+        File(addon, "Bindings.xml").outputStream().use(input::copyTo)
+    }
+    File(addon, "RealmDeckVanilla.toc").writeText("## Title: RealmDeck Vanilla\n## Interface: 11200\n## SavedVariablesPerCharacter: RealmDeckTouchLayout\nRealmDeckVanilla.lua\nRound.lua\nTouch.lua\nAssistantChatWorldVanilla.lua\nBindings.xml\n")
     File(addon, "RealmDeckVanilla.lua").writeText(
         """-- Turtle Smallfolk uses a plain quote search in applyChar. Scan bytes instead,
 -- only during decoding, and leave escaped quotes and validation to the parser.

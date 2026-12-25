@@ -74,6 +74,8 @@ import app.gamenative.utils.StorageUtils
 import java.io.File
 import app.gamenative.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -114,6 +116,13 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
     var availableUpdate by remember { mutableStateOf<AppUpdater.Release?>(null) }
     var checkingUpdate by remember { mutableStateOf(true) }
     var showUpdate by remember { mutableStateOf(false) }
+    var onlinePlayers by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            onlinePlayers = OctoWowStatus.fetchPlayers()
+            delay(60_000)
+        }
+    }
     LaunchedEffect(Unit) {
         availableUpdate = AppUpdater.checkResult(vanilla = true).release
         checkingUpdate = false
@@ -123,6 +132,9 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
     var quality by remember { mutableStateOf(settings.getString("graphics_quality", "client")) }
     var camera by remember { mutableStateOf(settings.getFloat("camera_zoom", 15f)) }
     var customCamera by remember { mutableStateOf(settings.contains("camera_zoom")) }
+    var cameraSensitivity by remember {
+        mutableIntStateOf(settings.getInt(CAMERA_SENSITIVITY_PERCENT, DEFAULT_CAMERA_SENSITIVITY_PERCENT).coerceIn(25, 200))
+    }
     var chat by remember { mutableStateOf(settings.getBoolean("chat_enabled", true)) }
     var overlay by remember { mutableStateOf(settings.getString("overlay_access", "gesture")) }
     var maliDriver by remember {
@@ -132,9 +144,6 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
     var resolution by remember {
         val saved = context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE).getString("resolution", null)
         mutableStateOf(VanillaRenderResolution.entries.firstOrNull { it.name == saved } ?: VanillaRenderResolution.HD)
-    var cameraSensitivity by remember {
-        mutableIntStateOf(settings.getInt(CAMERA_SENSITIVITY_PERCENT, DEFAULT_CAMERA_SENSITIVITY_PERCENT).coerceIn(25, 200))
-    }
     }
     var renderScalePercent by remember {
         mutableIntStateOf(context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE).getInt(RENDER_SCALE_PERCENT, DEFAULT_RENDER_SCALE_PERCENT).coerceIn(33, 200))
@@ -244,7 +253,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                     Row(Modifier.fillMaxWidth().height(36.dp).border(1.dp, gold, RoundedCornerShape(4.dp)).background(panel).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("●", color = Color(0xFF85D54A), fontSize = 12.sp)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (launching) status.ifEmpty { "Preparing OctoWoW…" } else "OctoWoW · Vanilla", Modifier.weight(1f), color = Color(0xFFE4D5B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (launching) status.ifEmpty { "Preparing OctoWoW…" } else "OctoWoW · Vanilla · ${onlinePlayers?.let { "$it online" } ?: "—"}", Modifier.weight(1f), color = Color(0xFFE4D5B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth().height(36.dp).border(1.dp, gold, RoundedCornerShape(5.dp)).background(panel).clickable {
@@ -370,6 +379,10 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                     customCamera = true
                     settings.edit().putFloat("camera_zoom", camera).apply()
                 })
+                WowCameraSensitivityControl(cameraSensitivity, !launching) { percent ->
+                    cameraSensitivity = percent
+                    settings.edit().putInt(CAMERA_SENSITIVITY_PERCENT, percent).apply()
+                }
                 Text("Changes apply when the game starts.", fontSize = 11.sp)
             },
             appSettings = {
@@ -379,10 +392,6 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                 OutlinedButton(onClick = {
                     val saved = BattleNetSignIn.loadVanilla(context)
                     account = saved?.account.orEmpty()
-                WowCameraSensitivityControl(cameraSensitivity, !launching) { percent ->
-                    cameraSensitivity = percent
-                    settings.edit().putInt(CAMERA_SENSITIVITY_PERCENT, percent).apply()
-                }
                     password = saved?.password.orEmpty()
                     showAutoLogin = true
                 }) { Text(if (hasAutoLogin) "Configure auto login" else "Add auto login") }
