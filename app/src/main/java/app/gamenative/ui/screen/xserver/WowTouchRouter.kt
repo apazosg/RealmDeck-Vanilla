@@ -36,6 +36,9 @@ internal class WowTouchRouter {
         var dragged: Boolean = false,
         var rightPressed: Boolean = false,
         var leftPressed: Boolean = false,
+        var cameraActive: Boolean = false,
+        var cameraResidualX: Float = 0f,
+        var cameraResidualY: Float = 0f,
         val keys: Set<XKeycode> = emptySet(),
     )
 
@@ -44,6 +47,9 @@ internal class WowTouchRouter {
     private var lastTap = Offset.Zero
     private val keyUsers = mutableMapOf<XKeycode, Int>()
     internal val stickKnobOffset = mutableStateOf(Offset.Zero)
+    internal val stickOriginOffset = mutableStateOf(Offset.Zero)
+    internal val stickActive = mutableStateOf(false)
+    private var cameraPointerId: Int? = null
 
     fun onTouchEvent(
         event: MotionEvent,
@@ -51,6 +57,7 @@ internal class WowTouchRouter {
         context: MobileContext,
         width: Float,
         height: Float,
+        cameraSensitivityPercent: Int = 100,
     ): Boolean {
         val index = event.actionIndex
         when (event.actionMasked) {
@@ -75,8 +82,11 @@ internal class WowTouchRouter {
                 val stickX = viewport.left + context.stickX * viewport.width
                 val stickY = viewport.top + context.stickY * viewport.height
                 val radius = context.stickSize * viewport.height / 2f
-                val inStick = !editing && radius > 0f &&
-                    hypot(x - stickX, y - stickY) <= radius
+                val inStick = !editing && !stickActive.value && !inWheel && radius > 0f &&
+                    (hypot(x - stickX, y - stickY) <= radius ||
+                        (x >= viewport.left && x <= viewport.left + viewport.width &&
+                            y >= viewport.top && y <= viewport.top + viewport.height &&
+                            x < viewport.left + viewport.width * 0.46f && y > viewport.top + viewport.height * 0.48f))
                 val owner = when {
                     editing -> Owner.PANEL
                     inPanel || inBag -> Owner.PANEL
@@ -93,7 +103,12 @@ internal class WowTouchRouter {
                     keys = if (owner == Owner.JUMP) setOf(XKeycode.KEY_SPACE) else emptySet(),
                 )
                 fingers[id] = finger
-                if (owner == Owner.STICK) updateStick(finger, xServer, x, y, width, height, context)
+                if (owner == Owner.STICK) {
+                    stickActive.value = true
+                    stickOriginOffset.value = Offset(x - stickX, y - stickY)
+                    stickKnobOffset.value = Offset.Zero
+                    updateStick(finger, xServer, x, y, width, height, context)
+                }
                 if (owner == Owner.JUMP) pressKeys(finger.keys, xServer)
                 if (owner == Owner.PANEL) {
                     movePointer(xServer, x, y, width, height)
@@ -129,20 +144,26 @@ internal class WowTouchRouter {
                             if (!finger.dragged && distance(finger, x, y) > 8f) {
                                 lastTapTime = -1L
                                 finger.dragged = true
-                                if (context.rightClickInteract && event.eventTime - finger.downTime >= 250L) {
-                                    xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
-                                    finger.leftPressed = true
-                                } else {
+                                if (cameraPointerId == null) cameraPointerId = id
+                                finger.cameraActive = cameraPointerId == id
+                                if (finger.cameraActive) {
+                                    finger.lastX = x
+                                    finger.lastY = y
                                     xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT)
                                     finger.rightPressed = true
                                 }
                             }
-                            if (finger.leftPressed) {
-                                movePointer(xServer, x, y, width, height)
-                            } else if (finger.rightPressed) {
+                            if (finger.cameraActive && finger.rightPressed) {
                                 val viewport = viewport(xServer, width, height)
-                                val dx = ((x - finger.lastX) * xServer.screenInfo.width / viewport.width).toInt()
-                                val dy = ((y - finger.lastY) * xServer.screenInfo.height / viewport.height).toInt()
+                                val sensitivity = cameraSensitivityPercent.coerceIn(25, 200) / 100f
+                                val rawDx = (x - finger.lastX) * xServer.screenInfo.width / viewport.width * sensitivity
+                                val rawDy = (y - finger.lastY) * xServer.screenInfo.height / viewport.height * 0.8f * sensitivity
+                                finger.cameraResidualX += rawDx
+                                finger.cameraResidualY += rawDy
+                                val dx = if (kotlin.math.abs(finger.cameraResidualX) < 2f) 0 else finger.cameraResidualX.toInt()
+                                val dy = if (kotlin.math.abs(finger.cameraResidualY) < 2f) 0 else finger.cameraResidualY.toInt()
+                                finger.cameraResidualX -= dx
+                                finger.cameraResidualY -= dy
                                 xServer.injectPointerMoveDelta(dx, dy)
                             }
                         }
@@ -160,6 +181,8 @@ internal class WowTouchRouter {
                     Owner.STICK -> {
                         releaseKeys(finger.keys, xServer)
                         stickKnobOffset.value = Offset.Zero
+                        stickOriginOffset.value = Offset.Zero
+                        stickActive.value = false
                     }
                     Owner.JUMP -> releaseKeys(finger.keys, xServer)
                     Owner.PANEL -> {
@@ -197,6 +220,25 @@ internal class WowTouchRouter {
                                 xServer.injectPointerButtonRelease(button)
                             }
                         }
+                        if (cameraPointerId == event.getPointerId(index)) {
+                            cameraPointerId = null
+                            val nextCamera = fingers.entries.firstOrNull {
+                                it.value.owner == Owner.WORLD && it.value.dragged
+                            }
+                            if (nextCamera != null) {
+                                val pointerIndex = (0 until event.pointerCount).firstOrNull {
+                                    event.getPointerId(it) == nextCamera.key
+                                }
+                                if (pointerIndex != null) {
+                                    nextCamera.value.lastX = event.getX(pointerIndex)
+                                    nextCamera.value.lastY = event.getY(pointerIndex)
+                                    nextCamera.value.cameraActive = true
+                                    nextCamera.value.rightPressed = true
+                                    cameraPointerId = nextCamera.key
+                                    xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT)
+                                }
+                            }
+                        }
                     }
                 }
                 return true
@@ -219,6 +261,9 @@ internal class WowTouchRouter {
         }
         fingers.clear()
         stickKnobOffset.value = Offset.Zero
+        stickOriginOffset.value = Offset.Zero
+        stickActive.value = false
+        cameraPointerId = null
     }
 
     private fun updateStick(
@@ -233,19 +278,23 @@ internal class WowTouchRouter {
         val viewport = viewport(xServer, width, height)
         val stickSize = context.stickSize
         val radius = (stickSize * viewport.height / 2f).coerceAtLeast(1f)
-        val offsetX = x - (viewport.left + context.stickX * viewport.width)
-        val offsetY = y - (viewport.top + context.stickY * viewport.height)
+        val offsetX = x - finger.downX
+        val offsetY = y - finger.downY
         val distance = hypot(offsetX, offsetY)
         val visualRadius = (radius - radius * 0.4f).coerceAtLeast(0f)
         val visualScale = if (distance > visualRadius && distance > 0f) visualRadius / distance else 1f
         stickKnobOffset.value = Offset(offsetX * visualScale, offsetY * visualScale)
-        val dx = (offsetX / radius).coerceIn(-1f, 1f)
-        val dy = (offsetY / radius).coerceIn(-1f, 1f)
+        val axisScale = maxOf(radius, distance)
+        val dx = offsetX / axisScale
+        val dy = offsetY / axisScale
+        fun axisKey(value: Float, negative: XKeycode, positive: XKeycode, existing: Set<XKeycode>): XKeycode? = when {
+            value < if (negative in existing) -0.25f else -0.35f -> negative
+            value > if (positive in existing) 0.25f else 0.35f -> positive
+            else -> null
+        }
         val next = buildSet {
-            if (dy < -0.35f) add(XKeycode.KEY_W)
-            if (dy > 0.35f) add(XKeycode.KEY_S)
-            if (dx < -0.35f) add(XKeycode.KEY_A)
-            if (dx > 0.35f) add(XKeycode.KEY_D)
+            axisKey(dy, XKeycode.KEY_W, XKeycode.KEY_S, finger.keys)?.let(::add)
+            axisKey(dx, XKeycode.KEY_Q, XKeycode.KEY_E, finger.keys)?.let(::add)
         }
         releaseKeys(finger.keys - next, xServer)
         pressKeys(next - finger.keys, xServer)

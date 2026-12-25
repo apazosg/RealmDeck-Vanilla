@@ -1,4 +1,5 @@
 <resources>
+    <string name="wow_camera_sensitivity">Camera sensitivity: %1$d%%</string>
     <string name="cf_launcher_camera_distance">Starting camera distance</string>
     <string name="cf_launcher_camera_nearer">Closer</string>
     <string name="cf_launcher_camera_farther">Farther</string>

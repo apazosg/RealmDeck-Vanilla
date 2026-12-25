@@ -34,6 +34,8 @@ private const val DXVK_VERSION = "3.2-upstream-arm64-1011dd9"
 internal const val DEFAULT_CAMERA_ZOOM = 0.5f
 internal val CAMERA_ZOOM_RANGE = 0.25f..3.34f
 internal const val DEFAULT_RENDER_SCALE_PERCENT = 100
+internal const val CAMERA_SENSITIVITY_PERCENT = "camera_sensitivity_percent"
+internal const val DEFAULT_CAMERA_SENSITIVITY_PERCENT = 100
 
 private fun graphicsDriverConfig(gpu: WowGraphicsProfile, maliOptions: String = WowGraphicsProfile.MALI_GRAPHICS_OPTIONS): String =
     if (gpu.mali) "version=${gpu.driver},adrenotoolsTurnip=1,$maliOptions,quality=high"

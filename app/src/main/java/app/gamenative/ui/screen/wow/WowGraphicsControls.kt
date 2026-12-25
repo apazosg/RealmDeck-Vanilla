@@ -56,6 +56,25 @@ internal fun WowRenderScaleControl(
 }
 
 @Composable
+internal fun WowCameraSensitivityControl(
+    percent: Int,
+    enabled: Boolean,
+    onChange: (Int) -> Unit,
+) {
+    val label = stringResource(R.string.wow_camera_sensitivity, percent)
+    Text(label, color = Color(0xFFC69A48))
+    Slider(
+        value = percent.coerceIn(25, 200).toFloat(),
+        onValueChange = { onChange(it.roundToInt()) },
+        modifier = Modifier.focusHighlight(RoundedCornerShape(5.dp)).semantics { contentDescription = label },
+        valueRange = 25f..200f,
+        steps = 34,
+        enabled = enabled,
+        colors = SliderDefaults.colors(thumbColor = Color(0xFFC69A48), activeTrackColor = Color(0xFFC69A48), inactiveTrackColor = Color(0xFF8A5728)),
+    )
+}
+
+@Composable
 internal fun WowMaliDriverControl(
     selected: MaliDriverOption,
     enabled: Boolean,

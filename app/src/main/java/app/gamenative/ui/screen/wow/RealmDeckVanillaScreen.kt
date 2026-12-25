@@ -132,6 +132,9 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
     var resolution by remember {
         val saved = context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE).getString("resolution", null)
         mutableStateOf(VanillaRenderResolution.entries.firstOrNull { it.name == saved } ?: VanillaRenderResolution.HD)
+    var cameraSensitivity by remember {
+        mutableIntStateOf(settings.getInt(CAMERA_SENSITIVITY_PERCENT, DEFAULT_CAMERA_SENSITIVITY_PERCENT).coerceIn(25, 200))
+    }
     }
     var renderScalePercent by remember {
         mutableIntStateOf(context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE).getInt(RENDER_SCALE_PERCENT, DEFAULT_RENDER_SCALE_PERCENT).coerceIn(33, 200))
@@ -376,6 +379,10 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                 OutlinedButton(onClick = {
                     val saved = BattleNetSignIn.loadVanilla(context)
                     account = saved?.account.orEmpty()
+                WowCameraSensitivityControl(cameraSensitivity, !launching) { percent ->
+                    cameraSensitivity = percent
+                    settings.edit().putInt(CAMERA_SENSITIVITY_PERCENT, percent).apply()
+                }
                     password = saved?.password.orEmpty()
                     showAutoLogin = true
                 }) { Text(if (hasAutoLogin) "Configure auto login" else "Add auto login") }
