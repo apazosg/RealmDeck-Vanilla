@@ -487,9 +487,70 @@ local function updateAutoLootLabel()
 	end
 end
 
+-- Convert a completed hold to the item's native right click, leaving drag scripts alone.
+local function hookBagItem(button)
+	local down, click = button:GetScript("OnMouseDown"), button:GetScript("OnClick")
+	local pressedAt, item
+	button:SetScript("OnMouseDown", function()
+		pressedAt, item = nil, nil
+		local bag = button:GetParent():GetID()
+		if arg1 == "LeftButton" and bag >= 0 and bag <= NUM_BAG_FRAMES then
+			pressedAt, item = GetTime(), GetContainerItemLink(bag, button:GetID())
+		end
+		if down then down() end
+	end)
+	button:SetScript("OnClick", function()
+		local held = pressedAt and GetTime() - pressedAt >= 0.5
+		pressedAt = nil
+		if held and arg1 == "LeftButton" and item and item == GetContainerItemLink(button:GetParent():GetID(), button:GetID()) then
+			ContainerFrameItemButton_OnClick("RightButton")
+		elseif click then click() end
+	end)
+end
+for frame = 1, NUM_CONTAINER_FRAMES do
+	for slot = 1, MAX_CONTAINER_ITEMS do
+		local button = getglobal("ContainerFrame" .. frame .. "Item" .. slot)
+		if button then hookBagItem(button) end
+	end
+end
+
+local originalUpdateContainerFrameAnchors = updateContainerFrameAnchors
+if originalUpdateContainerFrameAnchors then
+	updateContainerFrameAnchors = function()
+		originalUpdateContainerFrameAnchors()
+		if BankFrame:IsVisible() then return end
+		local columns, columnWidths, rowHeights = 3, {}, { 0, 0 }
+		local bags, index = {}, 0
+		for _, name in ipairs(ContainerFrame1.bags) do
+			local bag = getglobal(name)
+			local bagID = bag:GetID()
+			if bagID >= 0 and bagID <= NUM_BAG_FRAMES then
+				index = index + 1
+				local column, row = mod(index - 1, columns) + 1, math.floor((index - 1) / columns) + 1
+				local width, height = bag:GetWidth(), bag:GetHeight()
+				bags[index] = { bag, column, row }
+				columnWidths[column] = math.max(columnWidths[column] or 0, width)
+				rowHeights[row] = math.max(rowHeights[row] or 0, height)
+			end
+		end
+		if index == 0 then return end
+		local scale = math.min(1.4, UIParent:GetHeight() / (rowHeights[1] + rowHeights[2] + 42), UIParent:GetWidth() / (columns * (CONTAINER_WIDTH + 14)))
+		local columnX, rowY = { 12 }, { 12, 24 + rowHeights[1] }
+		for column = 2, columns do
+			columnX[column] = columnX[column - 1] + (columnWidths[column - 1] or 0) + 12
+		end
+		for index = 1, table.getn(bags) do
+			local bag, column, row = bags[index][1], bags[index][2], bags[index][3]
+			bag:ClearAllPoints()
+			bag:SetScale(scale)
+			bag:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -columnX[column], -rowY[row])
+		end
+	end
+end
+
 local shortcuts = {
 	{ "Bags", "Interface\\Icons\\INV_Misc_Bag_08", function()
-		if ToggleBackpack then ToggleBackpack() elseif ToggleAllBags then ToggleAllBags() end
+		if ToggleAllBags then ToggleAllBags() else OpenAllBags() end
 	end },
 	{ "Character", "Interface\\Icons\\INV_Misc_Head_Human_01", function() if ToggleCharacter then ToggleCharacter("PaperDollFrame") end end },
 	{ "Spells", "Interface\\Icons\\INV_Misc_Book_09", function() if ToggleSpellBook then ToggleSpellBook(BOOKTYPE_SPELL) end end },

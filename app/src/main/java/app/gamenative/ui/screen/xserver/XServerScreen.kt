@@ -1786,6 +1786,7 @@ fun XServerScreen(
     val classicTouchActive = vanillaHud?.enabled == true
     val touchContext = if (vanillaHud?.enabled == true) MobileContext.classic.copy(
         panel = vanillaHud.panel, panelRight = vanillaHud.panelRight, editing = vanillaHud.editing,
+        bags = vanillaHud.bags, bagLeft = vanillaHud.opacity,
         wheelBounds = vanillaHud.wheelBounds, settingsBounds = vanillaHud.settingsBounds,
         stickX = vanillaHud.stickX, stickY = vanillaHud.stickY, stickSize = vanillaHud.stickSize,
         jumpX = vanillaHud.jumpX, jumpY = vanillaHud.jumpY, jumpSize = vanillaHud.jumpSize,

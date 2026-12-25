@@ -522,10 +522,11 @@ local function makeCell(i)
   cell:SetPoint("TOPLEFT", hud, "TOPLEFT", mod(i, 13) * 4 * px, -floor(i / 13) * 4 * px)
   cell:Hide()
 end
+makeCell(10)
 makeCell(13)
 makeCell(62)
 makeCell(64)
-for i = 24, 47 do makeCell(i) end
+for i = 24, 55 do makeCell(i) end
 -- Each pair of rows carries x, y, diameter, presence and even parity.
 for i = 65, 142 do makeCell(i) end
 local function writeControl(first, control)
@@ -540,18 +541,29 @@ local function writeControl(first, control)
   return control
 end
 local lastStick, lastJump, lastSettings
-local lastX, lastY, lastSize, lastEdit, lastAutoLoot
+local lastX, lastY, lastSize, lastEdit, lastAutoLoot, lastBagLeft
 hud:SetScript("OnUpdate", function()
+  -- Vanilla uses the spare opacity byte for the left edge of the right-hand bags.
+  local bagLeft = 255
+  for _, name in ipairs(ContainerFrame1.bags) do
+    local frame = getglobal(name)
+    if frame:IsVisible() and frame:GetLeft() then
+      bagLeft = math.min(bagLeft, floor(255 * frame:GetLeft() * frame:GetEffectiveScale() / (UIParent:GetWidth() * UIParent:GetEffectiveScale())))
+    end
+  end
   if RealmDeckJump ~= lastJump then lastJump = writeControl(65, RealmDeckJump) end
   if RealmDeckStick ~= lastStick then lastStick = writeControl(91, RealmDeckStick) end
   if RealmDeckSettings ~= lastSettings then lastSettings = writeControl(117, RealmDeckSettings) end
-  if lastEdit ~= RealmDeckTouchEditing or lastX ~= RealmDeckWheelX or lastY ~= RealmDeckWheelY or lastSize ~= RealmDeckWheelPercent or lastAutoLoot ~= RealmDeckTouchLayout.autoLoot then
+  if lastBagLeft ~= bagLeft or lastEdit ~= RealmDeckTouchEditing or lastX ~= RealmDeckWheelX or lastY ~= RealmDeckWheelY or lastSize ~= RealmDeckWheelPercent or lastAutoLoot ~= RealmDeckTouchLayout.autoLoot then
+    lastBagLeft = bagLeft
     lastX, lastY, lastSize, lastEdit, lastAutoLoot = RealmDeckWheelX, RealmDeckWheelY, RealmDeckWheelPercent, RealmDeckTouchEditing, RealmDeckTouchLayout.autoLoot
     if lastAutoLoot then cells[62]:Show() else cells[62]:Hide() end
     local parity = (lastEdit and 1 or 0) + (lastAutoLoot and 1 or 0)
+    if bagLeft < 255 then cells[10]:Show(); parity = parity + 1 else cells[10]:Hide() end
     if lastEdit then cells[13]:Show() else cells[13]:Hide() end
     local value = floor((lastX or 1320) * 255 / 1440 + 0.5) + 256 * floor((lastY or 414) * 255 / 664 + 0.5) + 65536 * (lastSize or 100)
-    for i = 24, 47 do
+    value = value + 16777216 * math.max(0, bagLeft)
+    for i = 24, 55 do
       if mod(value, 2) == 1 then cells[i]:Show(); parity = 1 - parity else cells[i]:Hide() end
       value = floor(value / 2)
     end

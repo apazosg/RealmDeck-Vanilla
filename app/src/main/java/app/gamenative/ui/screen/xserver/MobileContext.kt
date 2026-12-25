@@ -31,6 +31,7 @@ internal data class MobileContext(
     val opacity: Float, val profile: Int, val reload: Boolean,
     val jumpX: Float, val jumpY: Float, val jumpSize: Float,
     val rightClickInteract: Boolean = false,
+    val bagLeft: Float = 1f,
     val autoLoot: Boolean = false,
     val wheelBounds: androidx.compose.ui.geometry.Rect? = null,
     val settingsBounds: androidx.compose.ui.geometry.Rect? = null,
