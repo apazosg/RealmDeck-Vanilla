@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
@@ -71,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.gamenative.utils.StorageUtils
+import app.gamenative.utils.renderReleaseNotes
 import java.io.File
 import app.gamenative.R
 import kotlinx.coroutines.Dispatchers
@@ -305,7 +308,18 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
         AlertDialog(
             onDismissRequest = { showUpdate = false },
             title = { Text("RealmDeck Vanilla ${availableUpdate?.version} is available") },
-            text = { Column { VanillaUpdates(availableUpdate, false) { availableUpdate = it } } },
+            text = {
+                Column {
+                    availableUpdate?.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+                        Text(
+                            text = remember(notes) { renderReleaseNotes(notes) },
+                            modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
+                    VanillaUpdates(availableUpdate, false) { availableUpdate = it }
+                }
+            },
             confirmButton = { TextButton(onClick = { showUpdate = false }) { Text("Later") } },
         )
     }
