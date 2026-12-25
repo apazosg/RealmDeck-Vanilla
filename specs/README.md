@@ -21,10 +21,13 @@ El código y configuración son la fuente principal de lo implementado; una peti
 | [007](007-apk-update/spec.md) | Comprobación y descarga de APK mediante releases | `AppUpdater`, callbacks del launcher; release 0.0.4 y asset corregido verificados; instalación Android pendiente; `AppUpdaterTest` |
 | [008](008-ai-assistant/spec.md) | Chat de voz en WoW: agente con contexto social, búsquedas de jugadores, cuenta y saldo; sin lectura entrante | `wow/assistant`, `services/backend/src/assistant.ts`; compilación y sondas locales, validación en juego y despliegue pendientes |
 | [009](009-public-website/spec.md) | Web pública Realmdeck | Landing estática publicada en `realmdeck.fyi`, proyecto Vercel separado y HTTPS verificado |
+| [012](012-realmdeck-vanilla/spec.md) | RealmDeck Vanilla (OctoWoW / Vanilla 1.12): launcher, client download, touch addon, OctoWoW catalog and touch chat | `RealmDeckVanillaScreen`, `VanillaClientDownloader`, `VanillaAddonsScreen`, `VanillaChat`; no dedicated test suite |
 
 **[010 — Experiencia móvil nativa](010-mobile-experience/spec.md).** Fase 1 cerrada: controles, addon y dictado local en lugar del flujo de chat de 008. [Diseño](010-mobile-experience/design.md) · [Tareas](010-mobile-experience/tasks.md). Fase 2 en observación: TFG, menú lateral y telemetría energética. [Pendientes](../TODO.md).
 
 **[011 — ClassicAPI for Vanilla](011-classicapi/spec.md).** Direct WoW launch with ClassicAPI through Ultimate ASI Loader.
+
+**[012 — RealmDeck Vanilla](012-realmdeck-vanilla/spec.md).** Separate `app.realmdeck.vanilla` build for Vanilla 1.12 on OctoWoW: client download, launch preparation, touch addon/HUD, OctoWoW add-on catalog, touch chat, settings, updates and feedback. Baseline from static inspection.
 
 Las specs enlazan fuentes y pruebas concretas. El mapa transversal está en [arquitectura](../docs/architecture/overview.md), [datos](../docs/architecture/data-model.md), [integraciones](../docs/architecture/integrations.md) y [reglas observadas](../docs/domain/business-rules.md).
 

@@ -36,3 +36,5 @@
 | FR-08 · HUD | Editor visual de posición, tamaño y opacidad con perfiles de distribución. | AC-08: ajustar joystick y rueda, guardar dos perfiles, alternarlos y reiniciar. Cada distribución recupera sus valores en Android y WoW; cancelar una edición conserva la anterior. |
 
 **Compatibilidad a comprobar:** mantener entrada clásica y mando existentes. Registrar resultados por cliente, versión Android, GPU/driver y ruta de presentación. El juego sigue necesitando conexión a su servidor. «Local» se refiere al dictado y la selección, no a jugar sin red ni a transmitir audio entre personas.
+
+**RealmDeck Vanilla (012).** The separate `app.realmdeck.vanilla` build extends the mobile experience with the Vanilla touch addon (`Touch.lua`/`Round.lua`), OctoWoW add-on catalog, live-channel/nearby-whisper touch chat, floating strafe joystick with camera sensitivity, bag/long-press/AutoLoot routing, editable HUD components and the D3 profile-4 HUD frame. See [012](../012-realmdeck-vanilla/spec.md) for the implementation baseline and pending device validation.
