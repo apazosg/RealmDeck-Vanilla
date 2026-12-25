@@ -1,6 +1,7 @@
 package app.gamenative.ui.screen.wow
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,7 +30,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,55 +54,50 @@ import app.gamenative.ui.component.ControllerModalInput
 import app.gamenative.ui.component.focusHighlight
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
 import app.gamenative.ui.theme.WowError
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 private enum class FeedbackKind { BUG, SUGGESTION }
 
 @Composable
 internal fun FeedbackIssueDialog(context: Context, onDismiss: () -> Unit) {
-    val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val statusBars = WindowInsetsCompat.Type.statusBars()
     val immersive = ViewCompat.getRootWindowInsets(LocalView.current)?.isVisible(statusBars) == false
     var kind by remember { mutableStateOf<FeedbackKind?>(null) }
     var description by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
-    var created by remember { mutableStateOf<Pair<Int, String>?>(null) }
-    val ticket = created
     val style = WowForeverDialogStyle
 
     fun send() {
         val submittedKind = kind ?: return
-        sending = true
         error = false
-        val submittedDescription = description
-        val gameSession = Diagnostics.feedbackGameSessionId()
-        val payload = runCatching {
-            JSONObject().put("kind", if (submittedKind == FeedbackKind.BUG) "bug" else "suggestion")
-                .put("description", submittedDescription)
-                .put("installationId", Diagnostics.installationId(context))
-                .apply { gameSession?.let { put("sessionId", it) } }
-                .put("model", Build.MODEL).put("appVersion", BuildConfig.VERSION_NAME)
-        }.getOrNull()
-        scope.launch {
-            val result = payload?.let { withContext(Dispatchers.IO) { submitFeedback(it) } }
-            sending = false
-            if (result != null) created = result else error = true
+        val submittedDescription = description.trim()
+        val title = submittedDescription.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(120)
+            ?: "RealmDeck Vanilla feedback"
+        val body = buildString {
+            appendLine(submittedDescription)
+            appendLine()
+            appendLine("- **Type:** ${if (submittedKind == FeedbackKind.BUG) "Bug report" else "Feature suggestion"}")
+            appendLine("- **Installation ID:** ${Diagnostics.installationId(context)}")
+            Diagnostics.feedbackGameSessionId()?.let { appendLine("- **Session ID:** $it") }
+            appendLine("- **Device model:** ${Build.MODEL}")
+            appendLine("- **Realmdeck version:** ${BuildConfig.VERSION_NAME}")
         }
+        val url = Uri.parse("https://github.com/apazosg/RealmDeck-Vanilla/issues/new")
+            .buildUpon()
+            .appendQueryParameter("title", title)
+            .appendQueryParameter("body", body)
+            .build()
+        runCatching { uriHandler.openUri(url.toString()) }
+            .onSuccess { onDismiss() }
+            .onFailure { error = true }
     }
 
     Dialog(
-        onDismissRequest = { if (!sending) onDismiss() },
+        onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        ControllerModalInput { if (!sending) onDismiss() }
-        val editing = ticket == null && kind != null
+        ControllerModalInput { onDismiss() }
+        val editing = kind != null
         val wideForm = editing && LocalConfiguration.current.screenWidthDp >= 680
         val compact = wideForm && WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
@@ -138,7 +133,7 @@ internal fun FeedbackIssueDialog(context: Context, onDismiss: () -> Unit) {
             ) {
                 val heading: @Composable () -> Unit = {
                     Text(
-                        stringResource(if (ticket == null) R.string.feedback_title else R.string.feedback_created),
+                        stringResource(R.string.feedback_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = style.gold,
                     )
@@ -167,7 +162,6 @@ internal fun FeedbackIssueDialog(context: Context, onDismiss: () -> Unit) {
                         value = description,
                         onValueChange = { description = it.take(65000) },
                         modifier = modifier,
-                        readOnly = sending,
                         textStyle = descriptionStyle,
                         label = { Text(stringResource(R.string.feedback_description)) },
                         minLines = minLines,
@@ -183,28 +177,19 @@ internal fun FeedbackIssueDialog(context: Context, onDismiss: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(
                             onClick = onDismiss,
-                            enabled = !sending,
                             modifier = Modifier.focusHighlight(style.shape),
                             shape = style.shape,
                         ) {
-                            Text(stringResource(if (ticket == null) R.string.cancel else R.string.close))
+                            Text(stringResource(R.string.cancel))
                         }
-                        if (ticket != null) {
+                        if (editing) {
                             Button(
-                                onClick = { runCatching { uriHandler.openUri(ticket.second) } },
-                                modifier = Modifier.focusHighlight(style.shape),
-                                shape = style.shape,
-                            ) {
-                                Text(stringResource(R.string.feedback_issue_link, ticket.first))
-                            }
-                        } else if (editing) {
-                            Button(
-                                enabled = !sending && description.isNotBlank(),
+                                enabled = description.isNotBlank(),
                                 modifier = Modifier.focusHighlight(style.shape),
                                 shape = style.shape,
                                 onClick = ::send,
                             ) {
-                                Text(stringResource(if (sending) R.string.feedback_sending else R.string.feedback_send))
+                                Text(stringResource(R.string.feedback_send))
                             }
                         }
                     }
@@ -234,7 +219,7 @@ internal fun FeedbackIssueDialog(context: Context, onDismiss: () -> Unit) {
                                 descriptionField(Modifier.fillMaxWidth(), 2, 4)
                             }
                             errorNote()
-                        } else if (ticket == null) {
+                        } else {
                             kindPicker(Modifier.fillMaxWidth())
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -244,28 +229,5 @@ internal fun FeedbackIssueDialog(context: Context, onDismiss: () -> Unit) {
                 }
             }
         }
-    }
-}
-
-private fun submitFeedback(payload: JSONObject): Pair<Int, String>? {
-    var connection: HttpURLConnection? = null
-    return try {
-        val request = URL("https://wow-forever-mali-backend.vercel.app/api/feedback/issues").openConnection() as HttpURLConnection
-        connection = request
-        request.requestMethod = "POST"
-        request.connectTimeout = 15000
-        request.readTimeout = 20000
-        request.doOutput = true
-        request.setRequestProperty("Content-Type", "application/json")
-        request.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-        if (request.responseCode != 201) return null
-        val response = JSONObject(request.inputStream.bufferedReader().use { it.readText() })
-        val number = response.getInt("number")
-        val url = response.getString("url")
-        if (number <= 0 || url != "https://github.com/apazosg/RealmDeck-Vanilla/issues/$number") null else number to url
-    } catch (_: Exception) {
-        null
-    } finally {
-        connection?.disconnect()
     }
 }

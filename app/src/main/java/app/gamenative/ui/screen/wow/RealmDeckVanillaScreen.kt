@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +31,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import app.gamenative.BuildConfig
+import app.gamenative.ui.component.focusHighlight
 import app.gamenative.utils.AppUpdater
 import app.gamenative.ui.screen.wow.addons.VanillaAddonsScreen
 import kotlin.math.roundToInt
@@ -108,6 +110,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
     var showAutoLogin by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showAddons by remember { mutableStateOf(false) }
+    var showFeedback by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppUpdater.Release?>(null) }
     var checkingUpdate by remember { mutableStateOf(true) }
     var showUpdate by remember { mutableStateOf(false) }
@@ -276,10 +279,16 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
             }
         },
         footer = {
-                Text("RealmDeck Vanilla  |  OctoWoW", color = Color(0xFFE9DCC6), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("RealmDeck Vanilla  |  OctoWoW", Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TextButton(
+                    onClick = { showFeedback = true },
+                    modifier = Modifier.height(30.dp).focusHighlight(ButtonDefaults.textShape),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) { Text(stringResource(R.string.feedback_button), color = Color(0xFFF1E7D5), fontSize = 11.sp) }
         },
     )
     if (showAddons) VanillaAddonsScreen(gamePath) { showAddons = false }
+    if (showFeedback) FeedbackIssueDialog(context = context, onDismiss = { showFeedback = false })
     if (showUpdate && !busy && !showAddons && !showAutoLogin && !showSettings) {
         AlertDialog(
             onDismissRequest = { showUpdate = false },

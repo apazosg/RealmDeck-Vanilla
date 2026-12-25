@@ -21,7 +21,7 @@
     <string name="feedback_suggestion">Improvement</string>
     <string name="feedback_description">Description</string>
     <string name="feedback_public_note">Public GitHub ticket: includes your installation ID, most recent game session ID (if available), device model, app version and submission time (UTC).</string>
-    <string name="feedback_error">Could not create the ticket. Please try again.</string>
+    <string name="feedback_error">Could not open GitHub. Please try again.</string>
     <string name="feedback_sending">Sending…</string>
     <string name="feedback_send">Send</string>
     <string name="delete">Delete</string>

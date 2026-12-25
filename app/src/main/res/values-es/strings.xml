@@ -18,7 +18,7 @@
     <string name="feedback_suggestion">Mejora</string>
     <string name="feedback_description">Descripción</string>
     <string name="feedback_public_note">Ticket público en GitHub: incluye tu ID de instalación, el de la última sesión de juego (si existe), el modelo del dispositivo, la versión de la app y la fecha y hora de envío (UTC).</string>
-    <string name="feedback_error">No se pudo crear el ticket. Inténtalo de nuevo.</string>
+    <string name="feedback_error">No se pudo abrir GitHub. Inténtalo de nuevo.</string>
     <string name="feedback_sending">Enviando…</string>
     <string name="feedback_send">Enviar</string>
     <string name="assistant_chat_voice_title">Chat de voz local</string>
