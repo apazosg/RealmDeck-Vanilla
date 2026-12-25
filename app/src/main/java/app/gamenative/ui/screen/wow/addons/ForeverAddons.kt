@@ -110,8 +110,23 @@ internal object ForeverAddons {
 
         fun installCatalog(zip: File, name: String) = checked {
             folder(name)
-            installArchive(zip, null, {}, "$name-master", name, "$name.toc")
+            val archiveRoot = catalogArchiveRoot(zip, name)
+            if (archiveRoot == null) installArchive(zip, null, {})
+            else installArchive(zip, null, {}, archiveRoot, name, "$name.toc")
         }
+
+        private fun catalogArchiveRoot(zip: File, name: String): String? = try {
+            ZipFile(zip).use { archive ->
+                val entries = archive.entries().asSequence().map { it.name }.toList()
+                val roots = entries.mapNotNull { it.trimEnd('/').substringBefore('/').takeIf(String::isNotEmpty) }.distinct()
+                val root = roots.singleOrNull() ?: return@use null
+                val rootKey = key(root)
+                val nameKey = key(name)
+                if (rootKey != nameKey && !rootKey.startsWith("$nameKey-")) return@use null
+                if ("$root/$name.toc" !in entries) return@use null
+                root
+            }
+        } catch (_: Exception) { null }
 
         private fun installArchive(
             zip: File,

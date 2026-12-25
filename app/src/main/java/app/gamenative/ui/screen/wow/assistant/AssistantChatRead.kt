@@ -23,22 +23,25 @@ private const val CONTACT_TIMEOUT_MS = 30_000L
 
 internal class AssistantChatReadException : Exception()
 
-internal suspend fun assistantChatContacts(xServer: XServer): List<AssistantChatContact> =
-    collectAssistantChatContacts(xServer, "done") {
+internal suspend fun assistantChatDirectory(xServer: XServer): AssistantChatDirectory =
+    collectAssistantChatDirectory(xServer, "done") {
         AssistantGameInput.requestVisualContext(xServer)
         true
     }
 
+internal suspend fun assistantChatContacts(xServer: XServer): List<AssistantChatContact> =
+    assistantChatDirectory(xServer).contacts
+
 internal suspend fun assistantFindChatContacts(
     xServer: XServer,
     start: suspend () -> Boolean,
-): List<AssistantChatContact> = collectAssistantChatContacts(xServer, "who-done", start)
+): List<AssistantChatContact> = collectAssistantChatDirectory(xServer, "who-done", start).contacts
 
-private suspend fun collectAssistantChatContacts(
+private suspend fun collectAssistantChatDirectory(
     xServer: XServer,
     terminator: String,
     start: suspend () -> Boolean,
-): List<AssistantChatContact> {
+): AssistantChatDirectory {
     val initialSequence = readChat(xServer)?.first
     if (!start()) throw AssistantChatReadException()
     val deadline = android.os.SystemClock.elapsedRealtime() + CONTACT_TIMEOUT_MS
@@ -46,6 +49,7 @@ private suspend fun collectAssistantChatContacts(
     var inSnapshot = false
     var firstRead = true
     val contacts = mutableListOf<AssistantChatContact>()
+    val channels = linkedMapOf<Int, String>()
     val who = terminator == "who-done"
     val begin = if (who) "\u0001who-begin" else "\u0001begin"
     val allowedSources = if (who) setOf("who") else setOf("friend", "guild", "group", "nearby", "target", "recent")
@@ -59,13 +63,22 @@ private suspend fun collectAssistantChatContacts(
         if (message == begin) {
             inSnapshot = true
             contacts.clear()
+            channels.clear()
             continue
         }
         if (!inSnapshot || !message.startsWith('\u0001')) continue
         val lines = message.drop(1).split('\n')
-        if (lines.any { it == terminator }) return mergeAssistantChatContacts(contacts)
+        if (lines.any { it == terminator }) {
+            return AssistantChatDirectory(channels, mergeAssistantChatContacts(contacts))
+        }
         for (line in lines) {
-            val fields = line.split('\t')
+            val fields = line.split('\t', limit = 3)
+            if (!who && fields.size == 3 && fields[0] == "channel") {
+                val id = fields[1].toIntOrNull()
+                if (id == null || id !in 1..10 || fields[2].isBlank()) throw AssistantChatReadException()
+                channels[id] = fields[2]
+                continue
+            }
             if (fields.size != 3 || fields[0] !in allowedSources || fields[1].isBlank()) throw AssistantChatReadException()
             val online = when (fields[2]) { "1" -> true; "0" -> false; "" -> null; else -> throw AssistantChatReadException() }
             contacts += AssistantChatContact(fields[1], fields[0], online)

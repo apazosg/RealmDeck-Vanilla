@@ -1,6 +1,6 @@
 -- RealmDeck Vanilla touch controls: a 1·5·7 action wheel and icon-only shortcuts.
 local screenWidth, screenHeight = 1440, 664
-local wheelX, wheelY, wheelScale = 1320, 414, 1.55
+local wheelX, wheelY, wheelScale = 1294, 507, 1.86
 local baseWheelX, baseWheelY, baseWheelScale = wheelX, wheelY, wheelScale
 local wheelPage, actionButtons = 1, {}
 local pageBars = { [2] = 6, [3] = 5, [4] = 3 }
@@ -16,12 +16,38 @@ local selectForEdit, deviceFrames, settings
 local selectedKind, dragKind, dragStartControlX, dragStartControlY
 local editZones, componentState, originalComponentState
 local baseControls = {
-	stick = { 230.4, 517.92, 179.28 },
-	jump = { 1238.4, 517.92, 106.24 },
-	settings = { 1388, 610, 62 }
+	stick = { 152, 526, 178 },
+	jump = { 1209, 594, 88 },
+	settings = { 1406, 180, 62 }
+}
+-- Older builds persisted even untouched defaults on entering the world.
+local function upgradeLayout(layout)
+	if layout.version then return end
+	local previous = {
+		stick = { 230.4, 517.92, 179.28 }, jump = { 1238.4, 517.92, 106.24 },
+		settings = { 1388, 610, 62 }, wheel = { 1320, 414, 100 }
+	}
+	for kind, old in pairs(previous) do
+		local saved = layout[kind]
+		if saved and saved[1] == old[1] and saved[2] == old[2] and saved[3] == old[3] then
+			layout[kind] = nil
+		elseif kind == "wheel" and saved and saved[3] then
+			saved[3] = math.floor(saved[3] * 1.55 / baseWheelScale + 0.5)
+		end
+	end
+	layout.version = 2
+end
+local baseComponents = {
+	chat = { screenWidth / 2, screenHeight - 64, 1 },
+	minimap = { screenWidth - 80, 80, 1 }
 }
 local controlState = {}
 componentState, originalComponentState, editZones = {}, {}, {}
+local function componentFrame(kind)
+	if kind == "castbar" then return CastingBarFrame end
+	if kind == "chat" then return ChatFrame1 end
+	return MinimapCluster
+end
 local function componentBoundsForFrame(frame)
 	if not frame then return end
 	local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
@@ -81,6 +107,11 @@ local function decorate(button, size)
 	button.touchDecorated = true
 end
 
+local function setRingAlpha(button, alpha)
+	button.baseRingAlpha = alpha
+	button.ring:SetAlpha(alpha)
+end
+
 local function makeButton(name, x, y, size, icon, click, isWheel)
 	local button = CreateFrame("Button", name, UIParent)
 	button:SetFrameStrata("MEDIUM")
@@ -90,13 +121,13 @@ local function makeButton(name, x, y, size, icon, click, isWheel)
 	anchor(button, x, y, size)
 	decorate(button, size)
 	button.icon:SetTexture(icon)
-	button.ring:SetAlpha(0.65)
+	setRingAlpha(button, 0.65)
 	button:SetScript("OnClick", function() if not editing and click then click() end end)
 	button:SetScript("OnMouseDown", function()
 		button.ring:SetAlpha(1)
 		if editing and isWheel and selectForEdit then selectForEdit("wheel") end
 	end)
-	button:SetScript("OnMouseUp", function() button.ring:SetAlpha(0.65) end)
+	button:SetScript("OnMouseUp", function() button.ring:SetAlpha(button.baseRingAlpha or 0.65) end)
 	if isWheel then button:SetScript("OnDragStart", function()
 		if not editing then return end
 		if selectForEdit then selectForEdit("wheel") end
@@ -184,7 +215,7 @@ local function updateAction(button)
 		if texture then button.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
 		button.lastTexture = texture
 	end
-	button.ring:SetAlpha(texture and 0.85 or 0.34)
+	setRingAlpha(button, texture and 0.85 or 0.34)
 	button.number:SetText(count and count > 1 and count or "")
 	if start and start > 0 and duration and duration > 0 then
 		RealmDeckCooldown(button, start, duration, enabled)
@@ -208,7 +239,11 @@ local function updateWheel()
 	end
 	for index = 1, 4 do
 		local dot = actionButtons[index].pageDot
-		if dot then dot.ring:SetAlpha(index == wheelPage and 1 or 0.3) end
+		if dot then
+			local active = index == wheelPage
+			dot.well:SetAlpha(active and 1 or 0.45)
+			setRingAlpha(dot, active and 1 or 0.3)
+		end
 	end
 end
 
@@ -345,6 +380,7 @@ end
 
 local defaultAttack = "Interface\\Icons\\Ability_MeleeDamage"
 local shooting = false
+local attacking = false
 local function wandTexture()
 	-- In Vanilla these classes can only equip wands in the ranged slot.
 	local _, class = UnitClass("player")
@@ -376,14 +412,36 @@ attack = makeButton("RealmDeckTouchAttack", wheelX, wheelY, 64 * wheelScale, def
 	end
 	if AttackTarget then AttackTarget() end
 end, true)
-attack.ring:SetAlpha(0.9)
+local function paintAttack()
+	local active = attacking or shooting
+	if active then
+		attack.ring:SetTexture(1, 0.24, 0.14)
+		setRingAlpha(attack, 1)
+		attack.glow:SetAlpha(0.35)
+	else
+		attack.ring:SetTexture(0.94, 0.77, 0.46)
+		setRingAlpha(attack, 0.9)
+		attack.glow:SetAlpha(0)
+	end
+end
+attack:SetScript("OnUpdate", function()
+	if not (attacking or shooting) then return end
+	attack.glow:SetAlpha(0.35 + 0.22 * math.sin(GetTime() * 6))
+end)
 updateAttack()
+paintAttack()
 
 local function setPage(page)
 	wheelPage = page
 	updateWheel()
 end
 
+local pageColors = {
+	{ 1.00, 0.76, 0.24 },
+	{ 0.30, 0.72, 1.00 },
+	{ 0.35, 0.95, 0.45 },
+	{ 0.82, 0.46, 1.00 },
+}
 pageAngles = { 82, 112, 142, 172 }
 local pageIndex, pageAngle
 for pageIndex, pageAngle in ipairs(pageAngles) do
@@ -391,13 +449,17 @@ for pageIndex, pageAngle in ipairs(pageAngles) do
 	local dot = makeButton("RealmDeckTouchPage" .. page, wheelX + 45 * wheelScale * math.cos(math.rad(pageAngle)), wheelY - 45 * wheelScale * math.sin(math.rad(pageAngle)), 18 * wheelScale,
 		"Interface\\Buttons\\WHITE8X8", function() setPage(page) end, true)
 	dot.icon:Hide()
-	dot.ring:SetAlpha(page == wheelPage and 1 or 0.3)
+	local color = pageColors[page]
+	dot.well:SetTexture(color[1], color[2], color[3])
+	dot.ring:SetTexture(color[1], color[2], color[3])
+	dot.well:SetAlpha(page == wheelPage and 1 or 0.45)
+	setRingAlpha(dot, page == wheelPage and 1 or 0.3)
 	actionButtons[page].pageDot = dot
 end
 
 enemy = makeButton("RealmDeckTouchEnemy", wheelX + 54 * wheelScale, wheelY - 52 * wheelScale, 42 * wheelScale,
 	"Interface\\TargetingFrame\\UI-RaidTargetingIcons", function() if TargetNearestEnemy then TargetNearestEnemy() end end, true)
-enemy.icon:SetTexCoord(0.75, 1, 0.25, 0.5) -- Raid marker 8: skull
+enemy.icon:SetTexCoord(0.5, 0.75, 0.25, 0.5) -- Raid marker 7: red cross
 enemy.ring:SetTexture(1, 0.18, 0.12)
 
 friend = makeButton("RealmDeckTouchFriend", wheelX + 54 * wheelScale, wheelY + 52 * wheelScale, 42 * wheelScale,
@@ -416,9 +478,79 @@ end
 crossBar(0.58, 0.18)
 crossBar(0.18, 0.58)
 
+local autoLootLabel
+local function updateAutoLootLabel()
+	if RealmDeckTouchLayout.autoLoot then
+		autoLootLabel:SetText("AutoLoot\n|cff55ff55ON|r")
+	else
+		autoLootLabel:SetText("AutoLoot\n|cffffaaaaOFF|r")
+	end
+end
+
+-- Convert a completed hold to the item's native right click, leaving drag scripts alone.
+local function hookBagItem(button)
+	local down, click = button:GetScript("OnMouseDown"), button:GetScript("OnClick")
+	local pressedAt, item
+	button:SetScript("OnMouseDown", function()
+		pressedAt, item = nil, nil
+		local bag = button:GetParent():GetID()
+		if arg1 == "LeftButton" and bag >= 0 and bag <= NUM_BAG_FRAMES then
+			pressedAt, item = GetTime(), GetContainerItemLink(bag, button:GetID())
+		end
+		if down then down() end
+	end)
+	button:SetScript("OnClick", function()
+		local held = pressedAt and GetTime() - pressedAt >= 0.5
+		pressedAt = nil
+		if held and arg1 == "LeftButton" and item and item == GetContainerItemLink(button:GetParent():GetID(), button:GetID()) then
+			ContainerFrameItemButton_OnClick("RightButton")
+		elseif click then click() end
+	end)
+end
+for frame = 1, NUM_CONTAINER_FRAMES do
+	for slot = 1, MAX_CONTAINER_ITEMS do
+		local button = getglobal("ContainerFrame" .. frame .. "Item" .. slot)
+		if button then hookBagItem(button) end
+	end
+end
+
+local originalUpdateContainerFrameAnchors = updateContainerFrameAnchors
+if originalUpdateContainerFrameAnchors then
+	updateContainerFrameAnchors = function()
+		originalUpdateContainerFrameAnchors()
+		if BankFrame:IsVisible() then return end
+		local columns, columnWidths, rowHeights = 3, {}, { 0, 0 }
+		local bags, index = {}, 0
+		for _, name in ipairs(ContainerFrame1.bags) do
+			local bag = getglobal(name)
+			local bagID = bag:GetID()
+			if bagID >= 0 and bagID <= NUM_BAG_FRAMES then
+				index = index + 1
+				local column, row = mod(index - 1, columns) + 1, math.floor((index - 1) / columns) + 1
+				local width, height = bag:GetWidth(), bag:GetHeight()
+				bags[index] = { bag, column, row }
+				columnWidths[column] = math.max(columnWidths[column] or 0, width)
+				rowHeights[row] = math.max(rowHeights[row] or 0, height)
+			end
+		end
+		if index == 0 then return end
+		local scale = math.min(1.4, UIParent:GetHeight() / (rowHeights[1] + rowHeights[2] + 42), UIParent:GetWidth() / (columns * (CONTAINER_WIDTH + 14)))
+		local columnX, rowY = { 12 }, { 12, 24 + rowHeights[1] }
+		for column = 2, columns do
+			columnX[column] = columnX[column - 1] + (columnWidths[column - 1] or 0) + 12
+		end
+		for index = 1, table.getn(bags) do
+			local bag, column, row = bags[index][1], bags[index][2], bags[index][3]
+			bag:ClearAllPoints()
+			bag:SetScale(scale)
+			bag:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -columnX[column], -rowY[row])
+		end
+	end
+end
+
 local shortcuts = {
 	{ "Bags", "Interface\\Icons\\INV_Misc_Bag_08", function()
-		if ToggleBackpack then ToggleBackpack() elseif ToggleAllBags then ToggleAllBags() end
+		if ToggleAllBags then ToggleAllBags() else OpenAllBags() end
 	end },
 	{ "Character", "Interface\\Icons\\INV_Misc_Head_Human_01", function() if ToggleCharacter then ToggleCharacter("PaperDollFrame") end end },
 	{ "Spells", "Interface\\Icons\\INV_Misc_Book_09", function() if ToggleSpellBook then ToggleSpellBook(BOOKTYPE_SPELL) end end },
@@ -430,7 +562,11 @@ local shortcuts = {
 			if GameMenuFrame:IsShown() then HideUIPanel(GameMenuFrame) else ShowUIPanel(GameMenuFrame) end
 		end
 	end },
-	{ "Edit", "Interface\\Icons\\Trade_Engineering", function() if enterEditing then enterEditing() end end }
+	{ "Edit", "Interface\\Icons\\Trade_Engineering", function() if enterEditing then enterEditing() end end },
+	{ "AutoLoot", "Interface\\Icons\\INV_Misc_Coin_01", function()
+		RealmDeckTouchLayout.autoLoot = not RealmDeckTouchLayout.autoLoot
+		updateAutoLootLabel()
+	end }
 }
 
 settings = makeButton("RealmDeckTouchSettings", screenWidth - 52, screenHeight - 54, 62,
@@ -474,6 +610,10 @@ for shortcutIndex = 1, table.getn(shortcuts) do
 		local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 		label:SetPoint("BOTTOM", button, "BOTTOM", 0, 2)
 		label:SetText("Editar")
+	elseif item[1] == "AutoLoot" then
+		autoLootLabel = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		autoLootLabel:SetPoint("TOP", button, "BOTTOM", 0, 0)
+		updateAutoLootLabel()
 	end
 	shortcutButtons[shortcutIndex] = button
 	button:Hide()
@@ -497,7 +637,7 @@ local function updateEditPercent()
 	local percent
 	if selectedKind and selectedKind ~= "wheel" and controlState[selectedKind] then
 		percent = math.floor(controlState[selectedKind][3] / baseControls[selectedKind][3] * 100 + 0.5)
-	elseif selectedKind == "chat" or selectedKind == "minimap" then
+	elseif componentState[selectedKind] then
 		percent = math.floor(componentState[selectedKind][3] * 100 + 0.5)
 	else
 		percent = math.floor(wheelScale / baseWheelScale * 100 + 0.5)
@@ -552,7 +692,7 @@ selectForEdit = function(kind)
 		local state = controlState[kind]
 		placeSelection(state[1], state[2], state[3], state[3])
 	elseif componentState[kind] then
-		local frame = kind == "chat" and ChatFrame1 or MinimapCluster
+		local frame = componentFrame(kind)
 		local x, y, width, height = componentBoundsForFrame(frame)
 		if x then placeSelection(x, y, width, height) end
 	end
@@ -586,10 +726,16 @@ local function finishSelectedDrag()
 	dragKind = nil
 end
 local function applyComponent(kind, x, y, scale)
-	local frame = kind == "chat" and ChatFrame1 or MinimapCluster
+	local frame = componentFrame(kind)
 	local original = originalComponentState[kind]
 	if not frame or not original then return end
 	componentState[kind] = { x, y, scale }
+	-- Keep Vanilla's dock manager from restoring the bottom-left anchor.
+	if kind == "chat" then frame:SetUserPlaced(true) end
+	if kind == "castbar" and UIPARENT_MANAGED_FRAME_POSITIONS then
+		original.managed = original.managed or UIPARENT_MANAGED_FRAME_POSITIONS.CastingBarFrame
+		UIPARENT_MANAGED_FRAME_POSITIONS.CastingBarFrame = nil
+	end
 	frame:SetScale(original.scale * scale)
 	frame:ClearAllPoints()
 	local scaleRatio = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
@@ -599,9 +745,17 @@ local function applyComponent(kind, x, y, scale)
 	if selectedKind == kind then selectForEdit(kind) end
 end
 local function restoreComponent(kind)
-	local frame = kind == "chat" and ChatFrame1 or MinimapCluster
+	if kind == "chat" then
+		local defaults = baseComponents.chat
+		applyComponent(kind, defaults[1], defaults[2], defaults[3])
+		return
+	end
+	local frame = componentFrame(kind)
 	local original = originalComponentState[kind]
 	if not frame or not original then return end
+	if kind == "castbar" and original.managed then
+		UIPARENT_MANAGED_FRAME_POSITIONS.CastingBarFrame = original.managed
+	end
 	frame:ClearAllPoints()
 	local index
 	for index = 1, table.getn(original.points) do
@@ -623,12 +777,12 @@ local function componentBounds(kind)
 		local state = controlState[kind]
 		return state[1], state[2], state[3], state[3]
 	elseif componentState[kind] then
-		local frame = kind == "chat" and ChatFrame1 or MinimapCluster
+		local frame = componentFrame(kind)
 		return componentBoundsForFrame(frame)
 	end
 end
-local zoneKinds = { "wheel", "stick", "jump", "settings", "chat", "minimap" }
-local zoneNames = { wheel = "WHEEL", stick = "JOYSTICK", jump = "JUMP", settings = "SETTINGS", chat = "CHAT", minimap = "MINIMAP" }
+local zoneKinds = { "wheel", "stick", "jump", "settings", "chat", "minimap", "castbar" }
+local zoneNames = { wheel = "WHEEL", stick = "JOYSTICK", jump = "JUMP", settings = "SETTINGS", chat = "CHAT", minimap = "MINIMAP", castbar = "CAST BAR" }
 local function setZoneColor(zone, kind)
 	if kind == selectedKind then zone.fill:SetTexture(0.08, 1, 0.18, 0.30); zone.label:SetTextColor(0.75, 1, 0.75)
 	else zone.fill:SetTexture(0.1, 0.55, 1, 0.20); zone.label:SetTextColor(0.8, 0.9, 1) end
@@ -652,6 +806,7 @@ for zoneIndex = 1, table.getn(zoneKinds) do
 	local kind = zoneKinds[zoneIndex]
 	local zone = CreateFrame("Button", nil, UIParent)
 	zone:SetFrameStrata("DIALOG"); zone:EnableMouse(true); zone:RegisterForClicks("LeftButtonUp"); zone:RegisterForDrag("LeftButton")
+	if kind == "castbar" then zone:SetFrameLevel(editZones.chat:GetFrameLevel() + 1) end
 	zone.fill = zone:CreateTexture(nil, "BACKGROUND"); zone.fill:SetAllPoints(zone)
 	zone.label = zone:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); zone.label:SetPoint("CENTER", zone, "CENTER", 0, 0); zone.label:SetText(zoneNames[kind])
 	zone:SetScript("OnMouseDown", function() selectForEdit(kind) end)
@@ -750,7 +905,42 @@ end
 
 if MainMenuBar then MainMenuBar:Hide() end
 
+-- Keep XP visible independently of the hidden action bar.
+do
+	local xp = CreateFrame("StatusBar", nil, UIParent)
+	xp:SetHeight(4)
+	xp:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+	xp:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", 0, 0)
+	xp:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+	local background = xp:CreateTexture(nil, "BACKGROUND")
+	background:SetAllPoints(xp)
+	background:SetTexture(0.06, 0.04, 0.10, 0.9)
+	xp:RegisterEvent("UPDATE_EXHAUSTION")
+	xp:RegisterEvent("PLAYER_ENTERING_WORLD")
+	xp:RegisterEvent("PLAYER_XP_UPDATE")
+	xp:RegisterEvent("PLAYER_LEVEL_UP")
+	xp:SetScript("OnEvent", function()
+		local current, maximum = UnitXP("player"), UnitXPMax("player")
+		if maximum <= 0 then xp:Hide() return end
+		xp:SetMinMaxValues(0, maximum)
+		xp:SetValue(current)
+		if (GetXPExhaustion() or 0) > 0 then
+			xp:SetStatusBarColor(0, 0.55, 1)
+		else
+			xp:SetStatusBarColor(0.55, 0.24, 0.85)
+		end
+		xp:Show()
+	end)
+end
+
+local function enlargePanel(frame, scale)
+	if not frame then return end
+	frame:SetScale(math.min(scale, (UIParent:GetHeight() - 60) / frame:GetHeight()))
+	frame:SetClampedToScreen(true)
+end
+
 local updates = CreateFrame("Frame")
+local pendingChatLayout
 updates:RegisterEvent("PLAYER_ENTERING_WORLD")
 updates:RegisterEvent("ACTIONBAR_PAGE_CHANGED")
 updates:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
@@ -764,16 +954,28 @@ updates:RegisterEvent("PLAYER_TARGET_CHANGED")
 updates:RegisterEvent("UNIT_INVENTORY_CHANGED")
 updates:RegisterEvent("START_AUTOREPEAT_SPELL")
 updates:RegisterEvent("STOP_AUTOREPEAT_SPELL")
+updates:RegisterEvent("PLAYER_ENTER_COMBAT")
+updates:RegisterEvent("PLAYER_LEAVE_COMBAT")
 updates:SetScript("OnEvent", function()
-	if event == "START_AUTOREPEAT_SPELL" then shooting = true return end
-	if event == "STOP_AUTOREPEAT_SPELL" then shooting = false return end
+	if event == "START_AUTOREPEAT_SPELL" then shooting = true; paintAttack(); return end
+	if event == "STOP_AUTOREPEAT_SPELL" then shooting = false; paintAttack(); return end
+	if event == "PLAYER_ENTER_COMBAT" then attacking = true; paintAttack(); return end
+	if event == "PLAYER_LEAVE_COMBAT" then attacking = false; paintAttack(); return end
 	if event == "UNIT_INVENTORY_CHANGED" then
 		if arg1 == "player" then updateAttack() end
 		return
 	end
+	if event == "PLAYER_TARGET_CHANGED" and not UnitExists("target") and (attacking or shooting) then
+		attacking, shooting = false, false
+		paintAttack()
+	end
 	local index
 	if event == "PLAYER_ENTERING_WORLD" then
+		enlargePanel(LootFrame, 1.65)
+		enlargePanel(SpellBookFrame, 1.4)
+		updateAutoLootLabel()
 		updateAttack()
+		upgradeLayout(RealmDeckTouchLayout)
 		local savedWheel = RealmDeckTouchLayout.wheel
 		if savedWheel then applyWheel(savedWheel[1], savedWheel[2], savedWheel[3]) else saveWheelLayout() end
 		local kind, defaults, saved
@@ -785,13 +987,17 @@ updates:SetScript("OnEvent", function()
 				saveControl(kind, defaults[1], defaults[2], defaults[3])
 			end
 		end
-		captureComponent("chat", ChatFrame1)
+		pendingChatLayout = true
 		captureComponent("minimap", MinimapCluster)
+		captureComponent("castbar", CastingBarFrame)
 		local componentKind, savedComponent
 		for componentKind in pairs(originalComponentState) do
 			savedComponent = RealmDeckTouchLayout[componentKind]
 			if savedComponent and savedComponent[1] and savedComponent[2] and savedComponent[3] then
 				applyComponent(componentKind, savedComponent[1], savedComponent[2], savedComponent[3])
+			else
+				local defaults = baseComponents[componentKind]
+				if defaults then applyComponent(componentKind, defaults[1], defaults[2], defaults[3]) end
 			end
 		end
 		updateEditPercent()
@@ -801,6 +1007,13 @@ updates:SetScript("OnEvent", function()
 	updateOuterVisibility()
 end)
 updates:SetScript("OnUpdate", function()
+	-- Vanilla can reposition the dock during PLAYER_ENTERING_WORLD.
+	if pendingChatLayout and ChatFrame1 then
+		pendingChatLayout = nil
+		captureComponent("chat", ChatFrame1)
+		local chat = RealmDeckTouchLayout.chat or baseComponents.chat
+		applyComponent("chat", chat[1], chat[2], chat[3])
+	end
 	if not editing or not activeDragButton then return end
 	local cx, cy = GetCursorPosition()
 	local scale = UIParent:GetEffectiveScale()

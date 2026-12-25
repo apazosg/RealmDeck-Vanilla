@@ -5,6 +5,11 @@ import java.util.Locale
 
 internal data class AssistantChatContact(val name: String, val source: String, val online: Boolean?)
 
+internal data class AssistantChatDirectory(
+    val channels: Map<Int, String>,
+    val contacts: List<AssistantChatContact>,
+)
+
 internal fun mergeAssistantChatContacts(contacts: List<AssistantChatContact>): List<AssistantChatContact> {
     val merged = linkedMapOf<String, AssistantChatContact>()
     for (contact in contacts) {

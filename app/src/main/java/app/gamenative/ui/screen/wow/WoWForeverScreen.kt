@@ -174,6 +174,9 @@ fun WoWForeverScreen(
     var cameraZoom by remember {
         mutableFloatStateOf(prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM).coerceIn(CAMERA_ZOOM_RANGE))
     }
+    var cameraSensitivity by remember {
+        mutableIntStateOf(prefs(context).getInt(CAMERA_SENSITIVITY_PERCENT, DEFAULT_CAMERA_SENSITIVITY_PERCENT).coerceIn(25, 200))
+    }
     var showLoginDialog by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf(READY_STATUS) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -951,6 +954,10 @@ fun WoWForeverScreen(
                     colors = SliderDefaults.colors(thumbColor = WowGold, activeTrackColor = WowGold, inactiveTrackColor = WowBronze),
                 )
                 Text(stringResource(R.string.cf_launcher_camera_distance_value, String.format(java.util.Locale.ROOT, "%.2f", cameraZoom)), color = Color.White, fontSize = 12.sp)
+                WowCameraSensitivityControl(cameraSensitivity, !isLaunching) { percent ->
+                    cameraSensitivity = percent
+                    prefs(context).edit().putInt(CAMERA_SENSITIVITY_PERCENT, percent).apply()
+                }
             }
             val appSettings: @Composable ColumnScope.() -> Unit = {
                 LocalChatToggle()

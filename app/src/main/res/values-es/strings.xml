@@ -18,7 +18,7 @@
     <string name="feedback_suggestion">Mejora</string>
     <string name="feedback_description">Descripción</string>
     <string name="feedback_public_note">Ticket público en GitHub: incluye tu ID de instalación, el de la última sesión de juego (si existe), el modelo del dispositivo, la versión de la app y la fecha y hora de envío (UTC).</string>
-    <string name="feedback_error">No se pudo crear el ticket. Inténtalo de nuevo.</string>
+    <string name="feedback_error">No se pudo abrir GitHub. Inténtalo de nuevo.</string>
     <string name="feedback_sending">Enviando…</string>
     <string name="feedback_send">Enviar</string>
     <string name="assistant_chat_voice_title">Chat de voz local</string>
@@ -26,6 +26,10 @@
     <string name="assistant_chat_send">Enviar</string>
     <string name="assistant_chat_transcript">Transcripción: %1$s</string>
     <string name="assistant_chat_choose_channel">Elige el canal al que enviar este mensaje:</string>
+    <string name="assistant_chat_recent">Reciente</string>
+    <string name="assistant_chat_target">Objetivo</string>
+    <string name="assistant_chat_friend">Amigo</string>
+    <string name="assistant_chat_nearby">Cerca</string>
     <string name="assistant_chat_whisper_recipient">Destinatario del susurro</string>
     <string name="assistant_chat_invalid_recipient">Escribe un nombre de personaje válido para susurrar.</string>
     <string name="assistant_chat_back_to_channels">Volver a los canales</string>

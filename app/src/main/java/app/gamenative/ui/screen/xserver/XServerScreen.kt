@@ -556,6 +556,15 @@ fun XServerScreen(
     var win32AppWorkarounds: Win32AppWorkarounds? by remember { mutableStateOf(null) }
     var physicalControllerHandler: PhysicalControllerHandler? by remember { mutableStateOf(null) }
     val wowTouchRouter = remember { WowTouchRouter() }
+    val wowCameraSensitivityPercent = remember(appId) {
+        context.getSharedPreferences(
+            if (appId == VANILLA_CONTAINER_ID) "vanilla" else "wow_forever",
+            Context.MODE_PRIVATE,
+        ).getInt(
+            app.gamenative.ui.screen.wow.CAMERA_SENSITIVITY_PERCENT,
+            app.gamenative.ui.screen.wow.DEFAULT_CAMERA_SENSITIVITY_PERCENT,
+        )
+    }
     val vanillaAutoLoginSending = remember(appId) { mutableStateOf(false) }
     val vanillaAutoLoginCancelled = remember(appId) { mutableStateOf(false) }
     var exitWatchJob: Job? by remember { mutableStateOf(null) }
@@ -1786,9 +1795,11 @@ fun XServerScreen(
     val classicTouchActive = vanillaHud?.enabled == true
     val touchContext = if (vanillaHud?.enabled == true) MobileContext.classic.copy(
         panel = vanillaHud.panel, panelRight = vanillaHud.panelRight, editing = vanillaHud.editing,
+        bags = vanillaHud.bags, bagLeft = vanillaHud.opacity,
         wheelBounds = vanillaHud.wheelBounds, settingsBounds = vanillaHud.settingsBounds,
         stickX = vanillaHud.stickX, stickY = vanillaHud.stickY, stickSize = vanillaHud.stickSize,
         jumpX = vanillaHud.jumpX, jumpY = vanillaHud.jumpY, jumpSize = vanillaHud.jumpSize,
+        autoLoot = vanillaHud.autoLoot,
     ) else mobileContext
     val directTouch = remember { MobileContext.classic.copy(editing = true) }
     LaunchedEffect(xServerView, appId) {
@@ -2084,6 +2095,7 @@ fun XServerScreen(
                             context = inputContext,
                             width = ((xServerView as? View)?.width ?: 1).coerceAtLeast(1).toFloat(),
                             height = ((xServerView as? View)?.height ?: 1).coerceAtLeast(1).toFloat(),
+                            cameraSensitivityPercent = wowCameraSensitivityPercent,
                         )
                         if (handled) {
                             return@pointerInteropFilter true

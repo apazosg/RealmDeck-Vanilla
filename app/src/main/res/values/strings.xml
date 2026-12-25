@@ -21,7 +21,7 @@
     <string name="feedback_suggestion">Improvement</string>
     <string name="feedback_description">Description</string>
     <string name="feedback_public_note">Public GitHub ticket: includes your installation ID, most recent game session ID (if available), device model, app version and submission time (UTC).</string>
-    <string name="feedback_error">Could not create the ticket. Please try again.</string>
+    <string name="feedback_error">Could not open GitHub. Please try again.</string>
     <string name="feedback_sending">Sending…</string>
     <string name="feedback_send">Send</string>
     <string name="delete">Delete</string>
@@ -30,6 +30,10 @@
     <string name="assistant_chat_send">Send</string>
     <string name="assistant_chat_transcript">Transcript: %1$s</string>
     <string name="assistant_chat_choose_channel">Choose a channel to send this message:</string>
+    <string name="assistant_chat_recent">Recent</string>
+    <string name="assistant_chat_target">Target</string>
+    <string name="assistant_chat_friend">Friend</string>
+    <string name="assistant_chat_nearby">Nearby</string>
     <string name="assistant_chat_whisper_recipient">Whisper recipient</string>
     <string name="assistant_chat_invalid_recipient">Enter a valid character name for Whisper.</string>
     <string name="assistant_chat_back_to_channels">Back to channels</string>

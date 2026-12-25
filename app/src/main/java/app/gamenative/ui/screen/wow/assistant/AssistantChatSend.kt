@@ -35,15 +35,17 @@ internal suspend fun sendAssistantChat(
     channel: AssistantChatChannel,
     text: String,
     recipient: String = "",
+    channelId: Int? = null,
+    closeChatAfterSend: Boolean = true,
 ): AssistantChatSendResult {
     val generalChannelId = if (channel == AssistantChatChannel.GENERAL) {
-        assistantGeneralChannel(xServer)?.takeIf { it > 0 } ?: return AssistantChatSendResult.FAILED
+        (channelId ?: assistantGeneralChannel(xServer))?.takeIf { it > 0 } ?: return AssistantChatSendResult.FAILED
     } else {
         null
     }
     val commandLine = chatCommandLine(channel, text, recipient, generalChannelId) ?: return AssistantChatSendResult.FAILED
     if (commandLine.toByteArray(StandardCharsets.UTF_8).size > MAX_CHAT_LINE_BYTES) return AssistantChatSendResult.TOO_LONG
-    return submitChatLine(xServer, commandLine, closeChatAfterSend = true)
+    return submitChatLine(xServer, commandLine, closeChatAfterSend = closeChatAfterSend)
         .let { if (it) AssistantChatSendResult.SENT else AssistantChatSendResult.FAILED }
 }
 

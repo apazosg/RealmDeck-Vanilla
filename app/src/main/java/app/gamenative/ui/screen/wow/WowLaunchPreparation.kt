@@ -23,6 +23,7 @@ import com.winlator.xenvironment.ImageFsInstaller
 import org.json.JSONObject
 import timber.log.Timber
 import java.io.File
+import java.util.zip.ZipOutputStream
 
 internal const val WOW_CONTAINER_ID = "wow_forever"
 internal const val VANILLA_CONTAINER_ID = "realmdeck_vanilla_112"
@@ -33,6 +34,8 @@ private const val DXVK_VERSION = "3.2-upstream-arm64-1011dd9"
 internal const val DEFAULT_CAMERA_ZOOM = 0.5f
 internal val CAMERA_ZOOM_RANGE = 0.25f..3.34f
 internal const val DEFAULT_RENDER_SCALE_PERCENT = 100
+internal const val CAMERA_SENSITIVITY_PERCENT = "camera_sensitivity_percent"
+internal const val DEFAULT_CAMERA_SENSITIVITY_PERCENT = 100
 
 private fun graphicsDriverConfig(gpu: WowGraphicsProfile, maliOptions: String = WowGraphicsProfile.MALI_GRAPHICS_OPTIONS): String =
     if (gpu.mali) "version=${gpu.driver},adrenotoolsTurnip=1,$maliOptions,quality=high"
@@ -267,8 +270,10 @@ internal suspend fun prepareVanillaLaunch(
     val effectiveScreenSize = scaledRenderResolution(screenSize, renderScalePercent.coerceIn(33, 200))
     val gameRoot = File(gamePath).absoluteFile
     val executable = File(gameRoot, "WoW.exe")
-    if (!executable.isFile) installVanillaClient(gameRoot, onStatus)
     check(executable.isFile) { "OctoWoW client not found at ${executable.absolutePath}" }
+    installBundledQuestie(context, gameRoot)
+    installClassicApi(gameRoot, onStatus)
+    installVanillaD3d9(context, gameRoot)
     val gpu = WowGraphicsProfile.detect(com.winlator.core.GPUInformation.getRenderer(context), false).copy(
         driver = driver,
         screenSize = effectiveScreenSize,
@@ -278,14 +283,25 @@ internal suspend fun prepareVanillaLaunch(
     )
     installBundledComponents(context, gpu, onStatus)
     onStatus("Configuring RealmDeck Vanilla container")
+    val mesaCache = File(context.cacheDir, "vanilla-mesa/${gpu.driver}").apply { mkdirs() }
+    val dxvkCache = File(gameRoot, ".dxvk-cache").apply { mkdirs() }
+    val systemVulkan = gpu.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER
+    val graphicsConfig = if (systemVulkan) {
+        val options = WowGraphicsProfile.MALI_GRAPHICS_OPTIONS
+            .replace("bcnEmulation=none", "bcnEmulation=full")
+            .replace("bcnEmulationCache=0", "bcnEmulationCache=1") + ",transcoder=gpu"
+        graphicsDriverConfig(gpu, options)
+    } else graphicsDriverConfig(gpu)
     val config = JSONObject().apply {
         put("id", VANILLA_CONTAINER_ID)
         put("name", "RealmDeck Vanilla")
         put("screenSize", effectiveScreenSize)
-        put("envVars", "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=fifo WINEDLLOVERRIDES=d3d9=n,b DXVK_HUD=fps")
+        put("envVars", "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=mailbox WINEDLLOVERRIDES=d3d9,winmm=n,b DXVK_HUD=fps " +
+            "MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB MESA_SHADER_CACHE_DIR=${mesaCache.path} " +
+            "DXVK_SHADER_CACHE=1 DXVK_SHADER_CACHE_PATH=G:/${dxvkCache.name}")
         put("graphicsDriver", "wrapper-gamenative")
         put("graphicsDriverVersion", gpu.driver)
-        put("graphicsDriverConfig", graphicsDriverConfig(gpu))
+        put("graphicsDriverConfig", "$graphicsConfig,presentMode=mailbox")
         put("displayRendererMode", "gl")
         put("dxwrapper", "dxvk-$DXVK_VERSION-1")
         put("dxwrapperConfig", dxvkConfig(gpu))
@@ -319,7 +335,72 @@ internal suspend fun prepareVanillaLaunch(
     return VANILLA_CONTAINER_ID
 }
 
+internal fun installBundledQuestie(context: Context, gameRoot: File) {
+    val store = ForeverAddons.Store(gameRoot)
+    if (store.hasPendingTransaction()) store.recover()
+    for (addon in store.list()) {
+        val folder = addon.folders.firstOrNull { it.equals("Questie-Octo", ignoreCase = true) } ?: continue
+        val base = if (addon.enabled) "AddOns" else ".forever-addons/disabled"
+        val arrow = File(gameRoot, "Interface/$base/$folder/Map/Arrow.lua")
+        if (arrow.isFile) {
+            val source = arrow.readText()
+            val anchor = "frame:SetPoint(\"CENTER\",UIParent,\"CENTER\",0,"
+            val updated = source.replace("${anchor}-100)", "${anchor}135)")
+                .replace("${anchor}-80)", "${anchor}135)")
+            if (updated != source) arrow.writeText(updated)
+        }
+        return
+    }
+
+    val archive = File.createTempFile("questie-octo-", ".zip", context.cacheDir)
+    try {
+        ZipOutputStream(archive.outputStream().buffered()).use { zip ->
+            fun addTree(assetPath: String, archivePath: String) {
+                val entries = context.assets.list(assetPath).orEmpty()
+                if (entries.isEmpty()) {
+                    zip.putNextEntry(java.util.zip.ZipEntry(archivePath))
+                    context.assets.open(assetPath).use { it.copyTo(zip) }
+                    zip.closeEntry()
+                } else {
+                    entries.forEach { entry -> addTree("$assetPath/$entry", "$archivePath/$entry") }
+                }
+            }
+            addTree("vanilla/addons/Questie-Octo", "Questie-Octo")
+        }
+        store.installLocal(archive)
+    } finally {
+        archive.delete()
+    }
+}
+
+internal val isVanillaPixel10a: Boolean get() = android.os.Build.MODEL == "Pixel 10a"
+
+private fun installVanillaD3d9(context: Context, gameRoot: File) {
+    val dll = File(gameRoot, "d3d9.dll")
+    if (dll.exists()) {
+        if (dll.length() != 8_097_792L) return
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(dll.readBytes())
+        if (hash.joinToString("") { "%02x".format(it) } != "6db168cd45c664e8143d69936f5f70bbb7e1f51e806537e1b95f21843bf2edfb") return
+    }
+
+    val temporary = File.createTempFile("d3d9-", ".tmp", gameRoot)
+    try {
+        context.assets.open("dxvk-2.7.1-gplasync/x32/d3d9.dll").use { input -> temporary.outputStream().use(input::copyTo) }
+        android.system.Os.rename(temporary.path, dll.path)
+    } finally {
+        temporary.delete()
+    }
+}
+
 private fun ensureVanillaConfig(gameRoot: File, screenSize: String, quality: String?) {
+    val server = "play.octowow.st"
+    val realmList = File(gameRoot, "realmlist.wtf")
+    val directive = "set realmlist \"$server\""
+    val previous = if (realmList.isFile) realmList.readText() else ""
+    val realmLine = Regex("(?im)^[ \\t]*set[ \\t]+realmlist[ \\t]+[^\\r\\n]*")
+    val updatedRealm = if (realmLine.containsMatchIn(previous)) realmLine.replace(previous, directive)
+        else "$directive\r\n$previous"
+    if (updatedRealm != previous) realmList.writeText(updatedRealm)
     val config = File(gameRoot, "WTF/Config.wtf")
     config.parentFile?.mkdirs()
     val bytes = if (config.isFile) config.readBytes() else byteArrayOf()
@@ -331,11 +412,11 @@ private fun ensureVanillaConfig(gameRoot: File, screenSize: String, quality: Str
     }
     val content = String(bytes, bomSize, bytes.size - bomSize, charset)
     val newline = if ("\r\n" in content) "\r\n" else "\n"
-    val settings = linkedMapOf("gxResolution" to screenSize, "gxCursor" to "1") + when (quality?.lowercase()) {
+    val settings = linkedMapOf("realmList" to server, "gxResolution" to screenSize, "gxCursor" to "1", "scriptMemory" to "0") + when (quality?.lowercase()) {
         "low" -> mapOf(
-            "farclip" to "400", "horizonfarclip" to "2112", "frillDensity" to "48",
+            "farclip" to "300", "horizonfarclip" to "2112", "frillDensity" to "16",
             "detailDoodadAlpha" to "0", "smallCull" to "0.01", "baseMip" to "1", "lodDist" to "100",
-            "waterLOD" to "0", "specular" to "0", "pixelShaders" to "0", "M2UseShaders" to "0",
+            "waterLOD" to "0", "specular" to "0", "pixelShaders" to "1", "M2UseShaders" to "1",
         )
         "medium" -> mapOf(
             "farclip" to "600", "horizonfarclip" to "2112", "frillDensity" to "128",
@@ -366,10 +447,50 @@ private fun installRealmDeckVanillaAddon(context: Context, gameRoot: File, heigh
     val addon = File(gameRoot, "Interface/AddOns/RealmDeckVanilla")
     addon.mkdirs()
     copyAssetTree(context, "vanilla/Round.lua", File(addon, "Round.lua"))
+    copyAssetTree(context, "vanilla/RoundCircle.tga", File(addon, "RoundCircle.tga"))
+    copyAssetTree(context, "vanilla/RoundRing.tga", File(addon, "RoundRing.tga"))
     copyAssetTree(context, "vanilla/Touch.lua", File(addon, "Touch.lua"))
-    File(addon, "RealmDeckVanilla.toc").writeText("## Title: RealmDeck Vanilla\n## Interface: 11200\n## SavedVariablesPerCharacter: RealmDeckTouchLayout\nRealmDeckVanilla.lua\nRound.lua\nTouch.lua\n")
+    context.assets.open("assistant/AssistantChatWorldVanilla.lua").use { input ->
+        File(addon, "AssistantChatWorldVanilla.lua").outputStream().use(input::copyTo)
+    }
+    context.assets.open("assistant/AssistantChatWorldBindings.xml").use { input ->
+        File(addon, "Bindings.xml").outputStream().use(input::copyTo)
+    }
+    File(addon, "RealmDeckVanilla.toc").writeText("## Title: RealmDeck Vanilla\n## Interface: 11200\n## SavedVariablesPerCharacter: RealmDeckTouchLayout\nRealmDeckVanilla.lua\nRound.lua\nTouch.lua\nAssistantChatWorldVanilla.lua\nBindings.xml\n")
     File(addon, "RealmDeckVanilla.lua").writeText(
-        """-- MobileContext: signature D3, enabled, interact, Vanilla layout profile 4, even parity.
+        """-- Turtle Smallfolk uses a plain quote search in applyChar. Scan bytes instead,
+-- only during decoding, and leave escaped quotes and validation to the parser.
+if type(Smallfolk) == "table" and type(Smallfolk.loads) == "function" and type(applyChar) == "function" then
+  local loads = Smallfolk.loads
+  Smallfolk.loads = function(msg, limit)
+    local find = string.find
+    string.find = function(text, pattern, start, plain)
+      if text == msg and pattern == '"' and plain and start and start > 0 then
+        for i = start, string.len(text) do
+          if string.byte(text, i) == 34 then return i, i end
+        end
+        error("Unterminated Smallfolk string at byte " .. start)
+      end
+      return find(text, pattern, start, plain)
+    end
+    local ok, value = pcall(loads, msg, limit)
+    string.find = find
+    if not ok then error(value, 0) end
+    return value
+  end
+end
+
+-- The server sends OctoRadio blocks even to clients without the radio addon.
+-- Register last: AIO rejects duplicates and keeps the existing handler.
+if type(AIO) == "table" and type(AIO.RegisterEvent) == "function" then
+  local radio = CreateFrame("Frame")
+  radio:RegisterEvent("PLAYER_LOGIN")
+  radio:SetScript("OnEvent", function()
+    pcall(AIO.RegisterEvent, "OctoRadio", function() end)
+  end)
+end
+
+-- MobileContext: signature D3, enabled, interact, Vanilla layout profile 4, even parity.
 local hud = CreateFrame("Frame", nil, UIParent)
 hud:SetFrameStrata("TOOLTIP")
 hud:Hide()
@@ -409,9 +530,11 @@ local function makeCell(i)
   cell:SetPoint("TOPLEFT", hud, "TOPLEFT", mod(i, 13) * 4 * px, -floor(i / 13) * 4 * px)
   cell:Hide()
 end
+makeCell(10)
 makeCell(13)
+makeCell(62)
 makeCell(64)
-for i = 24, 47 do makeCell(i) end
+for i = 24, 55 do makeCell(i) end
 -- Each pair of rows carries x, y, diameter, presence and even parity.
 for i = 65, 142 do makeCell(i) end
 local function writeControl(first, control)
@@ -426,21 +549,33 @@ local function writeControl(first, control)
   return control
 end
 local lastStick, lastJump, lastSettings
-local lastX, lastY, lastSize, lastEdit
+local lastX, lastY, lastSize, lastEdit, lastAutoLoot, lastBagLeft
 hud:SetScript("OnUpdate", function()
+  -- Vanilla uses the spare opacity byte for the left edge of the right-hand bags.
+  local bagLeft = 255
+  for _, name in ipairs(ContainerFrame1.bags) do
+    local frame = getglobal(name)
+    if frame:IsVisible() and frame:GetLeft() then
+      bagLeft = math.min(bagLeft, floor(255 * frame:GetLeft() * frame:GetEffectiveScale() / (UIParent:GetWidth() * UIParent:GetEffectiveScale())))
+    end
+  end
   if RealmDeckJump ~= lastJump then lastJump = writeControl(65, RealmDeckJump) end
   if RealmDeckStick ~= lastStick then lastStick = writeControl(91, RealmDeckStick) end
   if RealmDeckSettings ~= lastSettings then lastSettings = writeControl(117, RealmDeckSettings) end
-  if lastEdit ~= RealmDeckTouchEditing or lastX ~= RealmDeckWheelX or lastY ~= RealmDeckWheelY or lastSize ~= RealmDeckWheelPercent then
-    lastX, lastY, lastSize, lastEdit = RealmDeckWheelX, RealmDeckWheelY, RealmDeckWheelPercent, RealmDeckTouchEditing
-    local parity = lastEdit and 1 or 0
+  if lastBagLeft ~= bagLeft or lastEdit ~= RealmDeckTouchEditing or lastX ~= RealmDeckWheelX or lastY ~= RealmDeckWheelY or lastSize ~= RealmDeckWheelPercent or lastAutoLoot ~= RealmDeckTouchLayout.autoLoot then
+    lastBagLeft = bagLeft
+    lastX, lastY, lastSize, lastEdit, lastAutoLoot = RealmDeckWheelX, RealmDeckWheelY, RealmDeckWheelPercent, RealmDeckTouchEditing, RealmDeckTouchLayout.autoLoot
+    if lastAutoLoot then cells[62]:Show() else cells[62]:Hide() end
+    local parity = (lastEdit and 1 or 0) + (lastAutoLoot and 1 or 0)
+    if bagLeft < 255 then cells[10]:Show(); parity = parity + 1 else cells[10]:Hide() end
     if lastEdit then cells[13]:Show() else cells[13]:Hide() end
     local value = floor((lastX or 1320) * 255 / 1440 + 0.5) + 256 * floor((lastY or 414) * 255 / 664 + 0.5) + 65536 * (lastSize or 100)
-    for i = 24, 47 do
+    value = value + 16777216 * math.max(0, bagLeft)
+    for i = 24, 55 do
       if mod(value, 2) == 1 then cells[i]:Show(); parity = 1 - parity else cells[i]:Hide() end
       value = floor(value / 2)
     end
-    if parity == 1 then cells[64]:Show() else cells[64]:Hide() end
+    if mod(parity, 2) == 1 then cells[64]:Show() else cells[64]:Hide() end
   end
   if SpellBookFrame and SpellBookFrame:IsVisible() then panel:Show() else panel:Hide() end
 end)
@@ -454,12 +589,11 @@ if target then
   local frame = CreateFrame("Frame")
   frame:RegisterEvent("PLAYER_ENTERING_WORLD")
   frame:SetScript("OnEvent", function()
-    SetCVar("cameraDistanceMax", "50")
-    CameraZoomIn(50)
     frame:SetScript("OnUpdate", function()
-      CameraZoomOut(target)
       frame:SetScript("OnUpdate", nil)
-      frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
+      SetCVar("cameraDistanceMaxFactor", "1")
+      SetCVar("cameraDistanceMax", tostring(target))
+      CameraZoomOut(50)
     end)
   end)
 end

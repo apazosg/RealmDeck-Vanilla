@@ -31,6 +31,8 @@ internal data class MobileContext(
     val opacity: Float, val profile: Int, val reload: Boolean,
     val jumpX: Float, val jumpY: Float, val jumpSize: Float,
     val rightClickInteract: Boolean = false,
+    val bagLeft: Float = 1f,
+    val autoLoot: Boolean = false,
     val wheelBounds: androidx.compose.ui.geometry.Rect? = null,
     val settingsBounds: androidx.compose.ui.geometry.Rect? = null,
 ) {
@@ -58,10 +60,10 @@ private inline fun decodeMobile(pixel: (Int, Int) -> Int): MobileContext? {
         } else if (on) bits = bits or (1L shl i)
         if (i == 7 && bits != 0xD3L) return null
     }
-    val profile = (bits ushr 56 and 127L).toInt()
+    val profile = (bits ushr 56 and 63L).toInt()
     if (profile !in 1..2 && profile != 4) return null
     val jump = decodeControl(5, pixel)
-    val base = mobileValues(bits, profile, jump)
+    val base = mobileValues(bits, profile, jump).copy(autoLoot = bits and (1L shl 62) != 0L)
     if (profile != 4) return base
     val stick = decodeControl(7, pixel)
     val settings = decodeControl(9, pixel)
@@ -96,28 +98,44 @@ private inline fun decodeControl(row: Int, pixel: (Int, Int) -> Int): Int {
     return if (value and (1 shl 24) != 0 && value.countOneBits() % 2 == 0) value else 0
 }
 
-private fun findMobile(buffer: Bitmap): MobileContext? {
-    val pixels = IntArray(buffer.width * buffer.height)
-    buffer.getPixels(pixels, 0, buffer.width, 0, 0, buffer.width, buffer.height)
-    fun pixel(x: Int, y: Int) = if (y < buffer.height) pixels[y * buffer.width + x] else 0
-    decodeMobile { x, y -> pixel(2 + 4 * x, 2 + 4 * y) }?.let { return it }
-    // Search the overscanned capture for the HUD cells when SurfaceView scaling or
-    // viewport placement differs slightly from the screen-size-derived estimate.
-    val steps = intArrayOf(8, 7, 9, 6, 10, 5, 11, 4, 12)
-    for (stepHalf in steps) {
-        val step = stepHalf / 2f
-        val spanX = (2 + 12 * step).roundToInt()
-        val spanY = (2 + 6 * step).roundToInt()
-        for (y in 0..(buffer.height - spanY - 1)) {
-            for (x in 0..(buffer.width - spanX - 1)) {
-                val found = decodeMobile { cx, cy ->
-                    pixel((x + 2 + cx * step).roundToInt(), (y + 2 + cy * step).roundToInt())
+private class MobileReader {
+    private val width = 156
+    private val height = 76
+    val buffer = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    private val pixels = IntArray(width * height)
+    private val steps = intArrayOf(8, 7, 9, 6, 10, 5, 11, 4, 12)
+    private var lastX = 0
+    private var lastY = 0
+    private var lastStep = 0f
+
+    private fun sample(x: Int, y: Int, step: Float) = decodeMobile { cx, cy ->
+        val row = (y + 2 + cy * step).roundToInt()
+        if (row < height) pixels[row * width + (x + 2 + cx * step).roundToInt()] else 0
+    }
+
+    fun read(): MobileContext? {
+        buffer.getPixels(pixels, 0, width, 0, 0, width, height)
+        decodeMobile { x, y -> pixels[(2 + 4 * y) * width + 2 + 4 * x] }?.let { return it }
+        // Revalidate the last grid against fresh pixels, never reuse the HUD state.
+        if (lastStep != 0f) sample(lastX, lastY, lastStep)?.let { return it }
+        // Search the overscanned capture for the HUD cells when SurfaceView scaling or
+        // viewport placement differs slightly from the screen-size-derived estimate.
+        for (stepHalf in steps) {
+            val step = stepHalf / 2f
+            val spanX = (2 + 12 * step).roundToInt()
+            val spanY = (2 + 6 * step).roundToInt()
+            for (y in 0..(height - spanY - 1)) {
+                for (x in 0..(width - spanX - 1)) {
+                    val found = sample(x, y, step) ?: continue
+                    lastX = x
+                    lastY = y
+                    lastStep = step
+                    return found
                 }
-                if (found != null) return found
             }
         }
+        return null
     }
-    return null
 }
 
 private fun mobileValues(bits: Long, profile: Int, jump: Int): MobileContext {
@@ -135,21 +153,29 @@ internal fun rememberMobileContext(server: XServer?): MobileContext? {
     LaunchedEffect(server, lifecycle) {
         if (server == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val buffer = Bitmap.createBitmap(156, 76, Bitmap.Config.ARGB_8888)
+            val reader = MobileReader()
             val handler = Handler(Looper.getMainLooper())
             var seen = 0L
+            var stableSince = 0L
             try {
                 while (true) {
                     val view = PluviaApp.xServerView
                     val sample = if (view?.getxServer() !== server) null else
-                        (view as? SurfaceView)?.readMobile(server, buffer, handler)
+                        (view as? SurfaceView)?.readMobile(server, reader, handler)
                     val now = SystemClock.uptimeMillis()
+                    if (sample == null || sample != context || stableSince == 0L) stableSince = now
                     if (sample != null) {
                         AssistantWorldState.observeMobileHud(server)
                         seen = now
                         context = sample
                     } else if (now - seen > 250) context = null
-                    delay(if (context == null) 300L else 40L)
+                    val stableVanilla = sample != null && sample.profile == 4 && sample.enabled &&
+                        !sample.editing && !sample.dragging && now - stableSince >= 500L
+                    delay(when {
+                        context == null -> 300L
+                        stableVanilla -> 120L
+                        else -> 40L
+                    })
                 }
             } finally {
                 context = null
@@ -159,7 +185,7 @@ internal fun rememberMobileContext(server: XServer?): MobileContext? {
     return context
 }
 
-private suspend fun SurfaceView.readMobile(server: XServer, buffer: Bitmap, handler: Handler): MobileContext? {
+private suspend fun SurfaceView.readMobile(server: XServer, reader: MobileReader, handler: Handler): MobileContext? {
     if (!isAttachedToWindow || !holder.surface.isValid) return null
     val w = width
     val h = height
@@ -177,11 +203,11 @@ private suspend fun SurfaceView.readMobile(server: XServer, buffer: Bitmap, hand
     val region = Rect(left, regionTop, left + regionWidth, regionTop + regionHeight)
     return suspendCancellableCoroutine { continuation ->
         try {
-            PixelCopy.request(this, region, buffer, { result ->
+            PixelCopy.request(this, region, reader.buffer, { result ->
                 if (!continuation.isActive) return@request
                 continuation.resume(if (result == PixelCopy.SUCCESS && w == width && h == height &&
                     PluviaApp.xServerView === this && PluviaApp.xServerView?.getxServer() === server
-                ) findMobile(buffer) else null)
+                ) reader.read() else null)
             }, handler)
         } catch (_: IllegalArgumentException) {
             continuation.resume(null)

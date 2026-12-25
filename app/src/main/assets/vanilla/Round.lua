@@ -1,5 +1,14 @@
 -- Circular button decoration and cooldown rendering for Vanilla's legacy UI API.
 local roundSlices = 32
+local borderScale = 0.96
+local wellScale = 0.90
+local maskScale = 0.90
+local iconScale = 0.88
+local cooldownScale = 0.84
+local glowScale = 1.10
+local iconCrop = 0.08
+local circleTexture = "Interface\\AddOns\\RealmDeckVanilla\\RoundCircle"
+local ringTexture = "Interface\\AddOns\\RealmDeckVanilla\\RoundRing"
 
 local function sliceBounds(index, count)
 	local top = 1 - (index - 1) / count * 2
@@ -9,21 +18,16 @@ local function sliceBounds(index, count)
 	return middle, half, top, bottom
 end
 
-local function setSliceGeometry(slice, button, index, count, inset)
-	local middle, half = sliceBounds(index, count)
-	local width = button:GetWidth()
-	local height = button:GetHeight()
-	local diameter = math.min(width, height)
-	local scale = inset and (1 - inset) or 1
-	local rowHeight = diameter / count * scale
+local function setSliceGeometry(slice, button, index, count, scale)
+	local middle = sliceBounds(index, count)
+	local diameter = math.min(button:GetWidth(), button:GetHeight())
+	local scaled = diameter * scale
+	local rowHeight = scaled / count
 	local innerHalf = math.sqrt(math.max(0, 1 - middle * middle))
-	if inset then
-		innerHalf = innerHalf * math.max(0, scale)
-	end
 	slice:ClearAllPoints()
-	slice:SetWidth(math.max(1, diameter * innerHalf))
+	slice:SetWidth(math.max(1, scaled * innerHalf))
 	slice:SetHeight(math.max(1, rowHeight + 0.5))
-	slice:SetPoint("CENTER", button, "CENTER", 0, middle * diameter * 0.5 * scale)
+	slice:SetPoint("CENTER", button, "CENTER", 0, middle * scaled * 0.5)
 end
 
 local function coordForSlice(slice, index, count, left, right, top, bottom)
@@ -38,30 +42,40 @@ local function coordForSlice(slice, index, count, left, right, top, bottom)
 		top + (bottom - top) * sourceBottom)
 end
 
-local function makeCircleSlices(button, layer, count, inset, texture)
+local function makeCircleSlices(button, layer, count, scale, texture)
 	local slices, i = {}, 1
 	for i = 1, count do
 		local slice = button:CreateTexture(nil, layer)
 		slice:SetTexture(texture)
-		setSliceGeometry(slice, button, i, count, inset)
+		setSliceGeometry(slice, button, i, count, scale)
 		coordForSlice(slice, i, count, 0, 1, 0, 1)
 		slices[i] = slice
 	end
 	return slices
 end
 
+local function placeCircle(texture, button, scale)
+	local size = math.max(1, math.min(button:GetWidth(), button:GetHeight()) * scale)
+	texture:ClearAllPoints()
+	texture:SetWidth(size)
+	texture:SetHeight(size)
+	texture:SetPoint("CENTER", button, "CENTER", 0, 0)
+end
+
 function RealmDeckResize(button)
 	if not button._realmDeckIconSlices then return end
+	placeCircle(button._realmDeckGlow, button, glowScale)
+	placeCircle(button._realmDeckBorder, button, borderScale)
+	placeCircle(button._realmDeckWell, button, wellScale)
+	placeCircle(button._realmDeckMask, button, maskScale)
 	local i
 	for i = 1, roundSlices do
-		setSliceGeometry(button._realmDeckBorder[i], button, i, roundSlices, 0.04)
-		setSliceGeometry(button._realmDeckWell[i], button, i, roundSlices, 0.10)
-		setSliceGeometry(button._realmDeckIconSlices[i], button, i, roundSlices, 0.14)
+		setSliceGeometry(button._realmDeckIconSlices[i], button, i, roundSlices, iconScale)
 	end
 	local cooldown = button._realmDeckCooldown
 	if cooldown then
 		for i = 1, roundSlices do
-			setSliceGeometry(cooldown.slices[i], button, i, roundSlices, 0.14)
+			setSliceGeometry(cooldown.slices[i], button, i, roundSlices, cooldownScale)
 		end
 		cooldown.text:ClearAllPoints()
 		cooldown.text:SetPoint("CENTER", button, "CENTER", 0, 0)
@@ -71,49 +85,97 @@ end
 
 function RealmDeckDecorate(button)
 	if button._realmDeckIconSlices then return end
-	button._realmDeckBorder = makeCircleSlices(button, "BACKGROUND", roundSlices, 0.04, nil)
+	local glow = button:CreateTexture(nil, "BACKGROUND")
+	glow:SetTexture(circleTexture)
+	glow:SetVertexColor(1, 0.25, 0.12)
+	glow:SetAlpha(0)
+	button._realmDeckGlow = glow
+	button.glow = glow
+
+	local border = button:CreateTexture(nil, "BACKGROUND")
+	border:SetTexture(circleTexture)
+	border:SetVertexColor(0.94, 0.77, 0.46)
+	button._realmDeckBorder = border
+
+	local wellTexture = button:CreateTexture(nil, "BORDER")
+	wellTexture:SetTexture(circleTexture)
+	wellTexture:SetVertexColor(0.06, 0.04, 0.02)
+	wellTexture:SetAlpha(0.90)
+	button._realmDeckWell = wellTexture
+
+	local slices = makeCircleSlices(button, "ARTWORK", roundSlices, iconScale, nil)
+	button._realmDeckIconSlices = slices
 	local i
-	for i = 1, roundSlices do button._realmDeckBorder[i]:SetTexture(0.94, 0.77, 0.46) end
-	button._realmDeckWell = makeCircleSlices(button, "BORDER", roundSlices, 0.10, nil)
-	for i = 1, roundSlices do button._realmDeckWell[i]:SetTexture(0.06, 0.04, 0.02, 0.82) end
-	button._realmDeckIconSlices = makeCircleSlices(button, "ARTWORK", roundSlices, 0.14, nil)
+	for i = 1, roundSlices do slices[i]:Hide() end
+
+	local mask = button:CreateTexture(nil, "ARTWORK")
+	mask:SetTexture(ringTexture)
+	mask:SetVertexColor(0.06, 0.04, 0.02)
+	mask:SetAlpha(1)
+	mask:Hide()
+	button._realmDeckMask = mask
+
+	local iconHasTexture = false
 	local icon = {}
 	function icon:SetTexture(texture)
-		local i
-		for i = 1, roundSlices do self.slices[i]:SetTexture(texture) end
+		iconHasTexture = texture ~= nil
+		local index
+		for index = 1, roundSlices do
+			local slice = self.slices[index]
+			slice:SetTexture(texture)
+			if iconHasTexture then slice:Show() else slice:Hide() end
+		end
+		if iconHasTexture then
+			self:SetTexCoord(iconCrop, 1 - iconCrop, iconCrop, 1 - iconCrop)
+			mask:Show()
+		else
+			mask:Hide()
+		end
 	end
 	function icon:SetTexCoord(left, right, top, bottom)
-		local i
+		local index
 		left, right, top, bottom = left or 0, right or 1, top or 0, bottom or 1
 		left, right = math.max(0, math.min(1, left)), math.max(0, math.min(1, right))
 		top, bottom = math.max(0, math.min(1, top)), math.max(0, math.min(1, bottom))
-		for i = 1, roundSlices do coordForSlice(self.slices[i], i, roundSlices, left, right, top, bottom) end
+		for index = 1, roundSlices do coordForSlice(self.slices[index], index, roundSlices, left, right, top, bottom) end
 	end
 	function icon:SetVertexColor(r, g, b, a)
-		local i
-		for i = 1, roundSlices do self.slices[i]:SetVertexColor(r, g, b, a) end
+		local index
+		for index = 1, roundSlices do self.slices[index]:SetVertexColor(r, g, b, a) end
 	end
 	function icon:Show()
-		local i
-		for i = 1, roundSlices do self.slices[i]:Show() end
+		if not iconHasTexture then return end
+		local index
+		for index = 1, roundSlices do self.slices[index]:Show() end
+		mask:Show()
 	end
 	function icon:Hide()
-		local i
-		for i = 1, roundSlices do self.slices[i]:Hide() end
+		local index
+		for index = 1, roundSlices do self.slices[index]:Hide() end
+		mask:Hide()
 	end
-	icon.slices = button._realmDeckIconSlices
+	icon.slices = slices
 	button.icon = icon
+
 	local ring = {}
 	function ring:SetTexture(r, g, b)
-		local i
-		for i = 1, roundSlices do self.slices[i]:SetTexture(r, g, b) end
+		border:SetVertexColor(r, g, b)
 	end
 	function ring:SetAlpha(alpha)
-		local i
-		for i = 1, roundSlices do self.slices[i]:SetAlpha(alpha) end
+		border:SetAlpha(alpha)
 	end
-	ring.slices = button._realmDeckBorder
 	button.ring = ring
+
+	local well = {}
+	function well:SetTexture(r, g, b)
+		wellTexture:SetVertexColor(r, g, b)
+		mask:SetVertexColor(r, g, b)
+	end
+	function well:SetAlpha(alpha)
+		wellTexture:SetAlpha(alpha)
+	end
+	button.well = well
+
 	RealmDeckResize(button)
 end
 
@@ -150,7 +212,7 @@ end
 function RealmDeckCooldown(button, start, duration, enabled)
 	local cooldown = button._realmDeckCooldown
 	if not cooldown then
-		cooldown = { button = button, slices = makeCircleSlices(button, "OVERLAY", roundSlices, 0.14, nil), elapsed = 0 }
+		cooldown = { button = button, slices = makeCircleSlices(button, "OVERLAY", roundSlices, cooldownScale, nil), elapsed = 0 }
 		local i
 		for i = 1, roundSlices do cooldown.slices[i]:SetTexture(0, 0, 0, 0.68) end
 		cooldown.text = button:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")

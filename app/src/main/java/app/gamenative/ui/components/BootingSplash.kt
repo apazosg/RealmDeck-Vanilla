@@ -72,8 +72,10 @@ fun BootingSplash(
 ) {
     val context = LocalContext.current
     val background = remember(context, visible) {
+        val vanillaBackground = context.getSharedPreferences("vanilla", Context.MODE_PRIVATE)
+            .getString("launcher_background", null)
         LauncherBackground.fromPreference(
-            context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
+            vanillaBackground ?: context.getSharedPreferences("wow_forever", Context.MODE_PRIVATE)
                 .getString("launcher_background", LauncherBackground.ORIGINAL.preferenceValue)
         )
     }

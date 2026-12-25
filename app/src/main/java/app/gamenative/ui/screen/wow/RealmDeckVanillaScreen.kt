@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +31,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import app.gamenative.BuildConfig
+import app.gamenative.ui.component.focusHighlight
 import app.gamenative.utils.AppUpdater
 import app.gamenative.ui.screen.wow.addons.VanillaAddonsScreen
 import kotlin.math.roundToInt
@@ -41,6 +43,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -65,6 +74,8 @@ import app.gamenative.utils.StorageUtils
 import java.io.File
 import app.gamenative.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -85,28 +96,50 @@ fun RealmDeckVanillaScreen(onLaunch: (String) -> Unit) {
 @Composable
 private fun VanillaLauncher(onLaunch: (String) -> Unit) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
+    val settings = remember { context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE) }
+    val download by VanillaDownloadService.state.collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var gamePath by remember {
-        mutableStateOf(
-            context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE)
-                .getString("game_path", File(context.getExternalFilesDir(null), "OctoWoW").absolutePath)
-                ?: File(context.getExternalFilesDir(null), "OctoWoW").absolutePath,
-        )
+        val legacy = File(context.getExternalFilesDir(null), "OctoWoW")
+        val saved = settings.getString("game_path", null)
+        mutableStateOf(saved?.takeUnless { it == legacy.absolutePath && !File(legacy, "WoW.exe").isFile }
+            ?: legacy.absolutePath.takeIf { File(legacy, "WoW.exe").isFile }.orEmpty())
     }
     var status by remember { mutableStateOf("") }
     var launching by remember { mutableStateOf(false) }
     var showAutoLogin by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showAddons by remember { mutableStateOf(false) }
-    val settings = remember { context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE) }
+    var showFeedback by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<AppUpdater.Release?>(null) }
+    var checkingUpdate by remember { mutableStateOf(true) }
+    var showUpdate by remember { mutableStateOf(false) }
+    var onlinePlayers by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            onlinePlayers = OctoWowStatus.fetchPlayers()
+            delay(60_000)
+        }
+    }
+    LaunchedEffect(Unit) {
+        availableUpdate = AppUpdater.checkResult(vanilla = true).release
+        checkingUpdate = false
+        showUpdate = availableUpdate != null && !showSettings && !launching
+    }
     var background by remember { mutableStateOf(LauncherBackground.fromPreference(settings.getString("launcher_background", null))) }
     var quality by remember { mutableStateOf(settings.getString("graphics_quality", "client")) }
     var camera by remember { mutableStateOf(settings.getFloat("camera_zoom", 15f)) }
     var customCamera by remember { mutableStateOf(settings.contains("camera_zoom")) }
+    var cameraSensitivity by remember {
+        mutableIntStateOf(settings.getInt(CAMERA_SENSITIVITY_PERCENT, DEFAULT_CAMERA_SENSITIVITY_PERCENT).coerceIn(25, 200))
+    }
     var chat by remember { mutableStateOf(settings.getBoolean("chat_enabled", true)) }
     var overlay by remember { mutableStateOf(settings.getString("overlay_access", "gesture")) }
     var maliDriver by remember {
-        mutableStateOf(WowGraphicsProfile.savedMaliDriver(context, "vanilla", WowGraphicsProfile.PANVK_DRIVER))
+        val defaultDriver = if (isVanillaPixel10a) WowGraphicsProfile.SYSTEM_VULKAN_DRIVER else WowGraphicsProfile.PANVK_DRIVER
+        mutableStateOf(WowGraphicsProfile.savedMaliDriver(context, "vanilla", defaultDriver))
     }
     var resolution by remember {
         val saved = context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE).getString("resolution", null)
@@ -118,13 +151,82 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
     var account by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var hasAutoLogin by remember { mutableStateOf(BattleNetSignIn.loadVanilla(context) != null) }
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        val path = StorageUtils.getPathFromTreeUri(context, uri) ?: return@rememberLauncherForActivityResult
-        gamePath = File(path).absolutePath
-        context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE)
-            .edit().putString("game_path", gamePath).apply()
+    var launchAfterDownload by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { launchAfterDownload = false }
+    var downloadAfterPick by rememberSaveable { mutableStateOf(false) }
+    fun play() {
+        val selectedPath = gamePath
         status = ""
+        launching = true
+        scope.launch {
+            try {
+                val screenSize = if (resolution.fitWindow) fitScreenSizeToWindow(context, resolution.size) else resolution.size
+                val id = withContext(Dispatchers.IO) {
+                    prepareVanillaLaunch(context, selectedPath, maliDriver.driver, screenSize, renderScalePercent) { status = it }
+                }
+                if (lifecycle.currentState == Lifecycle.State.RESUMED) onLaunch(id) else launching = false
+            } catch (error: Exception) {
+                status = error.message ?: context.getString(R.string.vanilla_launch_failed)
+                launching = false
+            }
+        }
     }
+    LaunchedEffect(download.running) {
+        if (!download.running && launchAfterDownload) {
+            launchAfterDownload = false
+            if (download.completed && download.path == gamePath && lifecycle.currentState == Lifecycle.State.RESUMED && !showSettings && !showAddons && !showAutoLogin) play()
+        }
+    }
+    fun startDownload() {
+        if (gamePath.isBlank() || download.running) return
+        status = ""
+        launchAfterDownload = true
+        VanillaDownloadService.start(context, gamePath)
+    }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { startDownload() }
+    fun useFolder() {
+        val folder = File(gamePath)
+        when {
+            !StorageUtils.hasStoragePermission(context, gamePath) -> status = "Grant storage access and try again."
+            !folder.isDirectory || !folder.canWrite() -> status = "Choose a writable folder using FILES."
+            File(folder, "WoW.exe").isFile -> play()
+            android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED ->
+                notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            else -> startDownload()
+        }
+    }
+    val storageAccess = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { useFolder() }
+    val legacyAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { useFolder() }
+    fun continueWithFolder() {
+        if (StorageUtils.hasStoragePermission(context, gamePath)) useFolder()
+        else if (android.os.Build.VERSION.SDK_INT < 30) legacyAccess.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        else {
+            try {
+                storageAccess.launch(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:${context.packageName}")))
+            } catch (_: android.content.ActivityNotFoundException) {
+                StorageUtils.requestManageExternalStoragePermission(context)
+            }
+        }
+    }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val path = StorageUtils.getPathFromTreeUri(context, uri)
+        if (uri.authority != "com.android.externalstorage.documents" || path == null || !File(path).isAbsolute) {
+            status = "Choose a folder on this device or an SD card."
+            return@rememberLauncherForActivityResult
+        }
+        gamePath = path
+        settings.edit().putString("game_path", path).apply()
+        status = ""
+        if (downloadAfterPick) continueWithFolder()
+    }
+    fun chooseFolder(start: Boolean = false) {
+        if (download.running || launching) return
+        downloadAfterPick = start
+        folderPicker.launch(null)
+    }
+    val busy = launching || download.running
+    val progress = if (download.running) download.message else status.ifEmpty { download.message.takeIf { download.path == gamePath }.orEmpty() }
     val panel = Color(0xD9161A1D)
     val gold = Color(0xFFC69A48)
     val bronze = Color(0xFF8A5728)
@@ -135,9 +237,11 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                 Spacer(Modifier.width(10.dp))
                 Text("VANILLA", color = gold, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, fontSize = 11.sp)
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { showAddons = true }) { Text("ADDONS", color = gold) }
+                TextButton(onClick = { if (gamePath.isBlank()) chooseFolder() else showAddons = true }) { Text("ADDONS", color = gold) }
                 Spacer(Modifier.width(12.dp))
-                Text("OCTOWOW", color = Color(0xFFE9DCC6), fontFamily = FontFamily.Serif, letterSpacing = 1.5.sp, fontSize = 11.sp)
+                TextButton(onClick = { uriHandler.openUri("https://octowow.st/") }) {
+                    Text("OCTOWOW ↗", color = gold, fontFamily = FontFamily.Serif, letterSpacing = 1.5.sp, fontSize = 11.sp)
+                }
         },
         content = { compact, contentWidth, quickWidth ->
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Bottom) {
@@ -149,7 +253,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                     Row(Modifier.fillMaxWidth().height(36.dp).border(1.dp, gold, RoundedCornerShape(4.dp)).background(panel).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("●", color = Color(0xFF85D54A), fontSize = 12.sp)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (launching) status.ifEmpty { "Preparing OctoWoW…" } else "OctoWoW · Vanilla", Modifier.weight(1f), color = Color(0xFFE4D5B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (launching) status.ifEmpty { "Preparing OctoWoW…" } else "OctoWoW · Vanilla · ${onlinePlayers?.let { "$it online" } ?: "—"}", Modifier.weight(1f), color = Color(0xFFE4D5B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth().height(36.dp).border(1.dp, gold, RoundedCornerShape(5.dp)).background(panel).clickable {
@@ -167,47 +271,44 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                     WowLauncherActionRow(
                         primaryLabel = when {
                             launching -> status.ifEmpty { "Preparing…" }
-                            !File(gamePath, "WoW.exe").isFile -> "DOWNLOAD"
+                            download.running -> "DOWNLOADING"
+                            gamePath.isBlank() || !File(gamePath, "WoW.exe").isFile -> "DOWNLOAD"
                             else -> stringResource(R.string.vanilla_play)
                         },
-                        primaryEnabled = !launching,
+                        primaryEnabled = !busy,
                         onPrimary = {
-                            if (!StorageUtils.hasStoragePermission(context, gamePath)) {
-                                status = "Grant storage access and try again."
-                                StorageUtils.requestManageExternalStoragePermission(context)
-                            } else {
-                                val selectedPath = gamePath
-                                status = ""
-                                launching = true
-                                scope.launch {
-                                    try {
-                                        val screenSize = if (resolution.fitWindow) fitScreenSizeToWindow(context, resolution.size) else resolution.size
-                                        val launchRenderScalePercent = renderScalePercent
-                                        val id = withContext(Dispatchers.IO) { prepareVanillaLaunch(context, selectedPath, maliDriver.driver, screenSize, launchRenderScalePercent) { status = it } }
-                                        onLaunch(id)
-                                    } catch (error: Exception) {
-                                        status = error.message ?: context.getString(R.string.vanilla_launch_failed)
-                                        launching = false
-                                    }
-                                }
-                            }
+                            if (gamePath.isBlank()) chooseFolder(start = true) else continueWithFolder()
                         },
-                        filesLabel = "FILES", onFiles = { folderPicker.launch(null) }, primaryIcon = Icons.Default.PlayArrow,
+                        filesLabel = "FILES", onFiles = { chooseFolder() }, primaryIcon = Icons.Default.PlayArrow,
                     )
-                    if (status.isNotEmpty()) {
+                    if (progress.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
-                        Text(status, color = if (launching) gold else Color(0xFFF1E7D5), fontSize = 11.sp, lineHeight = 15.sp)
+                        Text(progress, color = if (busy) gold else Color(0xFFF1E7D5), fontSize = 11.sp, lineHeight = 15.sp)
                     }
-                    if (launching) LinearProgressIndicator(Modifier.fillMaxWidth(), color = gold)
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = gold)
                 }
                 Column(Modifier.width(quickWidth)) { WowLauncherSettingsButton { showSettings = true } }
             }
         },
         footer = {
-                Text("RealmDeck Vanilla  |  OctoWoW", color = Color(0xFFE9DCC6), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("RealmDeck Vanilla  |  OctoWoW", Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TextButton(
+                    onClick = { showFeedback = true },
+                    modifier = Modifier.height(30.dp).focusHighlight(ButtonDefaults.textShape),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) { Text(stringResource(R.string.feedback_button), color = Color(0xFFF1E7D5), fontSize = 11.sp) }
         },
     )
     if (showAddons) VanillaAddonsScreen(gamePath) { showAddons = false }
+    if (showFeedback) FeedbackIssueDialog(context = context, onDismiss = { showFeedback = false })
+    if (showUpdate && !busy && !showAddons && !showAutoLogin && !showSettings) {
+        AlertDialog(
+            onDismissRequest = { showUpdate = false },
+            title = { Text("RealmDeck Vanilla ${availableUpdate?.version} is available") },
+            text = { Column { VanillaUpdates(availableUpdate, false) { availableUpdate = it } } },
+            confirmButton = { TextButton(onClick = { showUpdate = false }) { Text("Later") } },
+        )
+    }
     if (showAutoLogin) {
         AlertDialog(
             onDismissRequest = { showAutoLogin = false },
@@ -278,12 +379,16 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                     customCamera = true
                     settings.edit().putFloat("camera_zoom", camera).apply()
                 })
+                WowCameraSensitivityControl(cameraSensitivity, !launching) { percent ->
+                    cameraSensitivity = percent
+                    settings.edit().putInt(CAMERA_SENSITIVITY_PERCENT, percent).apply()
+                }
                 Text("Changes apply when the game starts.", fontSize = 11.sp)
             },
             appSettings = {
                 Text("Vanilla Client", color = gold, fontWeight = FontWeight.Bold)
-                Text("Folder: $gamePath", color = Color.White, fontSize = 12.sp)
-                OutlinedButton(onClick = { folderPicker.launch(null) }) { Text("Choose folder") }
+                Text("Folder: ${gamePath.ifBlank { "Not selected" }}", color = Color.White, fontSize = 12.sp)
+                OutlinedButton(enabled = !busy, onClick = { chooseFolder() }) { Text("Choose folder") }
                 OutlinedButton(onClick = {
                     val saved = BattleNetSignIn.loadVanilla(context)
                     account = saved?.account.orEmpty()
@@ -312,7 +417,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                     background = LauncherBackground.fromPreference(it)
                     settings.edit().putString("launcher_background", it).apply()
                 }
-                VanillaUpdates()
+                VanillaUpdates(availableUpdate, checkingUpdate) { availableUpdate = it }
             },
         )
     }
@@ -332,14 +437,13 @@ private fun VanillaChoice(label: String, current: String?, choices: Map<String, 
 }
 
 @Composable
-private fun VanillaUpdates() {
+private fun VanillaUpdates(release: AppUpdater.Release?, checking: Boolean, onRelease: (AppUpdater.Release?) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var release by remember { mutableStateOf<AppUpdater.Release?>(null) }
     Text("RealmDeck Vanilla · ${BuildConfig.VERSION_NAME}", fontSize = 12.sp)
-    OutlinedButton(enabled = !busy, onClick = {
+    OutlinedButton(enabled = !busy && !checking, onClick = {
         val target = release
         busy = true
         scope.launch {
@@ -347,11 +451,11 @@ private fun VanillaUpdates() {
                 if (target == null) {
                     message = "Checking for updates…"
                     val result = AppUpdater.checkResult(vanilla = true)
-                    release = result.release
+                    onRelease(result.release)
                     message = when {
                         result.failed -> "Couldn't check for the latest version."
-                        release == null -> "No Vanilla update is available in the latest release."
-                        else -> "Version ${release?.version} available."
+                        result.release == null -> "No Vanilla update is available in the latest release."
+                        else -> "Version ${result.release.version} available."
                     }
                 } else if (!AppUpdater.canInstall(context)) {
                     message = "Tap Update again after granting permission."
@@ -370,6 +474,6 @@ private fun VanillaUpdates() {
                 message = "Couldn't complete the update."
             } finally { busy = false }
         }
-    }) { Text(if (release == null) "Check for updates" else "Update Vanilla") }
+    }) { Text(if (checking) "Checking for updates…" else if (release == null) "Check for updates" else "Update Vanilla") }
     if (message.isNotEmpty()) Text(message, fontSize = 12.sp)
 }

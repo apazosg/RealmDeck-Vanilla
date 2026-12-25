@@ -43,8 +43,9 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.absoluteOffset
@@ -52,6 +53,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -79,7 +82,9 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
@@ -98,14 +103,17 @@ import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
 import com.winlator.xserver.XServer
 import kotlin.math.roundToInt
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
-internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, onWrite: (() -> Unit)? = null) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false) {
     if (xServer == null) return
     val context = LocalContext.current
     val settings = remember(context) { AssistantSettings(context) }
@@ -118,12 +126,14 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
+    var writing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var channelId by remember { mutableStateOf<Int?>(null) }
+    var selectedChannel by remember { mutableStateOf(AssistantChatChannel.SAY) }
     var panelOpen by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     var transcript by remember { mutableStateOf("") }
-    var choosingChannel by remember { mutableStateOf(false) }
-    var whisperMode by remember { mutableStateOf(false) }
     var whisperRecipient by remember { mutableStateOf("") }
     var delivery by remember { mutableStateOf<Job?>(null) }
     var status by remember { mutableStateOf("") }
@@ -132,7 +142,6 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
     var recognitionJob by remember { mutableStateOf<Job?>(null) }
     var finalTranscript by remember { mutableStateOf("") }
 
-    var finishRequested by remember { mutableStateOf(false) }
     var processing by remember { mutableStateOf(false) }
     var prepared by remember { mutableStateOf<SpeechRecognizer?>(null) }
 
@@ -160,7 +169,6 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
             currentMlKit.close()
         }
         listening = false
-        finishRequested = false
         processing = false
         current?.cancel()
         current?.destroy()
@@ -168,7 +176,6 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
 
     fun handleRecognitionError(error: Int) {
         if (transcript.isNotBlank()) {
-            choosingChannel = finishRequested
             stopListening()
             status = ""
             return
@@ -216,7 +223,6 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
                 override fun onResults(results: Bundle?) {
                     if (recognizer !== localRecognizer) return
                     val recognizedText = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull { it.isNotBlank() }
-                    val choose = finishRequested
                     stopListening()
                     if (!recognizedText.isNullOrBlank()) {
                         finalTranscript = appendTranscript(finalTranscript, recognizedText)
@@ -226,7 +232,6 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
                         status = "No se reconoció ninguna frase."
                         return
                     }
-                    choosingChannel = choose
                     status = ""
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
@@ -263,7 +268,6 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
         if (!awaitingResult) {
             requestFinalResult()
         } else {
-            choosingChannel = finishRequested && transcript.isNotBlank()
             stopListening()
             status = if (transcript.isBlank()) "El dictado local no respondió. Vuelve a grabar." else ""
         }
@@ -274,9 +278,6 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
         panelOpen = true
         transcript = ""
         finalTranscript = ""
-        choosingChannel = false
-        whisperMode = false
-        whisperRecipient = ""
         status = ""
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             status = "Permite el micrófono para dictar."
@@ -355,16 +356,19 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
     }
 
     fun publishTo(channel: AssistantChatChannel) {
-        if (sending || transcript.isBlank()) return
+        val message = if (writing) draft else transcript
+        if (sending || message.isBlank()) return
         if (channel == AssistantChatChannel.WHISPER && !isAssistantCharacterName(whisperRecipient)) {
             status = context.getString(R.string.assistant_chat_invalid_recipient)
             return
         }
+        if (!writing) stopListening()
         sending = true
         status = "Enviando al juego…"
         delivery = scope.launch {
-            status = when (sendAssistantChat(xServer, channel, transcript, whisperRecipient)) {
+            status = when (sendAssistantChat(xServer, channel, message, whisperRecipient, channelId, closeChatAfterSend = !vanilla)) {
                 AssistantChatSendResult.SENT -> {
+                    if (writing) draft = ""
                     panelOpen = false
                     ""
                 }
@@ -418,6 +422,11 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
         )
 
         fun dictate() {
+            channelId = null
+            writing = false
+            selectedChannel = AssistantChatChannel.SAY
+            whisperRecipient = ""
+            transcript = ""
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 startListening()
             } else {
@@ -445,9 +454,17 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
                         robotPosition = clamp(clamp(robotPosition) + amount)
                     }
                 }
-        if (onWrite != null) {
+        if (vanilla) {
+            fun write() {
+                channelId = null
+                writing = true
+                selectedChannel = AssistantChatChannel.SAY
+                whisperRecipient = ""
+                status = ""
+                panelOpen = true
+            }
             Box(
-                modifier = buttonModifier.combinedClickable(onClick = onWrite, onLongClick = ::dictate, onLongClickLabel = "Dictar"),
+                modifier = buttonModifier.combinedClickable(onClick = ::write, onLongClick = ::dictate, onLongClickLabel = "Dictar"),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Default.ChatBubble, contentDescription = "Escribir en el chat", modifier = Modifier.size(28.dp), tint = Color(0xFFFFDEA1))
@@ -460,14 +477,24 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
     }
 
     if (panelOpen) {
+        var directory by remember(xServer) { mutableStateOf<AssistantChatDirectory?>(null) }
+        LaunchedEffect(xServer) {
+            if (vanilla) {
+                try {
+                    directory = withTimeoutOrNull(5_000L) { assistantChatDirectory(xServer) }
+                } catch (_: AssistantChatReadException) {
+                    // Numeric destinations and manual whispers work without a snapshot.
+                }
+            }
+        }
+        val channels = directory?.channels.orEmpty()
+
         Dialog(
             onDismissRequest = {
                 delivery?.cancel()
                 sending = false
                 stopListening()
                 transcript = ""
-                choosingChannel = false
-                whisperMode = false
                 panelOpen = false
             },
             properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -478,42 +505,78 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
                 dialogWindow?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
             Surface(
-                modifier = Modifier.padding(16.dp).widthIn(max = 600.dp).fillMaxWidth()
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).widthIn(max = 600.dp).fillMaxWidth()
                     .background(chatRim, WowForeverDialogStyle.shape).padding(2.dp)
                     .background(Color.Black, WowForeverDialogStyle.shape).padding(2.dp).frameBorder(),
                 color = WowForeverDialogStyle.background.copy(alpha = 0.94f),
                 shape = WowForeverDialogStyle.shape,
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.assistant_chat_voice_title), Modifier.weight(1f), color = Color(0xFFFFDEA1), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        if (!sending && !choosingChannel) {
-                            ChatButton(onClick = {
-                                when {
-                                    transcript.isNotBlank() -> {
-                                        stopListening()
-                                        status = ""
-                                        choosingChannel = true
-                                    }
-                                    listening && !finishRequested -> {
-                                        finishRequested = true
-                                        requestFinalResult()
-                                    }
-                                    !listening -> status = "No se reconoció ninguna frase."
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (writing) "Chat" else stringResource(R.string.assistant_chat_voice_title), Modifier.weight(1f), maxLines = 1, color = Color(0xFFFFDEA1), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        val keyboard = LocalSoftwareKeyboardController.current
+                        var expanded by remember { mutableStateOf(false) }
+                        Box {
+                            ChatButton(secondary = true, enabled = !sending, onClick = { keyboard?.hide(); expanded = true }) {
+                                val destination = channelId?.let { "/$it ${channels[it].orEmpty()}" }
+                                    ?: stringResource(channelLabelResource(selectedChannel))
+                                Text(destination, Modifier.widthIn(max = 132.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Icon(Icons.Default.ArrowDropDown, stringResource(R.string.assistant_chat_choose_channel))
+                            }
+                            DropdownMenu(
+                                expanded = expanded,
+                                onDismissRequest = { expanded = false },
+                                containerColor = WowForeverDialogStyle.background,
+                                shape = WowForeverDialogStyle.shape,
+                            ) {
+                                val destinations = AssistantChatChannel.entries.flatMap { channel ->
+                                    if (vanilla && channel == AssistantChatChannel.GENERAL) {
+                                        val ids = if (channels.isEmpty()) 1..10 else channels.keys.sorted()
+                                        ids.map { channel to it }
+                                    } else listOf(channel to null)
                                 }
-                            }) { Text(stringResource(R.string.assistant_chat_send)) }
+                                destinations.forEach { (channel, id) ->
+                                    val emblem = when (channel) {
+                                        AssistantChatChannel.SAY -> Icons.Default.ChatBubble
+                                        AssistantChatChannel.YELL -> Icons.Default.Campaign
+                                        AssistantChatChannel.WHISPER -> Icons.Default.Mail
+                                        AssistantChatChannel.GENERAL -> Icons.Default.Public
+                                        AssistantChatChannel.PARTY -> Icons.Default.Group
+                                        AssistantChatChannel.GUILD -> Icons.Default.Shield
+                                        AssistantChatChannel.RAID -> Icons.Default.Flag
+                                    }
+                                    val color = if (channel == selectedChannel && id == channelId) WowForeverDialogStyle.gold else WowForeverDialogStyle.muted
+                                    DropdownMenuItem(
+                                        text = {
+                                            val label = if (id == null) stringResource(channelLabelResource(channel))
+                                                else "/$id ${channels[id].orEmpty()}"
+                                            Text(label, color = color)
+                                        },
+                                        leadingIcon = { Icon(emblem, null, tint = color) },
+                                        onClick = {
+                                            channelId = id
+                                            selectedChannel = channel
+                                            expanded = false
+                                            if (status == context.getString(R.string.assistant_chat_invalid_recipient)) status = ""
+                                        },
+                                    )
+                                }
+                            }
                         }
+                        ChatButton(
+                            onClick = { publishTo(selectedChannel) },
+                            enabled = !sending && (if (writing) draft else transcript).isNotBlank() &&
+                                (selectedChannel != AssistantChatChannel.WHISPER || whisperRecipient.isNotBlank()),
+                        ) { Text(stringResource(R.string.assistant_chat_send)) }
                         IconButton(onClick = {
                             delivery?.cancel()
                             sending = false
                             stopListening()
                             transcript = ""
-                            choosingChannel = false
-                            whisperMode = false
                             panelOpen = false
                         }, modifier = Modifier.size(36.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = WowForeverDialogStyle.gold)
@@ -521,85 +584,96 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false, o
                     }
                     Column(
                         modifier = Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text(status, color = if (status.startsWith("No se") || status.startsWith("El reconocimiento") || status.startsWith("Permite") || status.startsWith("Error") || status.startsWith("Falló")) MaterialTheme.colorScheme.error else WowForeverDialogStyle.muted)
-                        if (transcript.isNotBlank()) {
-                            Text(stringResource(R.string.assistant_chat_transcript, transcript), color = WowForeverDialogStyle.muted)
-                        }
-                        if (!listening && !sending && status.isNotBlank()) {
-                            ChatButton(onClick = { startListening() }) {
-                                Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Text(stringResource(R.string.assistant_chat_record), modifier = Modifier.padding(start = 6.dp))
+                        val focus = remember { FocusRequester() }
+                        if (selectedChannel == AssistantChatChannel.WHISPER) {
+                            val keyboard = LocalSoftwareKeyboardController.current
+                            val contacts = remember(directory, whisperRecipient) {
+                                directory?.contacts.orEmpty().filter {
+                                    it.name.contains(whisperRecipient, ignoreCase = true) && it.online != false
+                                }
                             }
-                        }
-                        if (choosingChannel && !sending) {
-                            Text(stringResource(R.string.assistant_chat_choose_channel), color = WowForeverDialogStyle.muted)
-                            if (whisperMode) {
-                                ChatButton(secondary = true, onClick = {
-                                    whisperMode = false
-                                    whisperRecipient = ""
-                                }) {
-                                    Text(stringResource(R.string.assistant_chat_back_to_channels), color = WowForeverDialogStyle.gold)
-                                }
-                                OutlinedTextField(
-                                    value = whisperRecipient,
-                                    onValueChange = { whisperRecipient = it },
-                                    label = { Text(stringResource(R.string.assistant_chat_whisper_recipient)) },
-                                    singleLine = true,
-                                    shape = WowForeverDialogStyle.shape,
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = WowForeverDialogStyle.muted,
-                                        unfocusedTextColor = WowForeverDialogStyle.muted,
-                                        focusedBorderColor = WowForeverDialogStyle.gold,
-                                        unfocusedBorderColor = WowForeverDialogStyle.muted,
-                                        focusedLabelColor = WowForeverDialogStyle.gold,
-                                        unfocusedLabelColor = WowForeverDialogStyle.muted,
-                                        cursorColor = WowForeverDialogStyle.gold,
-                                    ),
-                                )
-                                ChatButton(
-                                    onClick = { publishTo(AssistantChatChannel.WHISPER) },
-                                ) {
-                                    Text(stringResource(R.string.assistant_chat_send_whisper))
-                                }
-                            } else {
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    AssistantChatChannel.entries.forEach { channel ->
-                                        ChatButton(
-                                            secondary = true,
-                                            onClick = {
-                                                if (channel == AssistantChatChannel.WHISPER) whisperMode = true
-                                                else publishTo(channel)
-                                            },
-                                        ) {
-                                            val emblem = when (channel) {
-                                                AssistantChatChannel.SAY -> Icons.Default.ChatBubble
-                                                AssistantChatChannel.YELL -> Icons.Default.Campaign
-                                                AssistantChatChannel.WHISPER -> Icons.Default.Mail
-                                                AssistantChatChannel.GENERAL -> Icons.Default.Public
-                                                AssistantChatChannel.PARTY -> Icons.Default.Group
-                                                AssistantChatChannel.GUILD -> Icons.Default.Shield
-                                                AssistantChatChannel.RAID -> Icons.Default.Flag
+                            OutlinedTextField(
+                                value = whisperRecipient,
+                                onValueChange = {
+                                    whisperRecipient = it
+                                    if (status == context.getString(R.string.assistant_chat_invalid_recipient)) status = ""
+                                },
+                                readOnly = sending,
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text(stringResource(R.string.assistant_chat_whisper_recipient)) },
+                                singleLine = true,
+                                shape = WowForeverDialogStyle.shape,
+                                colors = chatFieldColors(),
+                            )
+                            if (contacts.isNotEmpty() && !sending) {
+                                LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(contacts, key = { it.name }) { contact ->
+                                        ChatButton(secondary = contact.name != whisperRecipient, onClick = {
+                                            whisperRecipient = contact.name
+                                            if (writing) {
+                                                focus.requestFocus()
+                                                keyboard?.show()
+                                            } else keyboard?.hide()
+                                            if (status == context.getString(R.string.assistant_chat_invalid_recipient)) status = ""
+                                        }) {
+                                            Column {
+                                                Text(contact.name)
+                                                val source = when (contact.source.substringBefore(',')) {
+                                                    "recent" -> R.string.assistant_chat_recent
+                                                    "target" -> R.string.assistant_chat_target
+                                                    "friend" -> R.string.assistant_chat_friend
+                                                    else -> R.string.assistant_chat_nearby
+                                                }
+                                                Text(stringResource(source), style = MaterialTheme.typography.labelSmall)
                                             }
-                                            Icon(emblem, null, Modifier.padding(end = 6.dp).size(18.dp), tint = WowForeverDialogStyle.gold)
-                                            Text(stringResource(channelLabelResource(channel)))
                                         }
                                     }
                                 }
                             }
                         }
+                        if (writing) {
+                            LaunchedEffect(Unit) { focus.requestFocus() }
+                            OutlinedTextField(
+                                value = draft,
+                                onValueChange = { draft = it },
+                                readOnly = sending,
+                                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                                maxLines = 3,
+                                shape = WowForeverDialogStyle.shape,
+                                colors = chatFieldColors(),
+                            )
+                        }
+                        if (status.isNotBlank()) Text(status, color = if (status.startsWith("No se") || status.startsWith("El reconocimiento") || status.startsWith("Permite") || status.startsWith("Error") || status.startsWith("Falló")) MaterialTheme.colorScheme.error else WowForeverDialogStyle.muted)
+                        if (!writing && transcript.isNotBlank()) {
+                            Text(stringResource(R.string.assistant_chat_transcript, transcript), color = WowForeverDialogStyle.muted)
+                        }
+                        if (!writing && !listening && !sending && status.isNotBlank()) {
+                            ChatButton(onClick = { startListening() }) {
+                                Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text(stringResource(R.string.assistant_chat_record), modifier = Modifier.padding(start = 6.dp))
+                            }
+                        }
+
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun chatFieldColors() = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = WowForeverDialogStyle.muted,
+        unfocusedTextColor = WowForeverDialogStyle.muted,
+        focusedBorderColor = WowForeverDialogStyle.gold,
+        unfocusedBorderColor = WowForeverDialogStyle.muted,
+        focusedLabelColor = WowForeverDialogStyle.gold,
+        unfocusedLabelColor = WowForeverDialogStyle.muted,
+        cursorColor = WowForeverDialogStyle.gold,
+    )
 
 private fun channelLabelResource(channel: AssistantChatChannel): Int = when (channel) {
     AssistantChatChannel.SAY -> R.string.assistant_chat_channel_say
@@ -627,10 +701,12 @@ private val chatBrass = Brush.verticalGradient(listOf(Color(0xFFFFD993), WowFore
 private fun ChatButton(
     onClick: () -> Unit,
     secondary: Boolean = false,
+    enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier.heightIn(min = 44.dp).background(if (secondary) chatSteel else chatBrass, WowForeverDialogStyle.shape),
         shape = WowForeverDialogStyle.shape,
         border = BorderStroke(1.dp, chatRim),

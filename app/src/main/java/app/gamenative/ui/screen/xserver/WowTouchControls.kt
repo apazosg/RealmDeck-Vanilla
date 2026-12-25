@@ -13,6 +13,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -46,26 +48,42 @@ internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRo
         val knobDiameter = viewport?.let { context.stickSize * it.height * 0.4f } ?: 0f
         if (viewport != null && knobDiameter > 0f) {
             val stickDiameter = context.stickSize * viewport.height
-            val knobOffset = touchRouter.stickKnobOffset.value
+            val animDuration = if (touchRouter.stickActive.value) 0 else 160
+            val originX = animateFloatAsState(
+                if (touchRouter.stickActive.value) touchRouter.stickOriginOffset.value.x else 0f,
+                tween(animDuration), label = "stick-origin-x",
+            ).value
+            val originY = animateFloatAsState(
+                if (touchRouter.stickActive.value) touchRouter.stickOriginOffset.value.y else 0f,
+                tween(animDuration), label = "stick-origin-y",
+            ).value
+            val knobX = animateFloatAsState(
+                if (touchRouter.stickActive.value) touchRouter.stickKnobOffset.value.x else 0f,
+                tween(animDuration), label = "stick-knob-x",
+            ).value
+            val knobY = animateFloatAsState(
+                if (touchRouter.stickActive.value) touchRouter.stickKnobOffset.value.y else 0f,
+                tween(animDuration), label = "stick-knob-y",
+            ).value
             Box(
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            (viewport.left + context.stickX * viewport.width - stickDiameter / 2f).roundToInt(),
-                            (viewport.top + context.stickY * viewport.height - stickDiameter / 2f).roundToInt(),
+                            (viewport.left + context.stickX * viewport.width + originX - stickDiameter / 2f).roundToInt(),
+                            (viewport.top + context.stickY * viewport.height + originY - stickDiameter / 2f).roundToInt(),
                         )
                     }
                     .size(with(androidx.compose.ui.platform.LocalDensity.current) { stickDiameter.toDp() })
                     .background(Color(0x664A4A4A), CircleShape)
                     .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
-                    .alpha(opacity),
+                    .alpha(opacity * if (touchRouter.stickActive.value) 0.9f else 0.55f),
             )
             Box(
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            (viewport.left + context.stickX * viewport.width + knobOffset.x - knobDiameter / 2f).roundToInt(),
-                            (viewport.top + context.stickY * viewport.height + knobOffset.y - knobDiameter / 2f).roundToInt(),
+                            (viewport.left + context.stickX * viewport.width + originX + knobX - knobDiameter / 2f).roundToInt(),
+                            (viewport.top + context.stickY * viewport.height + originY + knobY - knobDiameter / 2f).roundToInt(),
                         )
                     }
                     .size(with(androidx.compose.ui.platform.LocalDensity.current) { knobDiameter.toDp() })
@@ -77,7 +95,7 @@ internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRo
                         CircleShape,
                     )
                     .border(1.dp, Color(0xFFFFF0C4).copy(alpha = 0.85f), CircleShape)
-                    .alpha(opacity),
+                    .alpha(opacity * if (touchRouter.stickActive.value) 0.9f else 0.55f),
             )
         }
         if (viewport != null && context.jumpSize > 0f) {
@@ -127,8 +145,13 @@ internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRo
                         xServer?.let {
                             if (context.rightClickInteract) {
                                 it.injectPointerMove(it.screenInfo.width.toInt() / 2, it.screenInfo.height.toInt() / 2)
-                                it.injectPointerButtonPress(com.winlator.xserver.Pointer.Button.BUTTON_RIGHT)
-                                it.injectPointerButtonRelease(com.winlator.xserver.Pointer.Button.BUTTON_RIGHT)
+                                if (context.autoLoot) it.injectKeyPress(XKeycode.KEY_SHIFT_L)
+                                try {
+                                    it.injectPointerButtonPress(com.winlator.xserver.Pointer.Button.BUTTON_RIGHT)
+                                    it.injectPointerButtonRelease(com.winlator.xserver.Pointer.Button.BUTTON_RIGHT)
+                                } finally {
+                                    if (context.autoLoot) it.injectKeyRelease(XKeycode.KEY_SHIFT_L)
+                                }
                             } else {
                                 it.injectKeyPress(XKeycode.KEY_F)
                                 it.injectKeyRelease(XKeycode.KEY_F)
