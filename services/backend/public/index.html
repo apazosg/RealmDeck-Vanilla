@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#10110f">
-  <meta name="description" content="Realmdeck is an independent Android ARM64 project for playing WoW Forever. Work in progress; device compatibility varies.">
+  <meta name="description" content="Realmdeck is an independent Android ARM64 project for playing WoW Forever and Vanilla 1.12 on Android. Work in progress; device compatibility varies.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M20 2 38 12v16L20 38 2 28V12z' fill='%2310110f' stroke='%23e2bb70'/%3E%3Cpath d='M20 10v20m-7-16 14 8m0-8-14 8' fill='none' stroke='%23e2bb70'/%3E%3C/svg%3E">
-  <title>Realmdeck — WoW Forever on Android</title>
+  <title>Realmdeck — WoW Forever &amp; Vanilla on Android</title>
   <style>
     :root {
       color-scheme: dark;
@@ -43,11 +43,14 @@
     h1 { margin: 22px 0 20px; font: 400 clamp(50px, 6.2vw, 78px)/.98 var(--serif); letter-spacing: -.055em; }
     h1 span { color: var(--gold); font-style: italic; }
     .lead { max-width: 490px; margin: 0; color: #b8b7ae; font-size: 16px; line-height: 1.75; }
-    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 21px; margin-top: 31px; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 31px; }
     .button { min-height: 50px; display: inline-flex; align-items: center; justify-content: center; gap: 11px; padding: 0 19px; background: var(--gold); color: #17150f; text-decoration: none; font-size: 13px; font-weight: 750; border: 1px solid var(--gold); transition: background .18s ease, transform .18s ease; }
     .button:hover { background: #f0cd89; transform: translateY(-2px); }
+    .button.secondary { background: transparent; color: var(--gold); }
+    .button.secondary:hover { background: rgba(226,187,112,.12); }
     .text-link { color: #d3d0c7; text-decoration: none; font-size: 13px; transition: color .18s ease; }
     .release-note { margin: 13px 0 0; color: var(--dim); font-size: 11px; letter-spacing: .025em; }
+    .release-note + .release-note { margin-top: 4px; }
     .release-note a { color: #aaa99f; text-underline-offset: 3px; }
     .art { position: relative; min-height: 390px; display: grid; place-items: center; isolation: isolate; }
     .art::before { content: ""; position: absolute; width: min(390px, 90%); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, rgba(174,130,54,.17), rgba(174,130,54,.04) 48%, transparent 70%); z-index: -2; }
@@ -70,11 +73,19 @@
     h2 { margin: 9px 0 0; font: 400 clamp(30px, 4vw, 42px)/1.1 var(--serif); letter-spacing: -.03em; }
     .section-intro { max-width: 360px; margin: 0 0 3px; color: var(--muted); font-size: 13px; line-height: 1.65; }
     .features { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); }
-    .feature { min-height: 170px; padding: 22px 20px; border-right: 1px solid var(--line); }
-    .feature:last-child { border-right: 0; }
+    .feature { min-height: 170px; padding: 22px 20px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .feature:nth-child(4n) { border-right: 0; }
+    .feature:nth-last-child(-n+4) { border-bottom: 0; }
     .feature-icon { height: 25px; color: var(--gold); }
     .feature h3 { margin: 18px 0 8px; font-size: 14px; font-weight: 650; }
     .feature p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.65; }
+    .versions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; }
+    .version { padding: 24px 24px 22px; background: var(--panel); border: 1px solid var(--line); }
+    .version h3 { margin: 15px 0 10px; font: 26px var(--serif); }
+    .version p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+    .version-meta { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--dim); font-size: 11px; line-height: 1.7; }
+    .version-meta a { color: #d3d0c7; text-underline-offset: 3px; }
+    .version-meta a:hover { color: var(--gold); }
     .details { display: grid; grid-template-columns: 1fr 1fr; gap: 70px; border-top: 1px solid var(--line); padding-block: 61px 67px; }
     .detail h2 { margin-bottom: 20px; font-size: 34px; }
     .steps { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; counter-reset: step; }
@@ -88,14 +99,14 @@
     .footer { border-top: 1px solid var(--line); padding-block: 25px 31px; display: flex; align-items: center; justify-content: space-between; gap: 20px; color: var(--dim); font-size: 10px; line-height: 1.6; }
     .footer p { max-width: 650px; margin: 0; }
     .footer .disclaimer { margin-top: 12px; color: var(--muted); font-size: 12px; }
-    .footer-links { display: flex; gap: 19px; white-space: nowrap; }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 19px; white-space: nowrap; }
     .footer a { color: #c7c4ba; text-underline-offset: 3px; }
     @media (max-width: 760px) {
       .wrap { width: min(100% - 40px, 560px); }
       .topbar { height: 70px; }
       .nav { gap: 17px; font-size: 11px; }
       .nav a:first-child { display: none; }
-      .hero { grid-template-columns: 1fr; gap: 4px; min-height: auto; padding-block: 68px 48px; }
+      .hero { grid-template-columns: 1fr; gap: 4px; min-height: auto; padding-block: 68px 22px; }
       h1 { font-size: clamp(54px, 13vw, 72px); }
       .lead { font-size: 14px; }
       .art { min-height: 320px; margin-top: 6px; }
@@ -107,8 +118,11 @@
       .section-intro { margin-top: 14px; }
       .features { grid-template-columns: repeat(2, 1fr); }
       .feature { min-height: 155px; padding: 19px 16px; }
-      .feature:nth-child(2) { border-right: 0; }
-      .feature:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+      .feature:nth-child(4n) { border-right: 1px solid var(--line); }
+      .feature:nth-child(2n) { border-right: 0; }
+      .feature:nth-last-child(-n+4) { border-bottom: 1px solid var(--line); }
+      .feature:nth-last-child(-n+2) { border-bottom: 0; }
+      .versions { grid-template-columns: 1fr; gap: 16px; }
       .details { grid-template-columns: 1fr; gap: 44px; padding-block: 48px; }
       .detail h2 { font-size: 31px; }
       .footer { align-items: flex-start; flex-direction: column; }
@@ -134,7 +148,7 @@
     <nav class="nav" aria-label="Main navigation">
       <a href="#features">The project</a>
       <a href="https://github.com/apazosg/Realmdeck-Android">GitHub</a>
-      <a class="nav-download" href="https://github.com/apazosg/Realmdeck-Android/releases/download/v0.1.0/Realmdeck-Android-0.1.0.apk">Download APK <span aria-hidden="true">↗</span></a>
+      <a class="nav-download" href="#versions">Downloads <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
 
@@ -143,16 +157,21 @@
       <div>
         <div class="eyebrow">A personal Android project</div>
         <h1 id="hero-title">A world<br>in your <span>hands.</span></h1>
-        <p class="lead">Play WoW Forever on Android with a virtual joystick, a radial ability wheel and voice-to-text chat. No physical keyboard required.</p>
+        <p class="lead">Play World of Warcraft on Android. <strong>Realmdeck</strong> brings WoW Forever to your phone, and <strong>RealmDeck Vanilla</strong> does the same for Vanilla 1.12 on OctoWoW — with touch controls, addons and a mobile-first interface. No physical keyboard required.</p>
         <div class="actions">
           <a class="button" href="https://github.com/apazosg/Realmdeck-Android/releases/download/v0.1.0/Realmdeck-Android-0.1.0.apk" aria-label="Download Realmdeck version 0.1.0 APK">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v3h16v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download Realmdeck 0.1.0
           </a>
+          <a class="button secondary" href="https://github.com/apazosg/RealmDeck-Vanilla/releases/download/v0.1.0/RealmDeck-Vanilla-0.1.0.apk" aria-label="Download RealmDeck Vanilla version 0.1.0 APK">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v3h16v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Download Vanilla 0.1.0
+          </a>
           <a class="text-link" href="https://github.com/apazosg/Realmdeck-Android">Read the project README <span aria-hidden="true">↗</span></a>
           <a class="text-link" href="https://ko-fi.com/realmdeck">Support on Ko-fi <span aria-hidden="true">↗</span></a>
         </div>
-        <p class="release-note">Latest release · December 13, 2026 · APK ~177 MiB · <a href="https://github.com/apazosg/Realmdeck-Android/releases/tag/v0.1.0">Release notes</a></p>
+        <p class="release-note">WoW Forever · Realmdeck 0.1.0 · December 13, 2026 · APK ~177 MiB · <a href="https://github.com/apazosg/Realmdeck-Android/releases/tag/v0.1.0">Release notes</a></p>
+        <p class="release-note">Vanilla 1.12 · RealmDeck Vanilla 0.1.0 · December 25, 2026 · APK ~188 MiB · <a href="https://github.com/apazosg/RealmDeck-Vanilla/releases/tag/v0.1.0">Release notes</a></p>
       </div>
       <div class="art" aria-hidden="true">
         <div class="orbit"></div>
@@ -167,6 +186,29 @@
       </div>
     </section>
 
+    <section class="section" id="versions">
+      <div class="wrap">
+        <div class="section-head">
+          <div><div class="eyebrow">Choose your version</div><h2>Two worlds, one project.</h2></div>
+          <p class="section-intro">Both builds share the same touch-first experience and are built from the same codebase.</p>
+        </div>
+        <div class="versions">
+          <article class="version">
+            <div class="eyebrow">WoW Forever</div>
+            <h3>Realmdeck</h3>
+            <p>The original build for World of Warcraft Forever. Play with your Battle.net account or switch between the Classic Forever and Forever Plus profiles. Includes Realmdeck Go touch controls, frame generation (TFG), voice-to-text chat and addon management.</p>
+            <div class="version-meta"><a href="https://github.com/apazosg/Realmdeck-Android/releases/download/v0.1.0/Realmdeck-Android-0.1.0.apk">Download Realmdeck 0.1.0</a> · ~177 MiB · <a href="https://github.com/apazosg/Realmdeck-Android/releases/tag/v0.1.0">Release notes</a></div>
+          </article>
+          <article class="version">
+            <div class="eyebrow">Vanilla 1.12 · OctoWoW</div>
+            <h3>RealmDeck Vanilla</h3>
+            <p>A dedicated launcher for OctoWoW. Downloads the Vanilla client in the app, then adds touch controls, an editable HUD, touch chat with channels and nearby whisper suggestions, the OctoWoW addon catalog with Questie-Octo enabled by default, and ClassicAPI/AIO compatibility.</p>
+            <div class="version-meta"><a href="https://github.com/apazosg/RealmDeck-Vanilla/releases/download/v0.1.0/RealmDeck-Vanilla-0.1.0.apk">Download RealmDeck Vanilla 0.1.0</a> · ~188 MiB · <a href="https://github.com/apazosg/RealmDeck-Vanilla/releases/tag/v0.1.0">Release notes</a></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <section class="section" id="features">
       <div class="wrap">
         <div class="section-head">
@@ -174,10 +216,14 @@
           <p class="section-intro">Move with your thumb, cast with a swipe and check your frame rate without leaving the game.</p>
         </div>
         <div class="features">
-          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M5 5h14v14H5zM9 9h6v6H9zM2 9h3m14 0h3M2 15h3m14 0h3M9 2v3m6-3v3m-6 14v3m6-3v3" stroke="currentColor" stroke-width="1.3"/></svg></div><h3>Frame generation</h3><p>Choose 30, 45 or 60 FPS and compare original and visual frame rates. TFG on Adreno is experimental.</p></article>
-          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M7 9h10a4 4 0 0 1 3.8 5.2l-.8 2.6a2 2 0 0 1-3.2 1l-2.1-1.6H9.3l-2.1 1.6a2 2 0 0 1-3.2-1l-.8-2.6A4 4 0 0 1 7 9Z" stroke="currentColor" stroke-width="1.3"/><path d="M8 11v4m-2-2h4m6-1h.01M18 14h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div><h3>Realmdeck Go</h3><p>Use touch controls or a gamepad. Our mobile interface builds on <a href="https://github.com/racha/ForeverGo">ForeverGo by racha</a>.</p></article>
-          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M4 4h16v16H4zM8 8h8v8H8zM2 8h2m16 0h2M2 16h2m16 0h2" stroke="currentColor" stroke-width="1.3"/></svg></div><h3>Addons</h3><p>Discover and manage supported addons from your launcher.</p></article>
-          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M12 3v3m0 12v3M3 12h3m12 0h3m-2.6-6.4-2.1 2.1m-8.6 8.6-2.1 2.1m0-12.8 2.1 2.1m8.6 8.6 2.1 2.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.3"/></svg></div><h3>Voice-to-text chat</h3><p>Dictate a message, review it and choose a channel. On-device recognition depends on your phone and language.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M7 9h10a4 4 0 0 1 3.8 5.2l-.8 2.6a2 2 0 0 1-3.2 1l-2.1-1.6H9.3l-2.1 1.6a2 2 0 0 1-3.2-1l-.8-2.6A4 4 0 0 1 7 9Z" stroke="currentColor" stroke-width="1.3"/><path d="M8 11v4m-2-2h4m6-1h.01M18 14h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div><h3>Touch controls</h3><p>Virtual joystick, floating strafe stick, radial ability wheel and an editable HUD. Play with touch or a gamepad.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M5 5h14v14H5zM9 9h6v6H9zM2 9h3m14 0h3M2 15h3m14 0h3M9 2v3m6-3v3m-6 14v3m6-3v3" stroke="currentColor" stroke-width="1.3"/></svg></div><h3>Frame generation</h3><p>Choose 30, 45 or 60 FPS and compare original and visual frame rates. TFG can be toggled without restarting; Adreno support is experimental.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M12 3v3m0 12v3M3 12h3m12 0h3m-2.6-6.4-2.1 2.1m-8.6 8.6-2.1 2.1m0-12.8 2.1 2.1m8.6 8.6 2.1 2.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.3"/></svg></div><h3>Touch chat</h3><p>Channel picker, nearby whisper suggestions and voice-to-text dictation. On-device recognition depends on your phone and language.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M4 4h16v16H4zM8 8h8v8H8zM2 8h2m16 0h2M2 16h2m16 0h2" stroke="currentColor" stroke-width="1.3"/></svg></div><h3>Addons</h3><p>Install and manage supported addons from the OctoWoW catalog, with Questie-Octo enabled by default in Vanilla and ClassicAPI/AIO compatibility.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div><h3>Mobile UI</h3><p>Realmdeck Go plus enlarged bags, loot and spellbook panels, XP bar, native AutoLoot and long-press item use.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><rect x="4" y="5" width="16" height="11" rx="2" stroke="currentColor" stroke-width="1.3"/><path d="M8 19h8M12 16v3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div><h3>Graphics profiles</h3><p>Mali (PanVK) and Adreno (Turnip) profiles, plus a System Vulkan option for Mali devices. No root required.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v3h16v-3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h3>Easy setup</h3><p>Install the game client from the launcher, save credentials separately per profile and update from GitHub releases.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M4 5h16v11H9l-5 4z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 10h6M9 13h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div><h3>Feedback built in</h3><p>Report bugs or send suggestions directly from the launcher, with diagnostics and performance traces when you choose to send them.</p></article>
         </div>
       </div>
     </section>
@@ -186,9 +232,9 @@
       <div class="detail">
         <div class="eyebrow">Your first steps</div><h2>Ready to explore?</h2>
         <ol class="steps">
-          <li><span>Download and install the <a href="https://github.com/apazosg/Realmdeck-Android/releases/download/v0.1.0/Realmdeck-Android-0.1.0.apk">Realmdeck APK</a>.</span></li>
-          <li><span>Install the game files you are entitled to use, then let Realmdeck set things up.</span></li>
-          <li><span>Choose your account and enter the game. The <a href="https://github.com/apazosg/Realmdeck-Android">project README</a> has the full setup guide.</span></li>
+          <li><span>Download and install the <a href="https://github.com/apazosg/Realmdeck-Android/releases/download/v0.1.0/Realmdeck-Android-0.1.0.apk">Realmdeck APK</a> or the <a href="https://github.com/apazosg/RealmDeck-Vanilla/releases/download/v0.1.0/RealmDeck-Vanilla-0.1.0.apk">RealmDeck Vanilla APK</a>.</span></li>
+          <li><span>Install the game files you are entitled to use, then let the launcher set things up. RealmDeck Vanilla can download the OctoWoW client for you.</span></li>
+          <li><span>Choose your account and enter the game. The <a href="https://github.com/apazosg/Realmdeck-Android">project README</a> and <a href="https://github.com/apazosg/RealmDeck-Vanilla">Vanilla README</a> have the full setup guides.</span></li>
         </ol>
       </div>
       <div class="detail" id="requirements">
@@ -196,20 +242,21 @@
         <ul class="requirements">
           <li><span>Android</span><b>Android 10 or later</b></li>
           <li><span>Device architecture</span><b>ARM64</b></li>
-          <li><span>Storage</span><b>About 60 GB + 4 GB</b></li>
+          <li><span>Storage</span><b>About 60 GB + 4 GB for WoW Forever; varies for Vanilla</b></li>
           <li><span>Graphics</span><b>Compatible GPU required</b></li>
+          <li><span>Root</span><b>Not required</b></li>
         </ul>
-        <p class="caveat">The game needs roughly 60 GB; allow another 4 GB for the runtime. Compatibility and performance vary by device. Mali support is experimental, and Android 10+ alone does not guarantee compatibility. Realmdeck does not include game files.</p>
+        <p class="caveat">Realmdeck does not include game files. Compatibility and performance vary by device. The author and his wife play on a Pixel 10a and a POCO X8 Pro Max, but that is not a guarantee for other phones. Mali support is experimental, and Android 10+ alone does not guarantee compatibility.</p>
       </div>
     </section>
   </main>
 
   <footer class="footer wrap">
     <div>
-      <p>Realmdeck is an independent personal project. It began as a way for my wife and me to play WoW Forever on Android. It is a work in progress, not a polished product or universal device support.</p>
-      <p class="disclaimer"><strong>Independent, unofficial project.</strong> Realmdeck is not affiliated with, endorsed by, sponsored by, or supported by Blizzard Entertainment. World of Warcraft and Blizzard Entertainment are trademarks or registered trademarks of Blizzard Entertainment, Inc.</p>
+      <p>Realmdeck is an independent personal project. It began as a way for my wife and me to play World of Warcraft on Android. It is a work in progress, not a polished product or universal device support.</p>
+      <p class="disclaimer"><strong>Independent, unofficial project.</strong> Realmdeck is not affiliated with, endorsed by, sponsored by, or supported by Blizzard Entertainment or OctoWoW. World of Warcraft and Blizzard Entertainment are trademarks or registered trademarks of Blizzard Entertainment, Inc.</p>
     </div>
-    <div class="footer-links"><a href="https://github.com/apazosg/Realmdeck-Android">GitHub</a><a href="https://github.com/apazosg/Realmdeck-Android/releases">Releases</a><a href="#home">Back to top ↑</a></div>
+    <div class="footer-links"><a href="https://github.com/apazosg/Realmdeck-Android">GitHub</a><a href="https://github.com/apazosg/RealmDeck-Vanilla">Vanilla GitHub</a><a href="https://github.com/apazosg/Realmdeck-Android/releases">Releases</a><a href="#home">Back to top ↑</a></div>
   </footer>
 </body>
 </html>

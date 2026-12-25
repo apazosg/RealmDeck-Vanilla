@@ -6,7 +6,7 @@
 
 Para la publicación autorizada se copia únicamente el HTML a un staging externo al repositorio, en `/tmp/opencode/`, y se despliega como proyecto estático separado en Vercel. Así no se publican cambios pendientes del backend ni sus archivos de entorno. El dominio raíz `realmdeck.fyi` apunta al nuevo sitio; se conservan los registros de correo, NS y demás registros ajenos a la web.
 
-La descarga y los enlaces apuntan al repositorio público `apazosg/Realmdeck-Android`. No se copia documentación técnica interna a la landing. La exclusión de servidores privados abarca texto, atributos, metadatos y recursos públicos; no altera la app.
+Las descargas y enlaces apuntan a los repositorios públicos `apazosg/Realmdeck-Android` y `apazosg/RealmDeck-Vanilla`. No se copia documentación técnica interna a la landing. Desde la actualización autorizada del 25 de diciembre de 2026, la página presenta ambos builds y puede mencionar Vanilla 1.12/OctoWoW y los perfiles Classic Forever y Forever Plus; esto no altera la app.
 
 ## Verificación y límites
 
