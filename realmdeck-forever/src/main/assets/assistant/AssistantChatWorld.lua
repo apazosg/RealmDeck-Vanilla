@@ -139,6 +139,20 @@ end
 
 local function capturePlayers()
   local lines, seen = {}, {}
+  local generalChannel = C_ChatInfo and C_ChatInfo.GetGeneralChannelLocalID and C_ChatInfo.GetGeneralChannelLocalID()
+  local channelIds = {}
+  if GetChannelName then
+    for index = 1, 10 do
+      local id, name = GetChannelName(index)
+      if id and id > 0 and name and name ~= "" then
+        lines[#lines + 1] = "channel\t" .. tostring(id) .. "\t" .. name
+        channelIds[id] = true
+      end
+    end
+  end
+  if generalChannel and generalChannel >= 1 and generalChannel <= 63 and not channelIds[generalChannel] then
+    lines[#lines + 1] = "channel\t" .. tostring(generalChannel) .. "\tGeneral"
+  end
   local function add(source, name, online)
     name = characterName(name)
     if not name then return end

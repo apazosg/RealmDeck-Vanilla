@@ -7,8 +7,9 @@ local iconScale = 0.88
 local cooldownScale = 0.84
 local glowScale = 1.10
 local iconCrop = 0.08
-local circleTexture = "Interface\\AddOns\\RealmDeckVanilla\\RoundCircle"
-local ringTexture = "Interface\\AddOns\\RealmDeckVanilla\\RoundRing"
+local addonPath = RealmDeckForeverTouch and "ForeverGo_Touch" or "RealmDeckVanilla"
+local circleTexture = "Interface\\AddOns\\" .. addonPath .. "\\RoundCircle"
+local ringTexture = "Interface\\AddOns\\" .. addonPath .. "\\RoundRing"
 
 local function sliceBounds(index, count)
 	local top = 1 - (index - 1) / count * 2
@@ -214,15 +215,18 @@ function RealmDeckCooldown(button, start, duration, enabled)
 	if not cooldown then
 		cooldown = { button = button, slices = makeCircleSlices(button, "OVERLAY", roundSlices, cooldownScale, nil), elapsed = 0 }
 		local i
-		for i = 1, roundSlices do cooldown.slices[i]:SetTexture(0, 0, 0, 0.68) end
+		for i = 1, roundSlices do
+			local slice = cooldown.slices[i]
+			if slice.SetColorTexture then slice:SetColorTexture(0, 0, 0, 0.68) else slice:SetTexture(0, 0, 0, 0.68) end
+		end
 		cooldown.text = button:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
 		cooldown.text:SetPoint("CENTER", button, "CENTER", 0, 0)
 		cooldown.text:SetTextColor(1, 1, 1, 1)
 		button._realmDeckCooldown = cooldown
 		local oldUpdate = button:GetScript("OnUpdate")
-		button:SetScript("OnUpdate", function()
-			local elapsed = arg1 or 0
-			if oldUpdate then oldUpdate() end
+		button:SetScript("OnUpdate", function(self, elapsed)
+			elapsed = elapsed or arg1 or 0
+			if oldUpdate then oldUpdate(self, elapsed) end
 			local state = button._realmDeckCooldown
 			if state and state.start then
 				state.elapsed = state.elapsed + elapsed

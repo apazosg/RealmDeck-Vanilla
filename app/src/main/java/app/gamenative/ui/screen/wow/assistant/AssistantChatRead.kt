@@ -75,7 +75,7 @@ private suspend fun collectAssistantChatDirectory(
             val fields = line.split('\t', limit = 3)
             if (!who && fields.size == 3 && fields[0] == "channel") {
                 val id = fields[1].toIntOrNull()
-                if (id == null || id !in 1..10 || fields[2].isBlank()) throw AssistantChatReadException()
+                if (id == null || id !in 1..63 || fields[2].isBlank()) throw AssistantChatReadException()
                 channels[id] = fields[2]
                 continue
             }

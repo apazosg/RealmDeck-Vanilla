@@ -43,7 +43,7 @@
         android:icon="${icon}"
         android:banner="@drawable/ic_banner"
         android:isGame="true"
-        android:label="@string/vanilla_title"
+        android:label="${appLabel}"
         android:supportsRtl="true"
         android:largeHeap="true"
         android:theme="@style/Theme.Pluvia"
@@ -68,11 +68,11 @@
             android:name=".MainActivityAliasDefault"
             android:enabled="true"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher"
-            android:roundIcon="@mipmap/ic_launcher_round"
+            android:icon="${icon}"
+            android:roundIcon="${roundIcon}"
             android:banner="@drawable/ic_banner"
             android:logo="@drawable/ic_banner"
-            android:label="@string/vanilla_title"
+            android:label="${appLabel}"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -80,11 +80,6 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity-alias>
-
-        <service
-            android:name=".ui.screen.wow.VanillaDownloadService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
 
         <!-- FileProvider for secure file sharing (for APK installation) -->
         <provider

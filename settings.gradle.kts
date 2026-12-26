@@ -19,5 +19,8 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "wow-forever-android"
-include(":app")
+rootProject.name = "realmdeck-android"
+include(":realmdeck-core", ":realmdeck-forever", ":realmdeck-vanilla")
+for (client in listOf("realmdeck-forever", "realmdeck-vanilla")) {
+    project(":$client").buildFileName = "../app/build.gradle.kts"
+}

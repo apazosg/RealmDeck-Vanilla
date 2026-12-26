@@ -123,6 +123,11 @@ local lastBits
 local lastScale
 local previousTouch
 local function emit()
+  if RealmDeckMobile.touchHUD then
+    local active = touchActive() and not (go and go.reloadWanted)
+    RealmDeckMobile.touchHUD:SetShown(active)
+    if active then relay:Hide(); lastBits = nil; return end
+  end
   if not inWorld then relay:Hide(); lastBits = nil; lastScale = nil; return end
   local bits = frameBits()
   local encoded = {}

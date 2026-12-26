@@ -50,7 +50,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import app.gamenative.BuildConfig
 import app.gamenative.Constants
 import app.gamenative.MainActivity
 import app.gamenative.PluviaApp
@@ -67,7 +66,7 @@ import app.gamenative.ui.model.MainViewModel
 import app.gamenative.ui.screen.PluviaScreen
 import app.gamenative.ui.screen.wow.BattleNetSignIn
 import app.gamenative.ui.screen.wow.GamePath
-import app.gamenative.ui.screen.wow.RealmDeckVanillaScreen
+import app.gamenative.ui.RealmDeckLauncher
 import app.gamenative.ui.screen.wow.WoWLauncherState
 import app.gamenative.ui.screen.xserver.XServerScreen
 import app.gamenative.ui.theme.PluviaTheme
@@ -319,22 +318,21 @@ fun PluviaMain(
                 startDestination = startDestination,
             ) {
                 composable(route = PluviaScreen.WoWLauncher.route) {
-                    RealmDeckVanillaScreen(
-                        onLaunch = { appId ->
-                            viewModel.setLaunchedAppId(appId)
-                            viewModel.setOffline(true)
-                            preLaunchJob?.cancel()
-                            preLaunchJob = preLaunchApp(
-                                context = context,
-                                appId = appId,
-                                setLoadingDialogVisible = viewModel::setLoadingDialogVisible,
-                                setLoadingProgress = viewModel::setLoadingDialogProgress,
-                                setLoadingMessage = viewModel::setLoadingDialogMessage,
-                                setMessageDialogState = { msgDialogState = it },
-                                onSuccess = viewModel::launchApp,
-                            )
-                        },
-                    )
+                    val onLaunch: (String) -> Unit = { appId ->
+                        viewModel.setLaunchedAppId(appId)
+                        viewModel.setOffline(true)
+                        preLaunchJob?.cancel()
+                        preLaunchJob = preLaunchApp(
+                            context = context,
+                            appId = appId,
+                            setLoadingDialogVisible = viewModel::setLoadingDialogVisible,
+                            setLoadingProgress = viewModel::setLoadingDialogProgress,
+                            setLoadingMessage = viewModel::setLoadingDialogMessage,
+                            setMessageDialogState = { msgDialogState = it },
+                            onSuccess = viewModel::launchApp,
+                        )
+                    }
+                    RealmDeckLauncher(onLaunch = onLaunch)
                 }
                 /** Game Screen **/
                 composable(route = PluviaScreen.XServer.route) {

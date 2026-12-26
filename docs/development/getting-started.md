@@ -16,11 +16,12 @@ Desde la raíz del repositorio, con SDK instalado y `ANDROID_HOME` apuntando a �
 ```bash
 printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
 tools/fetch_mali_components.sh
-tools/build_forever_patcher.sh app/src/main/jniLibs/arm64-v8a/libforever_patcher_jni.so
-./gradlew assembleModernDebug
+tools/build_forever_patcher.sh realmdeck-forever/src/main/jniLibs/arm64-v8a/libforever_patcher_jni.so
+./gradlew :realmdeck-forever:assembleModernDebug
+./gradlew :realmdeck-vanilla:assembleModernDebug
 ```
 
-Los scripts preparan componentes externos fijados/verificados y la biblioteca JNI ARM64, y Gradle genera la variante `modernDebug`. La ruta de salida de APK queda bajo `app/build/outputs/apk/modern/debug/`. El proyecto también contiene `.so` versionadas en `app/src/main/jniLibs/arm64-v8a/`; el script nativo construye `forever_patcher_jni`, que corresponde a la función de modo privado descrita en el [README nativo](../../native/forever-patcher/README.md). Los comandos de esta guía no se ejecutaron en esta fase; la compilación release 0.0.4 y la publicación de su asset sí están verificadas por separado en [despliegue](deployment.md#apk-android).
+Los scripts preparan componentes externos fijados/verificados y la biblioteca JNI ARM64, y Gradle genera la variante `modernDebug`. La ruta de salida de APK queda bajo `<module>/build/outputs/apk/modern/debug/`. El proyecto también contiene `.so` versionadas en `app/src/main/jniLibs/arm64-v8a/`; el script nativo construye `forever_patcher_jni`, que corresponde a la función de modo privado descrita en el [README nativo](../../native/forever-patcher/README.md). Los comandos de esta guía no se ejecutaron en esta fase; la compilación release 0.0.4 y la publicación de su asset sí están verificadas por separado en [despliegue](deployment.md#apk-android).
 
 El interruptor **Dictado local** está en **Ajustes** del launcher. El micrófono aparece dentro del mundo cuando el dictado está activo.
 
@@ -31,7 +32,7 @@ Para usar componentes de runtime ya descargados, `tools/fetch_components.sh /rut
 Tras construir el APK, desde la raíz y con un dispositivo ARM64 conectado por ADB:
 
 ```bash
-adb install -r app/build/outputs/apk/modern/debug/app-modern-debug.apk
+adb install -r realmdeck-forever/build/outputs/apk/modern/debug/realmdeck-forever-modern-debug.apk
 adb shell am start -n app.wowforever.mali/app.gamenative.MainActivity
 ```
 

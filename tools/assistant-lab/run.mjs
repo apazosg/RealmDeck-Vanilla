@@ -13,7 +13,7 @@ const query = regression ? '' : args.join(' ').trim();
 const live = Boolean(query);
 const lua = ['lua', 'texlua'].find(bin => spawnSync(bin, ['-v'], { stdio: 'ignore' }).status === 0);
 if (!lua) throw new Error('El laboratorio requiere lua o texlua en PATH.');
-const client = spawn(lua, ['tools/assistant-lab/client.lua', 'app/src/main/assets/assistant/WoWForeverAssistantBridge.lua'], {
+const client = spawn(lua, ['tools/assistant-lab/client.lua', 'realmdeck-forever/src/main/assets/assistant/WoWForeverAssistantBridge.lua'], {
   cwd: root, stdio: ['pipe', 'pipe', 'inherit'],
 });
 const lines = createInterface({ input: client.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]();

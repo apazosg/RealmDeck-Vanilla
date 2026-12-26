@@ -566,7 +566,7 @@ fun QuickMenu(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = stringResource(R.string.app_name),
+                                text = stringResource(if (app.gamenative.BuildConfig.VANILLA_CLIENT) R.string.vanilla_title else R.string.forever_title),
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontWeight = FontWeight.Bold,
                                 ),

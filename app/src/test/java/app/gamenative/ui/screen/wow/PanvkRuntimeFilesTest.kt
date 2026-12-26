@@ -14,7 +14,7 @@ class PanvkRuntimeFilesTest {
     @Test
     fun pinsMatchStagedPanvkAndNoGlAssets() {
         val archive = listOf(
-            File("src/main/assets/bundled_components/panvk-mali.zip"),
+            File("../app/src/main/assets/bundled_components/panvk-mali.zip"),
             File("app/src/main/assets/bundled_components/panvk-mali.zip"),
         ).firstOrNull { it.isFile } ?: error("Run tools/fetch_mali_components.sh before the Mali runtime tests")
         val dir = temporaryFolder.newFolder("staged-panvk")

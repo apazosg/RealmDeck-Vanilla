@@ -74,7 +74,7 @@ object AppUpdater {
 
     suspend fun check(currentVersion: String = BuildConfig.VERSION_NAME): Release? = checkResult(currentVersion).release
 
-    suspend fun checkResult(currentVersion: String = BuildConfig.VERSION_NAME, vanilla: Boolean = false): CheckResult = withContext(Dispatchers.IO) {
+    suspend fun checkResult(currentVersion: String = BuildConfig.VERSION_NAME, vanilla: Boolean = BuildConfig.VANILLA_CLIENT): CheckResult = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder()
                 .url(if (vanilla) VANILLA_RELEASES_URL else FOREVER_RELEASES_URL)

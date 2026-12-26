@@ -7,8 +7,8 @@ Las pruebas descritas aquí son las encontradas en el árbol y la configuración
 Desde la raíz, con JDK 17 y Android SDK configurado:
 
 ```bash
-./gradlew :app:testModernDebugUnitTest --tests 'app.gamenative.ui.screen.wow.WowGraphicsProfileTest'
-./gradlew :app:testModernDebugUnitTest
+./gradlew :realmdeck-forever:testModernDebugUnitTest --tests 'app.gamenative.ui.screen.wow.WowGraphicsProfileTest'
+./gradlew :realmdeck-forever:testModernDebugUnitTest
 ```
 
 El primer comando focaliza `app/src/test/java/app/gamenative/ui/screen/wow/WowGraphicsProfileTest.kt`; se muestra también la tarea de suite unitaria para `modernDebug`. En `app/build.gradle.kts`, `testOptions.unitTests.isIncludeAndroidResources = true`; el catálogo declara JUnit, Robolectric, Mockito y MockK. La suite incluye pruebas Kotlin de componentes y utilidades, por ejemplo `WowClientDownloaderTest`, `PanvkRuntimeFilesTest` y `GameConfigTest`.
@@ -16,14 +16,14 @@ El primer comando focaliza `app/src/test/java/app/gamenative/ui/screen/wow/WowGr
 Las dos pruebas instrumentadas están bajo `app/src/androidTest/` (`ExampleInstrumentedTest.kt` y `CryptoTest.kt`). La configuración declara el runner AndroidX; requieren dispositivo/emulador y no son equivalentes a unit tests. Desde la raíz:
 
 ```bash
-./gradlew :app:connectedModernDebugAndroidTest
-./gradlew :app:lintKotlin
-./gradlew :app:lintModernDebug
+./gradlew :realmdeck-forever:connectedModernDebugAndroidTest
+./gradlew :realmdeck-forever:lintKotlin
+./gradlew :realmdeck-forever:lintModernDebug
 ```
 
 `lintKotlin` comprueba Kotlin; `lintModernDebug` ejecuta Android Lint, cuya configuración desactiva `ExtraTranslation`. Existe también `formatKotlin`, que **modifica fuentes**: no es una comprobación de solo lectura ni debe ejecutarse para validar documentación.
 
-**Verificado en ejecución (descubrimiento de tareas, 2026-11-12):** `./gradlew --offline :app:tasks --all`, desde la raíz, terminó `BUILD SUCCESSFUL` y listó los comandos anteriores, `testModernDebugUnitTest` y `assembleModernDebug`. No compiló el APK ni ejecutó tests, lint o instrumentación; la existencia de tareas no demuestra que pasen.
+**Verificado en ejecución (descubrimiento de tareas, 2026-11-12):** `./gradlew --offline :realmdeck-forever:tasks --all`, desde la raíz, terminó `BUILD SUCCESSFUL` y listó los comandos anteriores, `testModernDebugUnitTest` y `assembleModernDebug`. No compiló el APK ni ejecutó tests, lint o instrumentación; la existencia de tareas no demuestra que pasen.
 
 ## Rust
 

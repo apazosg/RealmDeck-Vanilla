@@ -197,10 +197,11 @@ The optional private-server bridge also needs Rust/Cargo and the
 ```bash
 printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
 tools/fetch_mali_components.sh      # Verified Wine/DXVK/Turnip + pinned PanVK and no-OpenGL control
-tools/build_forever_patcher.sh app/src/main/jniLibs/arm64-v8a/libforever_patcher_jni.so
-./gradlew assembleModernRelease     # app/build/outputs/apk/modern/release/app-modern-release.apk
-./gradlew assembleModernDebug       # unminified debug build, faster to iterate on
-./gradlew :app:testModernDebugUnitTest --tests 'app.gamenative.ui.screen.wow.WowGraphicsProfileTest'
+tools/build_forever_patcher.sh realmdeck-forever/src/main/jniLibs/arm64-v8a/libforever_patcher_jni.so
+./gradlew :realmdeck-forever:assembleModernRelease
+./gradlew :realmdeck-forever:assembleModernDebug
+./gradlew :realmdeck-vanilla:assembleModernDebug       # unminified debug build, faster to iterate on
+./gradlew :realmdeck-forever:testModernDebugUnitTest --tests 'app.gamenative.ui.screen.wow.WowGraphicsProfileTest'
 ```
 
 Release builds are signed with `app/keystores/keystore.properties` when it exists (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Otherwise they fall back to the debug key. Builds signed with different keys can't update each other, so switching between them means uninstalling first.

@@ -12,13 +12,17 @@ plugins {
     alias(libs.plugins.secrets.gradle)
 }
 
-val keystorePropertiesFile = rootProject.file("app/keystores/keystore.properties")
+// Prefer client-specific signing; preserve existing local installations during migration.
+val signingRoot = if (file("keystores/keystore.properties").isFile) projectDir else rootProject.file("app")
+val keystorePropertiesFile = signingRoot.resolve("keystores/keystore.properties")
 val keystoreProperties: Properties? = if (keystorePropertiesFile.exists()) {
     Properties().apply {
         load(FileInputStream(keystorePropertiesFile))
     }
 } else null
 val assistantEnabled = providers.gradleProperty("assistantEnabled").map(String::toBoolean).getOrElse(true)
+val vanillaClient = project.name == "realmdeck-vanilla"
+val sharedApp = rootProject.file("app")
 
 android {
     namespace = "app.gamenative"
@@ -30,7 +34,7 @@ android {
     signingConfigs {
         create("release") {
             if (keystoreProperties != null) {
-                storeFile = file(keystoreProperties["storeFile"].toString())
+                storeFile = signingRoot.resolve(keystoreProperties["storeFile"].toString())
                 storePassword = keystoreProperties["storePassword"].toString()
                 keyAlias = keystoreProperties["keyAlias"].toString()
                 keyPassword = keystoreProperties["keyPassword"].toString()
@@ -39,24 +43,26 @@ android {
     }
 
     defaultConfig {
-        applicationId = "app.realmdeck.vanilla"
+        applicationId = if (vanillaClient) "app.realmdeck.vanilla" else "app.wowforever.mali"
 
         minSdk = 26
 
         manifestPlaceholders["screenOrientation"] = "sensorLandscape"
         buildConfigField("boolean", "XR_BUILD", "false")
         buildConfigField("boolean", "ASSISTANT_ENABLED", assistantEnabled.toString())
+        buildConfigField("boolean", "VANILLA_CLIENT", vanillaClient.toString())
 
         versionCode = 246
         versionName = "0.1.0"
 
         buildConfigField("boolean", "GOLD", "false")
-        val iconValue = "@mipmap/ic_launcher"
-        val iconRoundValue = "@mipmap/ic_launcher_round"
+        val iconValue = if (vanillaClient) "@mipmap/ic_launcher" else "@mipmap/ic_launcher_alt"
+        val iconRoundValue = if (vanillaClient) "@mipmap/ic_launcher_round" else "@mipmap/ic_launcher_alt_round"
         manifestPlaceholders.putAll(
             mapOf(
                 "icon" to iconValue,
                 "roundIcon" to iconRoundValue,
+                "appLabel" to if (vanillaClient) "@string/vanilla_title" else "@string/forever_title",
             ),
         )
 
@@ -74,7 +80,7 @@ android {
         proguardFiles(
             // getDefaultProguardFile("proguard-android-optimize.txt"),
             getDefaultProguardFile("proguard-android.txt"),
-            "proguard-rules.pro",
+            sharedApp.resolve("proguard-rules.pro"),
         )
     }
 
@@ -148,13 +154,21 @@ android {
         disable += "ExtraTranslation"
     }
 
-    // Configure Assets to be used in different variants
     sourceSets {
-        getByName("main").assets.srcDir(rootProject.file("realmdeck-go/assets"))
+        getByName("main") {
+            manifest.srcFile(sharedApp.resolve("src/main/AndroidManifest.xml"))
+            java.srcDir(sharedApp.resolve("src/main/java"))
+            res.srcDir(sharedApp.resolve("src/main/res"))
+            assets.srcDir(sharedApp.resolve("src/main/assets"))
+            jniLibs.srcDir(sharedApp.resolve("src/main/jniLibs"))
+            if (!vanillaClient) assets.srcDir(rootProject.file("realmdeck-go/assets"))
+        }
         getByName("modern") {
-            assets {
-                srcDirs("src/modern/assets")
-            }
+            setRoot(sharedApp.resolve("src/modern").path)
+            if (vanillaClient) manifest.srcFile(project.file("src/modern/AndroidManifest.xml"))
+        }
+        for (name in listOf("test", "androidTest", "testModern")) {
+            maybeCreate(name).setRoot(sharedApp.resolve("src/$name").path)
         }
     }
 
@@ -165,6 +179,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":realmdeck-core"))
     implementation(libs.okhttp)
     implementation("com.google.mlkit:genai-speech-recognition:1.0.0-beta1")
 

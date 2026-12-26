@@ -454,37 +454,29 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false) {
                         robotPosition = clamp(clamp(robotPosition) + amount)
                     }
                 }
-        if (vanilla) {
-            fun write() {
-                channelId = null
-                writing = true
-                selectedChannel = AssistantChatChannel.SAY
-                whisperRecipient = ""
-                status = ""
-                panelOpen = true
-            }
-            Box(
-                modifier = buttonModifier.combinedClickable(onClick = ::write, onLongClick = ::dictate, onLongClickLabel = "Dictar"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Default.ChatBubble, contentDescription = "Escribir en el chat", modifier = Modifier.size(28.dp), tint = Color(0xFFFFDEA1))
-            }
-        } else {
-            IconButton(onClick = ::dictate, modifier = buttonModifier) {
-                Icon(Icons.Default.Mic, contentDescription = "Dictado de voz local", modifier = Modifier.size(32.dp), tint = Color(0xFFFFDEA1))
-            }
+        fun write() {
+            channelId = null
+            writing = true
+            selectedChannel = AssistantChatChannel.SAY
+            whisperRecipient = ""
+            status = ""
+            panelOpen = true
+        }
+        Box(
+            modifier = buttonModifier.combinedClickable(onClick = ::write, onLongClick = ::dictate, onLongClickLabel = "Dictar"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Default.ChatBubble, contentDescription = "Escribir en el chat", modifier = Modifier.size(28.dp), tint = Color(0xFFFFDEA1))
         }
     }
 
     if (panelOpen) {
         var directory by remember(xServer) { mutableStateOf<AssistantChatDirectory?>(null) }
         LaunchedEffect(xServer) {
-            if (vanilla) {
-                try {
-                    directory = withTimeoutOrNull(5_000L) { assistantChatDirectory(xServer) }
-                } catch (_: AssistantChatReadException) {
-                    // Numeric destinations and manual whispers work without a snapshot.
-                }
+            try {
+                directory = withTimeoutOrNull(5_000L) { assistantChatDirectory(xServer) }
+            } catch (_: AssistantChatReadException) {
+                // Numeric destinations and manual whispers work without a snapshot.
             }
         }
         val channels = directory?.channels.orEmpty()
@@ -534,7 +526,7 @@ internal fun AssistantChatOverlay(xServer: XServer?, vanilla: Boolean = false) {
                                 shape = WowForeverDialogStyle.shape,
                             ) {
                                 val destinations = AssistantChatChannel.entries.flatMap { channel ->
-                                    if (vanilla && channel == AssistantChatChannel.GENERAL) {
+                                    if (channel == AssistantChatChannel.GENERAL) {
                                         val ids = if (channels.isEmpty()) 1..10 else channels.keys.sorted()
                                         ids.map { channel to it }
                                     } else listOf(channel to null)

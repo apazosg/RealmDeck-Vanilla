@@ -30,14 +30,14 @@ Entradas/salidas: raíz de juego y metadatos locales; respuesta de patch/CDN; á
 | Dado / Cuando | Entonces observado en código | Referencia |
 |---|---|---|
 | `.build.info` de instalación multijuego con fila activa `wowf` / `readBuildInfo` | devuelve fila/version de `wowf`; con producto ajeno, `checkVersion` devuelve `null`. | [WowClientDownloaderTest](../../app/src/test/java/app/gamenative/ui/screen/wow/WowClientDownloaderTest.kt), `readBuildInfo_selectsForeverFromMultiGameInstall`, `checkVersion_rejectsWrongProduct`. |
-| beta legado sin `wowf` / `GamePath.status` | registra beta disponible y determina instalación requerida en vez de considerarla lista (`isReady` requiere producto `wowf`). | [`GamePath.Status`](../../app/src/main/java/app/gamenative/ui/screen/wow/WoWForeverScreen.kt#L1024-L1046); test `installedProducts_listsBetaWhenForeverMissing` del mismo archivo de test anterior. |
+| beta legado sin `wowf` / `GamePath.status` | registra beta disponible y determina instalación requerida en vez de considerarla lista (`isReady` requiere producto `wowf`). | [`GamePath.Status`](../../realmdeck-forever/src/main/java/app/gamenative/ui/screen/wow/WoWForeverScreen.kt#L1024-L1046); test `installedProducts_listsBetaWhenForeverMissing` del mismo archivo de test anterior. |
 | Hay fila beta europea / `upsertBuildInfo` añade fila Forever | conserva filas previas y utiliza branch `eu` en fila `wowf`. | mismo test, `upsertBuildInfo_addsForeverRowAndKeepsBetaRegion`. |
 
 Estos tests existentes son **Implementado (inspección estática)**, no ejecutados en esta preparación; no caracterizan CDN real. La transición del beta y preservación de región son comportamientos observados, no política de migración aprobada.
 
 ## Evidencias e inconsistencias
 
-- **Implementado (inspección estática):** [`GamePath`](../../app/src/main/java/app/gamenative/ui/screen/wow/WoWForeverScreen.kt#L1019-L1076); flujo UI de instalación/actualización: mismo archivo, alrededor de líneas 300–380 y 640–770; [`prepareLaunch`, extraído en BL-008](../../app/src/main/java/app/gamenative/ui/screen/wow/WowLaunchPreparation.kt#L34-L97).
+- **Implementado (inspección estática):** [`GamePath`](../../realmdeck-forever/src/main/java/app/gamenative/ui/screen/wow/WoWForeverScreen.kt#L1019-L1076); flujo UI de instalación/actualización: mismo archivo, alrededor de líneas 300–380 y 640–770; [`prepareLaunch`, extraído en BL-008](../../app/src/main/java/app/gamenative/ui/screen/wow/WowLaunchPreparation.kt#L34-L97).
 - **Implementado (inspección estática):** [`WowClientDownloader`](../../app/src/main/java/app/gamenative/ui/screen/wow/WowClientDownloader.kt#L21-L40), comprobación remota y estructura de resultado, líneas 54–140; métodos `install`, `updateGame`, `download`, `syncClient`, `writeVerified`, `upsertBuildInfo` en líneas 151–318.
 - **Pendiente:** comportamiento de CDN con errores reales, continuidad/reanudación en dispositivo y compatibilidad de cada build ARM64.
 - **Inferido:** criterios de `GamePath.Status` son la puerta de entrada principal de la pantalla; validar cualquier cambio contra callers de `status` y `isReady`.

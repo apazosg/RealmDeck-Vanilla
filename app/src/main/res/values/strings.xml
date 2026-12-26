@@ -4,6 +4,7 @@
     <string name="controller_legend_select">Select</string>
     <string name="controller_legend_back">Back</string>
     <string name="app_name">Realmdeck</string>
+    <string name="forever_title" translatable="false">RealmDeck Forever</string>
     <string name="vanilla_title">RealmDeck Vanilla</string>
     <string name="vanilla_play">Play</string>
     <string name="vanilla_launch_failed">Could not launch OctoWoW.</string>

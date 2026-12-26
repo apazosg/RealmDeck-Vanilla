@@ -20,7 +20,7 @@ printf 'Rust: '; rustc --version
 printf 'Cargo: '; cargo --version
 
 printf '\n%s\n' '=== JVM unit tests ==='
-./gradlew :app:testModernDebugUnitTest \
+./gradlew :realmdeck-forever:testModernDebugUnitTest \
   --tests 'app.gamenative.ui.screen.wow.BattleNetSignInTest' \
   --tests 'app.gamenative.ui.screen.wow.WowClientDownloaderTest' \
   --tests 'app.gamenative.ui.screen.wow.WowGraphicsProfileTest' \

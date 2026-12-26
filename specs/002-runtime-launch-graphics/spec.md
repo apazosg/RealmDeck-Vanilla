@@ -86,7 +86,7 @@ El usuario autorizó separar la preparación del lanzamiento de `WoWForeverScree
 
 ### Resultado y evidencia BL-008
 
-**Implementado (inspección estática):** la preparación reside en [WowLaunchPreparation.kt](../../app/src/main/java/app/gamenative/ui/screen/wow/WowLaunchPreparation.kt), sin Compose; la [pantalla](../../app/src/main/java/app/gamenative/ui/screen/wow/WoWForeverScreen.kt#L320-L349) conserva llamada, dispatchers, capturas y arranque del worker. Pasó de 1.846 a 1.552 líneas; el archivo extraído tiene 308. La comparación con la fuente inmediatamente anterior confirmó declaraciones idénticas salvo visibilidades y sustitución del alias por `WowGraphicsProfile`; el resto de la pantalla solo pierde esas declaraciones, imports obsoletos y líneas vacías. La revisión independiente no encontró defectos. Se satisfacen AC-01 y AC-02 mediante esta comparación, no por inferirlos de los tests.
+**Implementado (inspección estática):** la preparación reside en [WowLaunchPreparation.kt](../../app/src/main/java/app/gamenative/ui/screen/wow/WowLaunchPreparation.kt), sin Compose; la [pantalla](../../realmdeck-forever/src/main/java/app/gamenative/ui/screen/wow/WoWForeverScreen.kt#L320-L349) conserva llamada, dispatchers, capturas y arranque del worker. Pasó de 1.846 a 1.552 líneas; el archivo extraído tiene 308. La comparación con la fuente inmediatamente anterior confirmó declaraciones idénticas salvo visibilidades y sustitución del alias por `WowGraphicsProfile`; el resto de la pantalla solo pierde esas declaraciones, imports obsoletos y líneas vacías. La revisión independiente no encontró defectos. Se satisfacen AC-01 y AC-02 mediante esta comparación, no por inferirlos de los tests.
 
 **Verificado en ejecución (JVM y build local):** desde la raíz:
 

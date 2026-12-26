@@ -1,31 +1,14 @@
 ## Interface: 16001
-## Title: Realmdeck Go Touch
+## Title: RealmDeck Touch
 ## Notes: ForeverGo's touch interface. ForeverGo loads it in touch mode.
 ## IconTexture: Interface\AddOns\ForeverGo\Crest
 ## Version: 0.4.0
 ## Dependencies: ForeverGo
 ## LoadOnDemand: 1
+## SavedVariablesPerCharacter: RealmDeckTouchLayout
 
-TouchCore.lua
-Slotless.lua
-Wheel.lua
-Context.lua
-Buttons.lua
-GoActions.lua
-Actions.lua
-Spellbook.lua
-EditMode.lua
-Windows.lua
-Bags.lua
-Hud.lua
-Quests.lua
-Chat.lua
-ItemMenu.lua
-Feel.lua
-Hub.lua
-HubSettings.lua
-HubLayout.lua
-HubWheel.lua
-HubParty.lua
-HubWhatsNew.lua
-HubButtons.lua
+Forever.lua
+MobileUI.lua
+TouchHUD.lua
+Round.lua
+Touch.lua

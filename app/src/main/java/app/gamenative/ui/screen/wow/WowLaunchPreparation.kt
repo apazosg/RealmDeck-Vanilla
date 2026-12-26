@@ -183,13 +183,21 @@ private fun installRealmDeckBridgeAddon(
         File(addon, "RealmDeckBridge.toc").outputStream().use(input::copyTo)
     }
     val addonsDir = File(interfaceDir, "AddOns")
-    for (name in listOf("ForeverGo", "ForeverGo_Touch", "ForeverGo_Controller")) {
+    for (name in listOf("ForeverGo", "ForeverGo_Controller")) {
         copyAssetTree(context, "wow/addons/$name", File(addonsDir, name))
     }
+    val touch = File(addonsDir, "ForeverGo_Touch")
+    installTouchAssets(context, touch)
+    copyAssetTree(context, "wow/addons/ForeverGo_Touch/ForeverGo_Touch.toc", File(touch, "ForeverGo_Touch.toc"))
     File(addonsDir, "ForeverGo/Settings.lua").writeText(
         "ForeverGoAppSettings = { heartbeat = time(), keys = { { key = 'STICK', point = 'BOTTOMLEFT', x = 56, y = 36, size = 174, maxScale = 1.8 }, { key = 'JUMP', point = 'BOTTOMRIGHT', x = 168.5, y = 22, size = 42 } }, session = { v = '${if (hasPhysicalGamepad) "pad" else "touch"}', at = $launchEpoch } }\n",
     )
     legacyRealmDeckAddons(interfaceDir).forEach { retireLegacyAddon(it, interfaceDir) }
+}
+
+private fun installTouchAssets(context: Context, addon: File) {
+    copyAssetTree(context, "touch", addon)
+    copyAssetTree(context, "assistant/MobileUI.lua", File(addon, "MobileUI.lua"))
 }
 
 private fun copyAssetTree(context: Context, assetPath: String, destination: File) {
@@ -446,18 +454,14 @@ private fun ensureVanillaConfig(gameRoot: File, screenSize: String, quality: Str
 private fun installRealmDeckVanillaAddon(context: Context, gameRoot: File, height: Int, cameraZoom: Float?) {
     val addon = File(gameRoot, "Interface/AddOns/RealmDeckVanilla")
     addon.mkdirs()
-    copyAssetTree(context, "vanilla/Round.lua", File(addon, "Round.lua"))
-    copyAssetTree(context, "vanilla/RoundCircle.tga", File(addon, "RoundCircle.tga"))
-    copyAssetTree(context, "vanilla/RoundRing.tga", File(addon, "RoundRing.tga"))
-    copyAssetTree(context, "vanilla/Touch.lua", File(addon, "Touch.lua"))
-    copyAssetTree(context, "assistant/MobileUI.lua", File(addon, "MobileUI.lua"))
+    installTouchAssets(context, addon)
     context.assets.open("assistant/AssistantChatWorldVanilla.lua").use { input ->
         File(addon, "AssistantChatWorldVanilla.lua").outputStream().use(input::copyTo)
     }
     context.assets.open("assistant/AssistantChatWorldBindings.xml").use { input ->
         File(addon, "Bindings.xml").outputStream().use(input::copyTo)
     }
-    File(addon, "RealmDeckVanilla.toc").writeText("## Title: RealmDeck Vanilla\n## Interface: 11200\n## SavedVariablesPerCharacter: RealmDeckTouchLayout\nMobileUI.lua\nRealmDeckVanilla.lua\nRound.lua\nTouch.lua\nAssistantChatWorldVanilla.lua\nBindings.xml\n")
+    File(addon, "RealmDeckVanilla.toc").writeText("## Title: RealmDeck Vanilla\n## Interface: 11200\n## SavedVariablesPerCharacter: RealmDeckTouchLayout\nMobileUI.lua\nRealmDeckVanilla.lua\nTouchHUD.lua\nRound.lua\nTouch.lua\nAssistantChatWorldVanilla.lua\nBindings.xml\n")
     File(addon, "RealmDeckVanilla.lua").writeText(
         """-- Turtle Smallfolk uses a plain quote search in applyChar. Scan bytes instead,
 -- only during decoding, and leave escaped quotes and validation to the parser.
@@ -491,94 +495,7 @@ if type(AIO) == "table" and type(AIO.RegisterEvent) == "function" then
   end)
 end
 
--- MobileContext: signature D3, enabled, interact, Vanilla layout profile 4, even parity.
-local hud = CreateFrame("Frame", nil, UIParent)
-hud:SetFrameStrata("TOOLTIP")
-hud:Hide()
-local px = UIParent:GetHeight() / $height
-hud:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -16 * px, -px)
-hud:SetWidth(52 * px)
-hud:SetHeight(44 * px)
-local bg = hud:CreateTexture(nil, "BACKGROUND")
-bg:SetAllPoints(hud)
-bg:SetTexture(0, 0, 0)
-for _, i in ipairs({0, 1, 4, 6, 7, 8, 12, 58}) do
-  local cell = hud:CreateTexture(nil, "OVERLAY")
-  cell:SetTexture(1, 1, 1)
-  cell:SetWidth(4 * px)
-  cell:SetHeight(4 * px)
-  cell:SetPoint("TOPLEFT", hud, "TOPLEFT", mod(i, 13) * 4 * px, -floor(i / 13) * 4 * px)
-end
--- Vanilla uses the spare stick bytes for the wheel centre and percentage.
-local cells = {}
-local function makeCell(i)
-  local cell = hud:CreateTexture(nil, "OVERLAY")
-  cells[i] = cell
-  cell:SetTexture(1, 1, 1)
-  cell:SetWidth(4 * px)
-  cell:SetHeight(4 * px)
-  cell:SetPoint("TOPLEFT", hud, "TOPLEFT", mod(i, 13) * 4 * px, -floor(i / 13) * 4 * px)
-  cell:Hide()
-end
-makeCell(9)
-makeCell(10)
-makeCell(13)
-makeCell(62)
-makeCell(64)
-for i = 16, 55 do makeCell(i) end
--- Each pair of rows carries x, y, diameter, presence and even parity.
-for i = 65, 142 do makeCell(i) end
-local function writeControl(first, control)
-  local value = floor(control[1] * 255 / 1440 + 0.5) + 256 * floor(control[2] * 255 / 664 + 0.5) + 65536 * floor(control[3] * 255 / 664 + 0.5)
-  local parity = 1
-  for i = first, first + 23 do
-    if mod(value, 2) == 1 then cells[i]:Show(); parity = 1 - parity else cells[i]:Hide() end
-    value = floor(value / 2)
-  end
-  cells[first + 24]:Show()
-  if parity == 1 then cells[first + 25]:Show() else cells[first + 25]:Hide() end
-  return control
-end
-local lastStick, lastJump, lastSettings
-local lastX, lastY, lastSize, lastEdit, lastAutoLoot, lastBagLeft, lastPanelRight
-hud:SetScript("OnUpdate", function()
-  local _, _, right = RealmDeckMobile.Panel(true)
-  local panelRight = math.min(255, math.ceil(right * 255))
-  -- Vanilla uses the spare opacity byte for the left edge of the right-hand bags.
-  local bagLeft = 255
-  for _, name in ipairs(ContainerFrame1.bags) do
-    local frame = getglobal(name)
-    if frame:IsVisible() and frame:GetLeft() then
-      bagLeft = math.min(bagLeft, floor(255 * frame:GetLeft() * frame:GetEffectiveScale() / (UIParent:GetWidth() * UIParent:GetEffectiveScale())))
-    end
-  end
-  if RealmDeckJump ~= lastJump then lastJump = writeControl(65, RealmDeckJump) end
-  if RealmDeckStick ~= lastStick then lastStick = writeControl(91, RealmDeckStick) end
-  if RealmDeckSettings ~= lastSettings then lastSettings = writeControl(117, RealmDeckSettings) end
-  if lastPanelRight ~= panelRight or lastBagLeft ~= bagLeft or lastEdit ~= RealmDeckTouchEditing or lastX ~= RealmDeckWheelX or lastY ~= RealmDeckWheelY or lastSize ~= RealmDeckWheelPercent or lastAutoLoot ~= RealmDeckTouchLayout.autoLoot then
-    lastPanelRight = panelRight
-    lastBagLeft = bagLeft
-    lastX, lastY, lastSize, lastEdit, lastAutoLoot = RealmDeckWheelX, RealmDeckWheelY, RealmDeckWheelPercent, RealmDeckTouchEditing, RealmDeckTouchLayout.autoLoot
-    if lastAutoLoot then cells[62]:Show() else cells[62]:Hide() end
-    local parity = (lastEdit and 1 or 0) + (lastAutoLoot and 1 or 0)
-    if panelRight > 0 then cells[9]:Show(); parity = parity + 1 else cells[9]:Hide() end
-    if bagLeft < 255 then cells[10]:Show(); parity = parity + 1 else cells[10]:Hide() end
-    if lastEdit then cells[13]:Show() else cells[13]:Hide() end
-    local value = floor((lastX or 1320) * 255 / 1440 + 0.5) + 256 * floor((lastY or 414) * 255 / 664 + 0.5) + 65536 * (lastSize or 100)
-    value = value + 16777216 * math.max(0, bagLeft)
-    value = panelRight + 256 * value
-    for i = 16, 55 do
-      if mod(value, 2) == 1 then cells[i]:Show(); parity = 1 - parity else cells[i]:Hide() end
-      value = floor(value / 2)
-    end
-    if mod(parity, 2) == 1 then cells[64]:Show() else cells[64]:Hide() end
-  end
-end)
-hud:RegisterEvent("PLAYER_ENTERING_WORLD")
-hud:RegisterEvent("PLAYER_LEAVING_WORLD")
-hud:SetScript("OnEvent", function()
-  if event == "PLAYER_ENTERING_WORLD" then hud:Show() else hud:Hide() end
-end)
+RealmDeckTouchHeight = $height
 local target = ${cameraZoom?.coerceIn(1f, 50f) ?: "nil"}
 if target then
   local frame = CreateFrame("Frame")

@@ -32,6 +32,7 @@ internal class WowTouchRouter {
         var lastX: Float,
         var lastY: Float,
         val controlTap: Boolean = false,
+        val onActionWheel: Boolean = false,
         val bagSlop: Float = 0f,
         var dragged: Boolean = false,
         var rightPressed: Boolean = false,
@@ -76,8 +77,9 @@ internal class WowTouchRouter {
                 val u = (x - viewport.left) / viewport.width
                 val inBag = context.rightClickInteract && context.bags && u >= context.bagLeft && !context.editing
                 val v = (y - viewport.top) / viewport.height
+                val onActionWheel = context.wheelBounds?.contains(Offset(u, v)) == true
                 val inWheel = if (context.rightClickInteract) {
-                    context.wheelBounds?.contains(Offset(u, v)) == true || context.settingsBounds?.contains(Offset(u, v)) == true
+                    onActionWheel || context.settingsBounds?.contains(Offset(u, v)) == true
                 } else u >= 0.72f && v >= 0.72f
                 val stickX = viewport.left + context.stickX * viewport.width
                 val stickY = viewport.top + context.stickY * viewport.height
@@ -99,6 +101,7 @@ internal class WowTouchRouter {
                 val finger = Finger(
                     owner, x, y, event.eventTime, x, y,
                     controlTap = inWheel,
+                    onActionWheel = onActionWheel,
                     bagSlop = if (inBag) viewport.height * 0.02f else 0f,
                     keys = if (owner == Owner.JUMP) setOf(XKeycode.KEY_SPACE) else emptySet(),
                 )
@@ -134,14 +137,28 @@ internal class WowTouchRouter {
                             }
                         }
                         Owner.WORLD -> {
-                            if (context.bags && (finger.dragged || distance(finger, x, y) > 8f)) {
+                            // Allow the same finger jitter as bag taps before committing to a drag.
+                            val slop = if (finger.onActionWheel) maxOf(8f, viewport(xServer, width, height).height * 0.02f) else 8f
+                            val moved = distance(finger, x, y) > slop
+                            // A held wheel slot starts a left drag; quick swipes still turn the camera.
+                            if (finger.onActionWheel && !finger.dragged && moved && event.eventTime - finger.downTime >= 250L) {
+                                movePointer(xServer, finger.downX, finger.downY, width, height)
+                                xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
+                                finger.leftPressed = true
+                                finger.dragged = true
+                            }
+                            if (finger.leftPressed) {
+                                movePointer(xServer, x, y, width, height)
+                                continue
+                            }
+                            if (context.bags && (finger.dragged || moved)) {
                                 if (finger.rightPressed) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT)
                                 finger.rightPressed = false
                                 finger.dragged = true
                                 lastTapTime = -1L
                                 continue
                             }
-                            if (!finger.dragged && distance(finger, x, y) > 8f) {
+                            if (!finger.dragged && moved) {
                                 lastTapTime = -1L
                                 finger.dragged = true
                                 if (cameraPointerId == null) cameraPointerId = id
@@ -198,7 +215,8 @@ internal class WowTouchRouter {
                             movePointer(xServer, x, y, width, height)
                             xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT)
                         } else if (!finger.dragged) {
-                            movePointer(xServer, x, y, width, height)
+                            if (finger.onActionWheel) movePointer(xServer, finger.downX, finger.downY, width, height)
+                            else movePointer(xServer, x, y, width, height)
                             val tap = !finger.controlTap && context.rightClickInteract && event.actionMasked == MotionEvent.ACTION_UP &&
                                 event.downTime == finger.downTime && event.eventTime - finger.downTime < 250L
                             val interact = tap && lastTapTime >= 0 &&
@@ -223,7 +241,7 @@ internal class WowTouchRouter {
                         if (cameraPointerId == event.getPointerId(index)) {
                             cameraPointerId = null
                             val nextCamera = fingers.entries.firstOrNull {
-                                it.value.owner == Owner.WORLD && it.value.dragged
+                                it.value.owner == Owner.WORLD && it.value.dragged && !it.value.leftPressed
                             }
                             if (nextCamera != null) {
                                 val pointerIndex = (0 until event.pointerCount).firstOrNull {

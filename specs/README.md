@@ -22,6 +22,7 @@ El código y configuración son la fuente principal de lo implementado; una peti
 | [008](008-ai-assistant/spec.md) | Chat de voz en WoW: agente con contexto social, búsquedas de jugadores, cuenta y saldo; sin lectura entrante | `wow/assistant`, `services/backend/src/assistant.ts`; compilación y sondas locales, validación en juego y despliegue pendientes |
 | [009](009-public-website/spec.md) | Web pública Realmdeck | Landing estática publicada en `realmdeck.fyi`, proyecto Vercel separado y HTTPS verificado |
 | [012](012-realmdeck-vanilla/spec.md) | RealmDeck Vanilla (OctoWoW / Vanilla 1.12): launcher, client download, touch addon, OctoWoW catalog and touch chat | `RealmDeckVanillaScreen`, `VanillaClientDownloader`, `VanillaAddonsScreen`, `VanillaChat`; no dedicated test suite |
+| [013](013-realmdeck-monorepo/spec.md) | Monorepo: shared core, independent Forever and Vanilla applications | [Module boundaries](013-realmdeck-monorepo/design.md) · [Migration and verification](013-realmdeck-monorepo/tasks.md) — migration in progress |
 
 **[010 — Experiencia móvil nativa](010-mobile-experience/spec.md).** Fase 1 cerrada: controles, addon y dictado local en lugar del flujo de chat de 008. [Diseño](010-mobile-experience/design.md) · [Tareas](010-mobile-experience/tasks.md). Fase 2 en observación: TFG, menú lateral y telemetría energética. [Pendientes](../TODO.md).
 
@@ -32,6 +33,8 @@ El código y configuración son la fuente principal de lo implementado; una peti
 Las specs enlazan fuentes y pruebas concretas. El mapa transversal está en [arquitectura](../docs/architecture/overview.md), [datos](../docs/architecture/data-model.md), [integraciones](../docs/architecture/integrations.md) y [reglas observadas](../docs/domain/business-rules.md).
 
 ## Flujo para un cambio
+
+For Android changes, use [013](013-realmdeck-monorepo/spec.md) to identify the owning module. Keep one spec per capability, not one copy per app. Record the shared behavior once, client differences where they apply, and verification results separately for Forever and Vanilla.
 
 1. **Analizar la solicitud:** objetivo, resultado visible, alcance y decisiones ya tomadas. No ampliar el encargo ni volver a confirmar lo autorizado.
 2. **Consultar contexto:** spec de la capacidad, instrucciones de [AGENTS.md](../AGENTS.md) y del módulo, código actual, callers, contratos y tests enlazados.

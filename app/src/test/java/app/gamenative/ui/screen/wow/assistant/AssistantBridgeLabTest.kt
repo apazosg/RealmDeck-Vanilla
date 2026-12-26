@@ -37,7 +37,7 @@ class AssistantBridgeLabTest {
             .firstOrNull { File(it, "tools/assistant-lab/client.lua").isFile }
             ?: error("Cannot locate repository root containing tools/assistant-lab/client.lua")
         val client = File(root, "tools/assistant-lab/client.lua")
-        val addon = File(root, "app/src/main/assets/assistant/WoWForeverAssistantBridge.lua")
+        val addon = File(root, "realmdeck-forever/src/main/assets/assistant/WoWForeverAssistantBridge.lua")
         assertTrue("Lua client not found: $client", client.isFile)
         assertTrue("Addon asset not found: $addon", addon.isFile)
         val process = ProcessBuilder(lua, client.path, addon.path).start()

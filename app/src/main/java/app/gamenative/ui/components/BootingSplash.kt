@@ -172,7 +172,7 @@ fun BootingSplash(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = stringResource(R.string.app_name),
+                        text = stringResource(if (app.gamenative.BuildConfig.VANILLA_CLIENT) R.string.vanilla_title else R.string.forever_title),
                         style = MaterialTheme.typography.displaySmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Serif,

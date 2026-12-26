@@ -1793,14 +1793,18 @@ fun XServerScreen(
     } else null
     val vanillaHud = if (appId == VANILLA_CONTAINER_ID) rememberMobileContext(xServerView?.getxServer()) else null
     val classicTouchActive = vanillaHud?.enabled == true
-    val touchContext = if (vanillaHud?.enabled == true) MobileContext.classic.copy(
-        panel = vanillaHud.panel, panelRight = vanillaHud.panelRight, editing = vanillaHud.editing,
-        bags = vanillaHud.bags, bagLeft = vanillaHud.opacity,
-        wheelBounds = vanillaHud.wheelBounds, settingsBounds = vanillaHud.settingsBounds,
-        stickX = vanillaHud.stickX, stickY = vanillaHud.stickY, stickSize = vanillaHud.stickSize,
-        jumpX = vanillaHud.jumpX, jumpY = vanillaHud.jumpY, jumpSize = vanillaHud.jumpSize,
-        autoLoot = vanillaHud.autoLoot,
-    ) else mobileContext
+    val classicHud = vanillaHud?.takeIf { it.enabled }
+        ?: mobileContext?.takeIf { !BuildConfig.VANILLA_CLIENT && it.enabled && it.profile == 4 }
+    val touchContext = classicHud?.let {
+        MobileContext.classic.copy(
+            panel = it.panel, panelRight = it.panelRight, editing = it.editing,
+            bags = it.bags, bagLeft = it.opacity, typing = it.typing, dragging = it.dragging,
+            wheelBounds = it.wheelBounds, settingsBounds = it.settingsBounds,
+            stickX = it.stickX, stickY = it.stickY, stickSize = it.stickSize,
+            jumpX = it.jumpX, jumpY = it.jumpY, jumpSize = it.jumpSize,
+            autoLoot = it.autoLoot,
+        )
+    } ?: mobileContext
     val directTouch = remember { MobileContext.classic.copy(editing = true) }
     LaunchedEffect(xServerView, appId) {
         if (appId == VANILLA_CONTAINER_ID) applyMouseCursorVisibility()
@@ -2850,7 +2854,7 @@ fun XServerScreen(
             app.gamenative.ui.screen.wow.VanillaChat(xServer = xServerView?.getxServer())
         }
 
-        if (mobileTouchActive && touchContext != null && !(classicTouchActive && touchContext.editing)) {
+        if (mobileTouchActive && touchContext != null && !touchContext.editing) {
             WowTouchControls(
                 context = touchContext,
                 xServer = xServerView?.getxServer(),
