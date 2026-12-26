@@ -149,8 +149,8 @@ internal fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsP
         "$adrenotoolsEnv WINEDLLOVERRIDES=${WowGraphicsProfile.MALI_COMPILER_OVERRIDE}"
     } else ""
     val envVars = "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB mesa_glthread=true WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=mailbox TU_DEBUG=${gpu.tuDebug} VKD3D_SHADER_MODEL=6_0 PULSE_LATENCY_MSEC=144$maliEnv$samsungEnv"
-    // Forced GPU BCn transcoding corrupts textures on the POCO X8 Pro Max with PanVK 26.3.1.
-    val avoidGpuBcn = Build.MODEL == "2602BPC18G" && gpu.driver == WowGraphicsProfile.PANVK_DRIVER
+    // Forced GPU BCn transcoding corrupts textures on the POCO X8 Pro Max with PanVK.
+    val avoidGpuBcn = Build.MODEL == "2602BPC18G"
     val graphicsConfig = if (gpu.mali && !avoidGpuBcn) {
         val options = WowGraphicsProfile.MALI_GRAPHICS_OPTIONS
             .replace("bcnEmulation=none", "bcnEmulation=full")
