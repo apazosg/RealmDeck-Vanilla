@@ -7,7 +7,7 @@ local iconScale = 0.88
 local cooldownScale = 0.84
 local glowScale = 1.10
 local iconCrop = 0.08
-local addonPath = RealmDeckForeverTouch and "ForeverGo_Touch" or "RealmDeckVanilla"
+local addonPath = RealmDeckForeverTouch and "RealmDeckTouch" or "RealmDeckVanilla"
 local circleTexture = "Interface\\AddOns\\" .. addonPath .. "\\RoundCircle"
 local ringTexture = "Interface\\AddOns\\" .. addonPath .. "\\RoundRing"
 

@@ -19,8 +19,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "realmdeck-android"
-include(":realmdeck-core", ":realmdeck-forever", ":realmdeck-vanilla")
-for (client in listOf("realmdeck-forever", "realmdeck-vanilla")) {
-    project(":$client").buildFileName = "../app/build.gradle.kts"
-}
+rootProject.name = "realmdeck-vanilla-build"
+include(":realmdeck-core", ":realmdeck-vanilla")
+project(":realmdeck-vanilla").buildFileName = "../app/build.gradle.kts"

@@ -22,7 +22,7 @@ val keystoreProperties: Properties? = if (keystorePropertiesFile.exists()) {
 } else null
 val assistantEnabled = providers.gradleProperty("assistantEnabled").map(String::toBoolean).getOrElse(true)
 val vanillaClient = project.name == "realmdeck-vanilla"
-val sharedApp = rootProject.file("app")
+val sharedApp = rootProject.file(if (vanillaClient) "app" else "../realmdeck-vanilla/app")
 
 android {
     namespace = "app.gamenative"
@@ -43,7 +43,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = if (vanillaClient) "app.realmdeck.vanilla" else "app.wowforever.mali"
+        applicationId = if (vanillaClient) "app.realmdeck.vanilla" else "app.realmdeck.forever"
 
         minSdk = 26
 
@@ -179,7 +179,8 @@ android {
 }
 
 dependencies {
-    implementation(project(":realmdeck-core"))
+    if (vanillaClient) implementation(project(":realmdeck-core"))
+    else implementation("app.realmdeck:realmdeck-core:local")
     implementation(libs.okhttp)
     implementation("com.google.mlkit:genai-speech-recognition:1.0.0-beta1")
 

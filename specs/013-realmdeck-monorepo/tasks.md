@@ -2,6 +2,18 @@
 
 IDs refer to the [acceptance criteria](spec.md). Run commands from the repository root. Unchecked items include work still pending.
 
+## Repository split checkpoint — 2026-12-26
+
+- Local public checkout: `/home/adrian/dev/realmdeck-vanilla` keeps `:realmdeck-core` and `:realmdeck-vanilla`; the Forever module, ForeverGo assets and native patcher moved to `/home/adrian/dev/realmdeck-forever`.
+- Private companion: `/home/adrian/dev/realmdeck-forever` has its own Git repository and composite build. `:realmdeck-forever` substitutes `app.realmdeck:realmdeck-core:local` with `../realmdeck-vanilla`'s `:realmdeck-core`.
+- Verified: `./gradlew :realmdeck-vanilla:assembleModernDebug` passed from the public checkout; `./gradlew :realmdeck-forever:assembleModernDebug` passed from the private companion.
+- Pending: T3 permanent source boundaries in the shared `app` tree, doc/CI cleanup, creating a private remote, and rewriting or replacing the existing public remote history (commit `ec4347c` still contains the patcher and Forever sources).
+
+## User-reported device results — 2026-12-26
+
+- **Vanilla:** accepted for now.
+- **Forever (POCO X8 Pro Max):** the user reproduced the same 3D texture corruption at login after retesting the APK with the PanVK 26.3.1 BCn workaround. The earlier login failure remains open; whether the in-memory patch was applied on this device is unverified.
+
 ## First migration checkpoint — 2026-12-26
 
 - [x] `:realmdeck-core:assembleDebug` passed. The AAR contains the shared wheel, HUD, textures and MobileUI. Debug dependency reports show both apps depend on core and no reverse dependency.

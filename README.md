@@ -194,15 +194,14 @@ Requirements: JDK 17+, Android SDK (platform 36, build-tools and platform-tools)
 The optional private-server bridge also needs Rust/Cargo and the
 `aarch64-linux-android` Rust target (`rustup target add aarch64-linux-android`).
 
+This public repository contains `:realmdeck-core` and `:realmdeck-vanilla` and builds Vanilla alone. The private Forever companion lives in a separate `realmdeck-forever` repository that uses this checkout through a Gradle composite build.
+
 ```bash
 printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
-tools/fetch_mali_components.sh      # Verified Wine/DXVK/Turnip + pinned PanVK and no-OpenGL control
-tools/build_forever_patcher.sh realmdeck-forever/src/main/jniLibs/arm64-v8a/libforever_patcher_jni.so
-./gradlew :realmdeck-forever:assembleModernRelease
-./gradlew :realmdeck-forever:assembleModernDebug
 ./gradlew :realmdeck-vanilla:assembleModernDebug       # unminified debug build, faster to iterate on
-./gradlew :realmdeck-forever:testModernDebugUnitTest --tests 'app.gamenative.ui.screen.wow.WowGraphicsProfileTest'
 ```
+
+Forever build, patcher and release commands are documented in the private companion repository.
 
 Release builds are signed with `app/keystores/keystore.properties` when it exists (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Otherwise they fall back to the debug key. Builds signed with different keys can't update each other, so switching between them means uninstalling first.
 
@@ -212,11 +211,7 @@ For the published 0.0.4 artifact, signing evidence and targeted asset regenerati
 
 `fetch_mali_components.sh` also verifies the PanVK 26.3.1 producer ZIP and stages a deterministic `panvk-mali.zip`. To reuse RealmDeck's local controls instead, run `python3 tools/stage_mali_components.py /path/to/libvulkan_panfrost.so /path/to/libGL.so.1` after fetching the upstream components. Both payloads must match the pinned hashes. Generated archives stay ignored; no game files are included.
 
-The patcher build uses its committed Cargo lockfile and emits a 16-KiB-aligned
-ARM64 JNI library. Generated `.so` files and Cargo build outputs stay ignored.
-See [`native/forever-patcher`](native/forever-patcher) for source provenance,
-guard conditions, and focused Rust tests. Omitting the library leaves official
-play available but prevents private-mode launch.
+The Forever patcher source, prebuilt JNI library and private-mode instructions are kept in the private companion repository. They are no longer part of this public checkout.
 
 ---
 

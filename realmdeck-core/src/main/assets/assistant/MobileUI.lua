@@ -1,11 +1,6 @@
 local M = RealmDeckMobile or {}
 RealmDeckMobile = M
 
-local function touchAPI()
-  local ns = ForeverGoUI
-  if ns and ns.app and ns.Wheel and ns.Book and ns.Hub then return ns end
-end
-
 local nativePanels = {
   "CharacterFrame", "SpellBookFrame", "PlayerSpellsFrame", "TalentFrame", "PlayerTalentFrame",
   "WorldMapFrame", "QuestLogFrame", "QuestFrame", "GossipFrame", "TaxiFrame",
@@ -15,7 +10,6 @@ local nativePanels = {
 }
 
 function M.Panel(nativeOnly)
-  local ns = touchAPI()
   local open, bags, right = false, false, 0
   local width = UIParent:GetWidth()
   local function include(frame)
@@ -25,19 +19,6 @@ function M.Panel(nativeOnly)
       if edge and width > 0 then
         right = math.max(right, edge * frame:GetEffectiveScale() / (width * UIParent:GetEffectiveScale()))
       end
-    end
-  end
-
-  if ns then
-    include(_G.ForeverGoHub)
-    if ns.Book.IsOpen() then
-      open = true
-      if width > 0 then right = math.max(right, ns.Book.Right() / width) end
-    end
-    local panelRight = ns.PanelRight()
-    if panelRight ~= nil then
-      open = true
-      if width > 0 then right = math.max(right, panelRight / width) end
     end
   end
 

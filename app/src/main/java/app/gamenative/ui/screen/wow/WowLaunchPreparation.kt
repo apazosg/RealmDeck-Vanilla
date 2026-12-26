@@ -27,8 +27,8 @@ import java.util.zip.ZipOutputStream
 
 internal const val WOW_CONTAINER_ID = "wow_forever"
 internal const val VANILLA_CONTAINER_ID = "realmdeck_vanilla_112"
-private const val PROTON_VERSION = "proton-11.0-14.1-arm64ec"
-private const val PROTON_VERSION_CODE = 18
+internal const val PROTON_VERSION = "proton-11.0-14.1-arm64ec"
+internal const val PROTON_VERSION_CODE = 18
 private const val PROTON_ASSET = "DroidDeck-proton-11.0-14.1-arm64ec.wcp"
 private const val DXVK_VERSION = "3.2-upstream-arm64-1011dd9"
 internal const val DEFAULT_CAMERA_ZOOM = 0.5f
@@ -53,101 +53,6 @@ internal class StorageAccessDeniedException(cause: Throwable) : Exception(cause)
 internal fun Throwable.isPermissionDenied() =
     message?.let { "EPERM" in it || "Operation not permitted" in it } == true
 
-internal fun prepareLaunch(
-    context: Context,
-    gameRoot: File,
-    gpu: WowGraphicsProfile,
-    screenSize: String,
-    serverMode: BattleNetSignIn.ServerMode = BattleNetSignIn.ServerMode.OFFICIAL,
-    graphicsQuality: WowGraphicsQuality = WowGraphicsQuality.saved(context),
-    renderScalePercent: Int,
-    onStatus: (String) -> Unit,
-): String {
-    app.gamenative.Diagnostics.recordLaunchPhase("runtime", "$PROTON_VERSION-$PROTON_VERSION_CODE")
-    val hasPhysicalGamepad = InputDevice.getDeviceIds().any { id -> ControllerManager.isGameController(InputDevice.getDevice(id)) }
-    val launchEpoch = System.currentTimeMillis() / 1000
-    val addonStore = ForeverAddons.Store(File(gameRoot, FLAVOR_DIR))
-    if (addonStore.hasPendingTransaction()) addonStore.recover()
-    AssistantSavedVariables.recover(context, gameRoot, forceSnapshotCheck = true)
-    BattleNetSignIn.removeLoginFileOrThrow(gameRoot)
-    installBundledComponents(context, gpu, onStatus)
-
-    check(File(gameRoot, BUILD_INFO).exists()) { context.getString(R.string.cf_launcher_missing_build_info, BUILD_INFO, gameRoot.absolutePath) }
-    try {
-        val storageLimitGb = prefs(context).getInt(CAS_SIZE_LIMIT, 0)
-        ensureGameConfig(gameRoot, screenSize, GameRegion.saved(context), graphicsQuality, storageLimitGb, renderScalePercent, hasPhysicalGamepad)
-        installRealmDeckBridgeAddon(context, File(gameRoot, FLAVOR_DIR), prefs(context).getFloat("camera_zoom", DEFAULT_CAMERA_ZOOM), hasPhysicalGamepad, launchEpoch)
-        if (serverMode != BattleNetSignIn.ServerMode.OFFICIAL) {
-            val contract = File(context.filesDir, "forever/contract.json")
-            contract.parentFile?.mkdirs()
-            require(!java.nio.file.Files.isSymbolicLink(contract.toPath())) { context.getString(R.string.cf_launcher_unsafe_contract_path) }
-            val temporary = File.createTempFile("forever-contract-", ".tmp", contract.parentFile)
-            context.assets.open("forever/contract.json").use { input -> temporary.outputStream().use(input::copyTo) }
-            try {
-                java.nio.file.Files.move(temporary.toPath(), contract.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            } catch (e: Exception) {
-                temporary.delete()
-                throw IllegalStateException(context.getString(R.string.cf_launcher_install_contract_failed), e)
-            }
-            // Fail before credentials are staged or the game is started if native patching is unavailable.
-            try {
-                com.wowforever.launcher.ForeverPatchBridge
-            } catch (e: LinkageError) {
-                throw IllegalStateException(context.getString(R.string.cf_launcher_patch_unavailable), e)
-            }
-            if (serverMode == BattleNetSignIn.ServerMode.CLASSIC_FOREVER) {
-                ensureClassicForeverConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent, hasPhysicalGamepad)
-            } else if (serverMode == BattleNetSignIn.ServerMode.FOREVER_EU) {
-                ensureForeverEuConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent, hasPhysicalGamepad)
-            } else {
-                ensureForeverPlusConfig(gameRoot, screenSize, graphicsQuality, storageLimitGb, renderScalePercent, hasPhysicalGamepad)
-            }
-        }
-    } catch (e: Exception) {
-        if (e.isPermissionDenied()) throw StorageAccessDeniedException(e)
-        throw e
-    }
-
-    val arm64Exe = File(gameRoot, "$FLAVOR_DIR/$EXE_NAME")
-    BattleNetSignIn.removeLoginFile(gameRoot)
-    if (!arm64Exe.exists()) {
-        try {
-            WowClientDownloader.download(gameRoot, useLatest = serverMode != BattleNetSignIn.ServerMode.CLASSIC_FOREVER, onStatus = onStatus)
-        } catch (e: Exception) {
-            if (!arm64Exe.exists()) throw IllegalStateException(context.getString(R.string.cf_launcher_download_client_failed, EXE_NAME, e.message ?: ""), e)
-            Timber.w(e, "Client update check failed, launching the existing $EXE_NAME")
-        }
-    }
-
-    onStatus(context.getString(R.string.cf_launcher_configuring_container, gpu.label))
-    val containerManager = ContainerManager(context)
-    val config = containerConfig(context, gameRoot, gpu, screenSize).apply {
-        put("execArgs", when (serverMode) {
-            BattleNetSignIn.ServerMode.OFFICIAL -> "-d3d11"
-            BattleNetSignIn.ServerMode.CLASSIC_FOREVER -> "-d3d11 ${classicForeverConfigArgs()}"
-            BattleNetSignIn.ServerMode.FOREVER_PLUS -> "-d3d11 ${foreverPlusConfigArgs()}"
-            BattleNetSignIn.ServerMode.FOREVER_EU -> "-d3d11 ${foreverEuConfigArgs()}"
-        })
-    }
-    val container = containerManager.getContainerById(WOW_CONTAINER_ID)
-    val prefixState: String
-    if (container == null) {
-        onStatus(context.getString(R.string.cf_launcher_create_prefix))
-        containerManager.createContainer(WOW_CONTAINER_ID, config)
-        prefixState = "created"
-    } else {
-        container.loadData(config)
-        container.saveData()
-        prefixState = "reused"
-    }
-    check(containerManager.hasContainer(WOW_CONTAINER_ID)) { context.getString(R.string.cf_launcher_container_failed) }
-    app.gamenative.Diagnostics.recordLaunchPhase("prefix", prefixState)
-    BattleNetSignIn.load(context, serverMode)?.let { login ->
-        BattleNetSignIn.stageLoginFile(gameRoot, login)
-    }
-    return WOW_CONTAINER_ID
-}
-
 internal fun migrateLegacyRealmDeckAddons(context: Context, flavorRoot: File) {
     val interfaceDir = File(flavorRoot, "Interface")
     if (legacyRealmDeckAddons(interfaceDir).any { it.isDirectory }) {
@@ -160,7 +65,7 @@ private fun legacyRealmDeckAddons(interfaceDir: File) =
         listOf("WoWForeverCameraZoom", "WoWForeverAssistantBridge").map { name -> File(interfaceDir, "$folder/$name") }
     }
 
-private fun installRealmDeckBridgeAddon(
+internal fun installRealmDeckBridgeAddon(
     context: Context,
     flavorRoot: File,
     zoom: Float,
@@ -183,15 +88,28 @@ private fun installRealmDeckBridgeAddon(
         File(addon, "RealmDeckBridge.toc").outputStream().use(input::copyTo)
     }
     val addonsDir = File(interfaceDir, "AddOns")
-    for (name in listOf("ForeverGo", "ForeverGo_Controller")) {
+    for (name in listOf("RealmDeckInput", "RealmDeckController")) {
         copyAssetTree(context, "wow/addons/$name", File(addonsDir, name))
     }
-    val touch = File(addonsDir, "ForeverGo_Touch")
+    val touch = File(addonsDir, "RealmDeckTouch")
     installTouchAssets(context, touch)
-    copyAssetTree(context, "wow/addons/ForeverGo_Touch/ForeverGo_Touch.toc", File(touch, "ForeverGo_Touch.toc"))
-    File(addonsDir, "ForeverGo/Settings.lua").writeText(
-        "ForeverGoAppSettings = { heartbeat = time(), keys = { { key = 'STICK', point = 'BOTTOMLEFT', x = 56, y = 36, size = 174, maxScale = 1.8 }, { key = 'JUMP', point = 'BOTTOMRIGHT', x = 168.5, y = 22, size = 42 } }, session = { v = '${if (hasPhysicalGamepad) "pad" else "touch"}', at = $launchEpoch } }\n",
+    copyAssetTree(context, "RealmDeckTouch.toc", File(touch, "RealmDeckTouch.toc"))
+    File(addonsDir, "RealmDeckInput/Settings.lua").writeText(
+        "RealmDeckInputSettings = { heartbeat = time(), keys = { { key = 'STICK', point = 'BOTTOMLEFT', x = 56, y = 36, size = 174, maxScale = 1.8 }, { key = 'JUMP', point = 'BOTTOMRIGHT', x = 168.5, y = 22, size = 42 } }, session = { v = '${if (hasPhysicalGamepad) "pad" else "touch"}', at = $launchEpoch } }\n",
     )
+    val account = File(flavorRoot, "WTF/Account")
+    if (account.isDirectory) {
+        account.walkTopDown().maxDepth(5).filter { it.name == "SavedVariables" && it.isDirectory }.forEach { dir ->
+            for ((old, current) in listOf("ForeverGo" to "RealmDeckInput", "ForeverGo_Touch" to "RealmDeckTouch")) {
+                val source = File(dir, "$old.lua")
+                val target = File(dir, "$current.lua")
+                if (source.isFile && !target.exists()) source.copyTo(target)
+            }
+        }
+    }
+    for (name in listOf("ForeverGo_Touch", "ForeverGo_Controller", "ForeverGo")) {
+        retireLegacyAddon(File(addonsDir, name), interfaceDir)
+    }
     legacyRealmDeckAddons(interfaceDir).forEach { retireLegacyAddon(it, interfaceDir) }
 }
 
@@ -223,7 +141,7 @@ private fun retireLegacyAddon(addon: File, interfaceDir: File) {
     java.nio.file.Files.move(addon.toPath(), destination.toPath())
 }
 
-private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsProfile, screenSize: String): JSONObject {
+internal fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsProfile, screenSize: String): JSONObject {
     val samsungEnv = if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) " FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1" else ""
     val driverDir = File(context.filesDir, "contents/adrenotools/${gpu.driver}")
     val maliEnv = if (gpu.mali) {
@@ -231,7 +149,9 @@ private fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsPr
         "$adrenotoolsEnv WINEDLLOVERRIDES=${WowGraphicsProfile.MALI_COMPILER_OVERRIDE}"
     } else ""
     val envVars = "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB mesa_glthread=true WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=mailbox TU_DEBUG=${gpu.tuDebug} VKD3D_SHADER_MODEL=6_0 PULSE_LATENCY_MSEC=144$maliEnv$samsungEnv"
-    val graphicsConfig = if (gpu.mali) {
+    // Forced GPU BCn transcoding corrupts textures on the POCO X8 Pro Max with PanVK 26.3.1.
+    val avoidGpuBcn = Build.MODEL == "2602BPC18G" && gpu.driver == WowGraphicsProfile.PANVK_DRIVER
+    val graphicsConfig = if (gpu.mali && !avoidGpuBcn) {
         val options = WowGraphicsProfile.MALI_GRAPHICS_OPTIONS
             .replace("bcnEmulation=none", "bcnEmulation=full")
             .replace("bcnEmulationCache=0", "bcnEmulationCache=1") + ",transcoder=gpu"
