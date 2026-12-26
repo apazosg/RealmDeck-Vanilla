@@ -52,8 +52,8 @@ android {
         buildConfigField("boolean", "ASSISTANT_ENABLED", assistantEnabled.toString())
         buildConfigField("boolean", "VANILLA_CLIENT", vanillaClient.toString())
 
-        versionCode = 246
-        versionName = "0.1.0"
+        versionCode = 247
+        versionName = "0.2.1"
 
         buildConfigField("boolean", "GOLD", "false")
         val iconValue = if (vanillaClient) "@mipmap/ic_launcher" else "@mipmap/ic_launcher_alt"
