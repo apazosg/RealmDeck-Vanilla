@@ -46,7 +46,9 @@ internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRo
             )
         }
         val knobDiameter = viewport?.let { context.stickSize * it.height * 0.4f } ?: 0f
-        if (viewport != null && knobDiameter > 0f) {
+        val panelCoversStick = context.panel && viewport != null &&
+            (context.stickX - context.panelRight) * viewport.width < context.stickSize * viewport.height / 2f
+        if (viewport != null && knobDiameter > 0f && (!panelCoversStick || touchRouter.stickActive.value)) {
             val stickDiameter = context.stickSize * viewport.height
             val animDuration = if (touchRouter.stickActive.value) 0 else 160
             val originX = animateFloatAsState(

@@ -6,15 +6,25 @@ local function touchAPI()
   if ns and ns.app and ns.Wheel and ns.Book and ns.Hub then return ns end
 end
 
-function M.Panel()
+local nativePanels = {
+  "CharacterFrame", "SpellBookFrame", "PlayerSpellsFrame", "TalentFrame", "PlayerTalentFrame",
+  "WorldMapFrame", "QuestLogFrame", "QuestFrame", "GossipFrame", "TaxiFrame",
+  "AuctionFrame", "AuctionHouseFrame", "BankFrame", "GuildBankFrame", "MailFrame", "TradeFrame",
+  "MerchantFrame", "LootFrame", "ClassTrainerFrame", "TradeSkillFrame", "CraftFrame", "ProfessionsFrame",
+  "FriendsFrame", "GuildFrame", "GameMenuFrame",
+}
+
+function M.Panel(nativeOnly)
   local ns = touchAPI()
   local open, bags, right = false, false, 0
   local width = UIParent:GetWidth()
   local function include(frame)
-    if frame and frame.IsShown and frame:IsShown() then
+    if frame and frame.IsVisible and frame:IsVisible() then
       open = true
       local edge = frame.GetRight and frame:GetRight()
-      if edge and width > 0 then right = math.max(right, edge / width) end
+      if edge and width > 0 then
+        right = math.max(right, edge * frame:GetEffectiveScale() / (width * UIParent:GetEffectiveScale()))
+      end
     end
   end
 
@@ -31,9 +41,10 @@ function M.Panel()
     end
   end
 
-  for _, name in ipairs({ "CharacterFrame", "WorldMapFrame", "QuestLogFrame", "PlayerSpellsFrame", "SpellBookFrame", "FriendsFrame", "MerchantFrame", "GossipFrame", "MailFrame", "TradeFrame" }) do
-    include(_G[name])
+  for _, name in ipairs(nativePanels) do
+    if _G then include(_G[name]) else include(getglobal(name)) end
   end
+  if nativeOnly then return open, false, right end
   local manager = ContainerFrameSettingsManager
   local ok, frames = pcall(function() return manager and manager:GetBagsShown() end)
   if ok and type(frames) == "table" then

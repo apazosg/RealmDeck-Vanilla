@@ -450,13 +450,14 @@ private fun installRealmDeckVanillaAddon(context: Context, gameRoot: File, heigh
     copyAssetTree(context, "vanilla/RoundCircle.tga", File(addon, "RoundCircle.tga"))
     copyAssetTree(context, "vanilla/RoundRing.tga", File(addon, "RoundRing.tga"))
     copyAssetTree(context, "vanilla/Touch.lua", File(addon, "Touch.lua"))
+    copyAssetTree(context, "assistant/MobileUI.lua", File(addon, "MobileUI.lua"))
     context.assets.open("assistant/AssistantChatWorldVanilla.lua").use { input ->
         File(addon, "AssistantChatWorldVanilla.lua").outputStream().use(input::copyTo)
     }
     context.assets.open("assistant/AssistantChatWorldBindings.xml").use { input ->
         File(addon, "Bindings.xml").outputStream().use(input::copyTo)
     }
-    File(addon, "RealmDeckVanilla.toc").writeText("## Title: RealmDeck Vanilla\n## Interface: 11200\n## SavedVariablesPerCharacter: RealmDeckTouchLayout\nRealmDeckVanilla.lua\nRound.lua\nTouch.lua\nAssistantChatWorldVanilla.lua\nBindings.xml\n")
+    File(addon, "RealmDeckVanilla.toc").writeText("## Title: RealmDeck Vanilla\n## Interface: 11200\n## SavedVariablesPerCharacter: RealmDeckTouchLayout\nMobileUI.lua\nRealmDeckVanilla.lua\nRound.lua\nTouch.lua\nAssistantChatWorldVanilla.lua\nBindings.xml\n")
     File(addon, "RealmDeckVanilla.lua").writeText(
         """-- Turtle Smallfolk uses a plain quote search in applyChar. Scan bytes instead,
 -- only during decoding, and leave escaped quotes and validation to the parser.
@@ -508,17 +509,6 @@ for _, i in ipairs({0, 1, 4, 6, 7, 8, 12, 58}) do
   cell:SetHeight(4 * px)
   cell:SetPoint("TOPLEFT", hud, "TOPLEFT", mod(i, 13) * 4 * px, -floor(i / 13) * 4 * px)
 end
--- Panel bit and width 127/255: eight bits together preserve parity.
-local panel = CreateFrame("Frame", nil, hud)
-panel:SetAllPoints(hud)
-panel:Hide()
-for _, i in ipairs({9, 16, 17, 18, 19, 20, 21, 22}) do
-  local cell = panel:CreateTexture(nil, "OVERLAY")
-  cell:SetTexture(1, 1, 1)
-  cell:SetWidth(4 * px)
-  cell:SetHeight(4 * px)
-  cell:SetPoint("TOPLEFT", hud, "TOPLEFT", mod(i, 13) * 4 * px, -floor(i / 13) * 4 * px)
-end
 -- Vanilla uses the spare stick bytes for the wheel centre and percentage.
 local cells = {}
 local function makeCell(i)
@@ -530,11 +520,12 @@ local function makeCell(i)
   cell:SetPoint("TOPLEFT", hud, "TOPLEFT", mod(i, 13) * 4 * px, -floor(i / 13) * 4 * px)
   cell:Hide()
 end
+makeCell(9)
 makeCell(10)
 makeCell(13)
 makeCell(62)
 makeCell(64)
-for i = 24, 55 do makeCell(i) end
+for i = 16, 55 do makeCell(i) end
 -- Each pair of rows carries x, y, diameter, presence and even parity.
 for i = 65, 142 do makeCell(i) end
 local function writeControl(first, control)
@@ -549,8 +540,10 @@ local function writeControl(first, control)
   return control
 end
 local lastStick, lastJump, lastSettings
-local lastX, lastY, lastSize, lastEdit, lastAutoLoot, lastBagLeft
+local lastX, lastY, lastSize, lastEdit, lastAutoLoot, lastBagLeft, lastPanelRight
 hud:SetScript("OnUpdate", function()
+  local _, _, right = RealmDeckMobile.Panel(true)
+  local panelRight = math.min(255, math.ceil(right * 255))
   -- Vanilla uses the spare opacity byte for the left edge of the right-hand bags.
   local bagLeft = 255
   for _, name in ipairs(ContainerFrame1.bags) do
@@ -562,22 +555,24 @@ hud:SetScript("OnUpdate", function()
   if RealmDeckJump ~= lastJump then lastJump = writeControl(65, RealmDeckJump) end
   if RealmDeckStick ~= lastStick then lastStick = writeControl(91, RealmDeckStick) end
   if RealmDeckSettings ~= lastSettings then lastSettings = writeControl(117, RealmDeckSettings) end
-  if lastBagLeft ~= bagLeft or lastEdit ~= RealmDeckTouchEditing or lastX ~= RealmDeckWheelX or lastY ~= RealmDeckWheelY or lastSize ~= RealmDeckWheelPercent or lastAutoLoot ~= RealmDeckTouchLayout.autoLoot then
+  if lastPanelRight ~= panelRight or lastBagLeft ~= bagLeft or lastEdit ~= RealmDeckTouchEditing or lastX ~= RealmDeckWheelX or lastY ~= RealmDeckWheelY or lastSize ~= RealmDeckWheelPercent or lastAutoLoot ~= RealmDeckTouchLayout.autoLoot then
+    lastPanelRight = panelRight
     lastBagLeft = bagLeft
     lastX, lastY, lastSize, lastEdit, lastAutoLoot = RealmDeckWheelX, RealmDeckWheelY, RealmDeckWheelPercent, RealmDeckTouchEditing, RealmDeckTouchLayout.autoLoot
     if lastAutoLoot then cells[62]:Show() else cells[62]:Hide() end
     local parity = (lastEdit and 1 or 0) + (lastAutoLoot and 1 or 0)
+    if panelRight > 0 then cells[9]:Show(); parity = parity + 1 else cells[9]:Hide() end
     if bagLeft < 255 then cells[10]:Show(); parity = parity + 1 else cells[10]:Hide() end
     if lastEdit then cells[13]:Show() else cells[13]:Hide() end
     local value = floor((lastX or 1320) * 255 / 1440 + 0.5) + 256 * floor((lastY or 414) * 255 / 664 + 0.5) + 65536 * (lastSize or 100)
     value = value + 16777216 * math.max(0, bagLeft)
-    for i = 24, 55 do
+    value = panelRight + 256 * value
+    for i = 16, 55 do
       if mod(value, 2) == 1 then cells[i]:Show(); parity = 1 - parity else cells[i]:Hide() end
       value = floor(value / 2)
     end
     if mod(parity, 2) == 1 then cells[64]:Show() else cells[64]:Hide() end
   end
-  if SpellBookFrame and SpellBookFrame:IsVisible() then panel:Show() else panel:Hide() end
 end)
 hud:RegisterEvent("PLAYER_ENTERING_WORLD")
 hud:RegisterEvent("PLAYER_LEAVING_WORLD")
