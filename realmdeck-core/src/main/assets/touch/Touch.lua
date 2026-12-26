@@ -135,6 +135,7 @@ local function makeButton(name, x, y, size, icon, click, isWheel, secureMacro)
 	if forever and secureMacro then
 		button:SetAttribute("type", "macro")
 		button:SetAttribute("macrotext", secureMacro)
+		button:SetAttribute("useOnKeyDown", false)
 	else
 		button:SetScript("OnClick", function() if not editing and click then click() end end)
 	end
@@ -318,10 +319,10 @@ local function hookSpellDrag(button)
 		if stop then stop() end
 	end)
 end
-for i = 1, SPELLS_PER_PAGE do
+if SPELLS_PER_PAGE then for i = 1, SPELLS_PER_PAGE do
 	local button = getglobal("SpellButton" .. i)
 	if button then hookSpellDrag(button) end
-end
+end end
 
 local function makeAction(index, x, y, size)
 	local button = CreateFrame("Button", "RealmDeckTouchAction" .. index, UIParent, forever and "SecureActionButtonTemplate" or nil)
@@ -336,6 +337,7 @@ local function makeAction(index, x, y, size)
 	if forever then
 		button:SetAttribute("type", "action")
 		button:SetAttribute("action", actionSlot(index))
+		button:SetAttribute("useOnKeyDown", false)
 	else button:SetScript("OnClick", function(self)
 		local button = self or this
 		if editing then return end
