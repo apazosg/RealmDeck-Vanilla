@@ -168,7 +168,10 @@ android {
             if (vanillaClient) manifest.srcFile(project.file("src/modern/AndroidManifest.xml"))
         }
         for (name in listOf("test", "androidTest", "testModern")) {
-            maybeCreate(name).setRoot(sharedApp.resolve("src/$name").path)
+            val sourceSet = maybeCreate(name)
+            sourceSet.setRoot(sharedApp.resolve("src/$name").path)
+            val moduleTests = project.file("src/$name/java")
+            if (moduleTests.isDirectory) sourceSet.java.srcDir(moduleTests)
         }
     }
 
