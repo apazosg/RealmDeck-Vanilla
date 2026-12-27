@@ -640,10 +640,13 @@ end
 
 local editButton = CreateFrame("Frame", "RealmDeckTouchEditBar", UIParent)
 -- Catch empty-space drags before they reach WorldFrame, below the editable controls.
-local editBackdrop = CreateFrame("Frame", nil, editButton)
+local editBackdrop = CreateFrame("Frame", nil, UIParent)
 editBackdrop:SetFrameStrata("BACKGROUND")
 editBackdrop:SetAllPoints(UIParent)
 editBackdrop:EnableMouse(true)
+editBackdrop:Hide()
+editButton:SetScript("OnShow", function() editBackdrop:Show() end)
+editButton:SetScript("OnHide", function() editBackdrop:Hide() end)
 editButton:SetFrameStrata("DIALOG")
 editButton:EnableMouse(true)
 anchor(editButton, screenWidth / 2, 30, 520)
