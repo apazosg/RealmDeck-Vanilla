@@ -639,6 +639,11 @@ for shortcutIndex = 1, arraySize(shortcuts) do
 end
 
 local editButton = CreateFrame("Frame", "RealmDeckTouchEditBar", UIParent)
+-- Catch empty-space drags before they reach WorldFrame, below the editable controls.
+local editBackdrop = CreateFrame("Frame", nil, editButton)
+editBackdrop:SetFrameStrata("BACKGROUND")
+editBackdrop:SetAllPoints(UIParent)
+editBackdrop:EnableMouse(true)
 editButton:SetFrameStrata("DIALOG")
 editButton:EnableMouse(true)
 anchor(editButton, screenWidth / 2, 30, 520)

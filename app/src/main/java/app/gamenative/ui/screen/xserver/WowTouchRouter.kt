@@ -22,10 +22,10 @@ internal class WowTouchRouter {
         }
     }
 
-    private enum class Owner { STICK, JUMP, PANEL, WORLD }
+    private enum class Owner { STICK, JUMP, PANEL, WORLD, PENDING }
 
     private data class Finger(
-        val owner: Owner,
+        var owner: Owner,
         val downX: Float,
         val downY: Float,
         val downTime: Long,
@@ -33,7 +33,10 @@ internal class WowTouchRouter {
         var lastY: Float,
         val controlTap: Boolean = false,
         val onActionWheel: Boolean = false,
-        val bagSlop: Float = 0f,
+        val dragSlop: Float,
+        val pendingSequence: Int = -1,
+        val pendingStick: Boolean = false,
+        var replayWorldMove: Boolean = false,
         var dragged: Boolean = false,
         var rightPressed: Boolean = false,
         var leftPressed: Boolean = false,
@@ -67,16 +70,17 @@ internal class WowTouchRouter {
                 val x = event.getX(index)
                 val y = event.getY(index)
                 val viewport = viewport(xServer, width, height)
-                val editing = context.editing || context.panelRight >= 1f
-                val inPanel = context.panel && x <= viewport.left + context.panelRight * viewport.width
+                val editing = context.editing || (context.profile != 4 && context.panelRight >= 1f)
+                val u = (x - viewport.left) / viewport.width
+                val v = (y - viewport.top) / viewport.height
+                val inPanel = if (context.profile == 4) false else
+                    context.panel && x <= viewport.left + context.panelRight * viewport.width
                 val jumpX = viewport.left + context.jumpX * viewport.width
                 val jumpY = viewport.top + context.jumpY * viewport.height
                 val jumpRadius = context.jumpSize * viewport.height / 2f
                 val inJump = !editing && !context.typing && jumpRadius > 0f &&
                     hypot(x - jumpX, y - jumpY) <= jumpRadius
-                val u = (x - viewport.left) / viewport.width
-                val inBag = context.rightClickInteract && context.bags && u >= context.bagLeft && !context.editing
-                val v = (y - viewport.top) / viewport.height
+                val inBag = context.profile != 4 && context.rightClickInteract && context.bags && u >= context.bagLeft && !context.editing
                 val onActionWheel = context.wheelBounds?.contains(Offset(u, v)) == true
                 val inWheel = if (context.rightClickInteract) {
                     onActionWheel || context.settingsBounds?.contains(Offset(u, v)) == true
@@ -85,6 +89,7 @@ internal class WowTouchRouter {
                 val stickY = viewport.top + context.stickY * viewport.height
                 val radius = context.stickSize * viewport.height / 2f
                 val inStick = !editing && !stickActive.value && !inWheel && radius > 0f &&
+                    fingers.values.none { it.owner == Owner.PENDING && it.pendingStick } &&
                     (hypot(x - stickX, y - stickY) <= radius ||
                         (x >= viewport.left && x <= viewport.left + viewport.width &&
                             y >= viewport.top && y <= viewport.top + viewport.height &&
@@ -94,15 +99,19 @@ internal class WowTouchRouter {
                     inPanel || inBag -> Owner.PANEL
                     inJump -> Owner.JUMP
                     inWheel && !context.rightClickInteract -> Owner.PANEL
-                    inStick -> Owner.STICK
+                    inStick && (context.profile != 4 || cameraPointerId != null) -> Owner.STICK
+                    context.profile == 4 -> Owner.PENDING
                     else -> Owner.WORLD
                 }
-                if (owner != Owner.WORLD || inWheel || fingers.isNotEmpty()) lastTapTime = -1L
+                if (owner != Owner.STICK && owner != Owner.JUMP) movePointer(xServer, x, y, width, height)
+                if ((owner != Owner.WORLD && owner != Owner.PENDING) || inWheel || fingers.isNotEmpty()) lastTapTime = -1L
                 val finger = Finger(
                     owner, x, y, event.eventTime, x, y,
                     controlTap = inWheel,
                     onActionWheel = onActionWheel,
-                    bagSlop = if (inBag) viewport.height * 0.02f else 0f,
+                    dragSlop = if (owner == Owner.WORLD || owner == Owner.PENDING || editing || context.bags) maxOf(8f, viewport.height * 0.02f) else 0f,
+                    pendingSequence = if (owner == Owner.PENDING) context.pointerSequence else -1,
+                    pendingStick = owner == Owner.PENDING && inStick,
                     keys = if (owner == Owner.JUMP) setOf(XKeycode.KEY_SPACE) else emptySet(),
                 )
                 fingers[id] = finger
@@ -114,10 +123,7 @@ internal class WowTouchRouter {
                 }
                 if (owner == Owner.JUMP) pressKeys(finger.keys, xServer)
                 if (owner == Owner.PANEL) {
-                    movePointer(xServer, x, y, width, height)
                     xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
-                } else if (owner == Owner.WORLD) {
-                    movePointer(xServer, x, y, width, height)
                 }
                 return true
             }
@@ -127,19 +133,21 @@ internal class WowTouchRouter {
                     val finger = fingers[id] ?: continue
                     val x = event.getX(i)
                     val y = event.getY(i)
+                    if (finger.owner == Owner.PENDING) {
+                        resolvePending(finger, context, xServer, x, y, width, height, event.eventTime)
+                    }
                     when (finger.owner) {
                         Owner.STICK -> updateStick(finger, xServer, x, y, width, height, context)
                         Owner.JUMP -> Unit
+                        Owner.PENDING -> Unit
                         Owner.PANEL -> {
-                            if (finger.dragged || distance(finger, x, y) > finger.bagSlop) {
+                            if (finger.dragged || distance(finger, x, y) > finger.dragSlop) {
                                 finger.dragged = true
                                 movePointer(xServer, x, y, width, height)
                             }
                         }
                         Owner.WORLD -> {
-                            // Allow the same finger jitter as bag taps before committing to a drag.
-                            val slop = if (finger.onActionWheel) maxOf(8f, viewport(xServer, width, height).height * 0.02f) else 8f
-                            val moved = distance(finger, x, y) > slop
+                            val moved = distance(finger, x, y) > finger.dragSlop
                             // A held wheel slot starts a left drag; quick swipes still turn the camera.
                             if (finger.onActionWheel && !finger.dragged && moved && event.eventTime - finger.downTime >= 250L) {
                                 movePointer(xServer, finger.downX, finger.downY, width, height)
@@ -151,7 +159,8 @@ internal class WowTouchRouter {
                                 movePointer(xServer, x, y, width, height)
                                 continue
                             }
-                            if (context.bags && (finger.dragged || moved)) {
+                            // Touch HUD routes bag touches to PANEL on down. Keep WORLD drags relative.
+                            if (context.bags && !context.rightClickInteract && (finger.dragged || moved)) {
                                 if (finger.rightPressed) xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT)
                                 finger.rightPressed = false
                                 finger.dragged = true
@@ -164,8 +173,9 @@ internal class WowTouchRouter {
                                 if (cameraPointerId == null) cameraPointerId = id
                                 finger.cameraActive = cameraPointerId == id
                                 if (finger.cameraActive) {
-                                    finger.lastX = x
-                                    finger.lastY = y
+                                    finger.lastX = if (finger.replayWorldMove) finger.downX else x
+                                    finger.lastY = if (finger.replayWorldMove) finger.downY else y
+                                    finger.replayWorldMove = false
                                     xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT)
                                     finger.rightPressed = true
                                 }
@@ -194,6 +204,9 @@ internal class WowTouchRouter {
                 val finger = fingers.remove(event.getPointerId(index)) ?: return false
                 val x = event.getX(index)
                 val y = event.getY(index)
+                if (finger.owner == Owner.PENDING) {
+                    resolvePending(finger, context, xServer, x, y, width, height, event.eventTime, onUp = true)
+                }
                 when (finger.owner) {
                     Owner.STICK -> {
                         releaseKeys(finger.keys, xServer)
@@ -202,8 +215,9 @@ internal class WowTouchRouter {
                         stickActive.value = false
                     }
                     Owner.JUMP -> releaseKeys(finger.keys, xServer)
+                    Owner.PENDING -> Unit
                     Owner.PANEL -> {
-                        if (finger.dragged || distance(finger, x, y) > finger.bagSlop) {
+                        if (finger.dragged || distance(finger, x, y) > finger.dragSlop) {
                             movePointer(xServer, x, y, width, height)
                         }
                         xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT)
@@ -243,7 +257,7 @@ internal class WowTouchRouter {
                             val nextCamera = fingers.entries.firstOrNull {
                                 it.value.owner == Owner.WORLD && it.value.dragged && !it.value.leftPressed
                             }
-                            if (nextCamera != null) {
+                            if (nextCamera != null && (!context.bags || context.rightClickInteract)) {
                                 val pointerIndex = (0 until event.pointerCount).firstOrNull {
                                     event.getPointerId(it) == nextCamera.key
                                 }
@@ -267,6 +281,64 @@ internal class WowTouchRouter {
             }
         }
         return fingers.isNotEmpty()
+    }
+
+    // A stationary hold may not produce any MOVE events before release.
+    fun onBagFocus(context: MobileContext, xServer: XServer, width: Float, height: Float) {
+        if (context.pointerWorld || fingers.isEmpty()) return
+        for (finger in fingers.values) {
+            if (finger.owner == Owner.PENDING) {
+                resolvePending(finger, context, xServer, finger.downX, finger.downY,
+                    width, height, android.os.SystemClock.uptimeMillis(), focusOnly = true)
+            }
+        }
+    }
+
+    private fun resolvePending(
+        finger: Finger,
+        context: MobileContext,
+        xServer: XServer,
+        x: Float,
+        y: Float,
+        width: Float,
+        height: Float,
+        eventTime: Long,
+        onUp: Boolean = false,
+        focusOnly: Boolean = false,
+    ) {
+        val viewport = viewport(xServer, width, height)
+        val u = (finger.downX - viewport.left) / viewport.width
+        val v = (finger.downY - viewport.top) / viewport.height
+        val epsilonX = 1.5f / 255f + 1f / viewport.width
+        val epsilonY = 1.5f / 255f + 1f / viewport.height
+        val newSample = context.pointerSequence >= 0 && context.pointerSequence != finger.pendingSequence &&
+            context.pointerSampleTimeMs > finger.downTime && eventTime - context.pointerSampleTimeMs in 0L..120L
+        val matches = newSample && kotlin.math.abs(context.pointerX - u) <= epsilonX &&
+            kotlin.math.abs(context.pointerY - v) <= epsilonY
+        val moved = distance(finger, x, y) > finger.dragSlop
+        if (!matches && (focusOnly || (!onUp && eventTime - finger.downTime < 120L))) return
+        val panel = if (matches) !context.pointerWorld else finger.pendingStick && onUp && !moved
+        if (panel || finger.pendingStick) lastTapTime = -1L
+        if (finger.pendingStick && !panel) {
+            finger.owner = Owner.STICK
+            stickActive.value = true
+            stickOriginOffset.value = Offset(
+                finger.downX - (viewport.left + context.stickX * viewport.width),
+                finger.downY - (viewport.top + context.stickY * viewport.height),
+            )
+            stickKnobOffset.value = Offset.Zero
+            return
+        }
+        finger.owner = if (panel) Owner.PANEL else Owner.WORLD
+        finger.replayWorldMove = !panel
+        if (finger.owner == Owner.PANEL) {
+            movePointer(xServer, finger.downX, finger.downY, width, height)
+            xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
+            if (moved) {
+                finger.dragged = true
+                movePointer(xServer, x, y, width, height)
+            }
+        }
     }
 
     fun reset(xServer: XServer) {

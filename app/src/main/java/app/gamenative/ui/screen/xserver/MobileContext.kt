@@ -36,6 +36,11 @@ internal data class MobileContext(
     val autoLoot: Boolean = false,
     val wheelBounds: androidx.compose.ui.geometry.Rect? = null,
     val settingsBounds: androidx.compose.ui.geometry.Rect? = null,
+    val pointerWorld: Boolean = false,
+    val pointerX: Float = 0f,
+    val pointerY: Float = 0f,
+    val pointerSequence: Int = -1,
+    val pointerSampleTimeMs: Long = 0L,
 ) {
     companion object {
         val classic = MobileContext(
@@ -59,12 +64,14 @@ private fun decodeMobile(pixel: (Int, Int) -> Int): MobileContext? =
             autoLoot = decoded.autoLoot,
             wheelBounds = decoded.wheelBounds?.let { androidx.compose.ui.geometry.Rect(it.left, it.top, it.right, it.bottom) },
             settingsBounds = decoded.settingsBounds?.let { androidx.compose.ui.geometry.Rect(it.left, it.top, it.right, it.bottom) },
+            pointerWorld = decoded.pointerWorld, pointerX = decoded.pointerX,
+            pointerY = decoded.pointerY, pointerSequence = decoded.pointerSequence,
         )
     }
 
 private class MobileReader {
     private val width = 156
-    private val height = 76
+    private val height = 376
     val buffer = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     private val pixels = IntArray(width * height)
     private val steps = intArrayOf(8, 7, 9, 6, 10, 5, 11, 4, 12)
@@ -112,24 +119,22 @@ internal fun rememberMobileContext(server: XServer?): MobileContext? {
             val reader = MobileReader()
             val handler = Handler(Looper.getMainLooper())
             var seen = 0L
-            var stableSince = 0L
             try {
                 while (true) {
                     val view = PluviaApp.xServerView
                     val sample = if (view?.getxServer() !== server) null else
                         (view as? SurfaceView)?.readMobile(server, reader, handler)
                     val now = SystemClock.uptimeMillis()
-                    if (sample == null || sample != context || stableSince == 0L) stableSince = now
                     if (sample != null) {
                         AssistantWorldState.observeMobileHud(server)
                         seen = now
-                        context = sample
+                        context = sample?.copy(pointerSampleTimeMs = now)
                     } else if (now - seen > 250) context = null
-                    val stableVanilla = sample != null && sample.profile == 4 && sample.enabled &&
-                        !sample.editing && !sample.dragging && now - stableSince >= 500L
+                    val vanillaActive = sample != null && sample.profile == 4 && sample.enabled &&
+                        !sample.editing && !sample.dragging
                     delay(when {
                         context == null -> 300L
-                        stableVanilla -> 120L
+                        vanillaActive -> 20L
                         else -> 40L
                     })
                 }
@@ -152,7 +157,7 @@ private suspend fun SurfaceView.readMobile(server: XServer, reader: MobileReader
     val edge = (w + sw * scale) / 2
     val top = (h - sh * scale) / 2
     val regionWidth = (156 * scale).roundToInt()
-    val regionHeight = (76 * scale).roundToInt()
+    val regionHeight = (376 * scale).roundToInt()
     if (regionWidth > w || regionHeight > h) return null
     val left = ((edge - 120 * scale).roundToInt()).coerceIn(0, w - regionWidth)
     val regionTop = ((top - 19 * scale).roundToInt()).coerceIn(0, h - regionHeight)

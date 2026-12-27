@@ -1797,14 +1797,24 @@ fun XServerScreen(
         ?: mobileContext?.takeIf { !BuildConfig.VANILLA_CLIENT && it.enabled && it.profile == 4 }
     val touchContext = classicHud?.let {
         MobileContext.classic.copy(
-            panel = it.panel, panelRight = it.panelRight, editing = it.editing,
+            panel = it.panel, panelRight = it.panelRight, editing = it.editing, profile = it.profile,
             bags = it.bags, bagLeft = it.opacity, typing = it.typing, dragging = it.dragging,
             wheelBounds = it.wheelBounds, settingsBounds = it.settingsBounds,
+            pointerWorld = it.pointerWorld, pointerX = it.pointerX, pointerY = it.pointerY,
+            pointerSequence = it.pointerSequence, pointerSampleTimeMs = it.pointerSampleTimeMs,
             stickX = it.stickX, stickY = it.stickY, stickSize = it.stickSize,
             jumpX = it.jumpX, jumpY = it.jumpY, jumpSize = it.jumpSize,
             autoLoot = it.autoLoot,
         )
     } ?: mobileContext
+    if (touchContext != null && touchContext.profile == 4 && touchContext.bags) {
+        SideEffect {
+            val view = xServerView ?: return@SideEffect
+            val server = view.getxServer() ?: return@SideEffect
+            val surface = view as? View ?: return@SideEffect
+            wowTouchRouter.onBagFocus(touchContext, server, surface.width.toFloat(), surface.height.toFloat())
+        }
+    }
     val directTouch = remember { MobileContext.classic.copy(editing = true) }
     LaunchedEffect(xServerView, appId) {
         if (appId == VANILLA_CONTAINER_ID) applyMouseCursorVisibility()

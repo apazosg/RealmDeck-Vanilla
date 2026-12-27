@@ -24,6 +24,10 @@ data class DecodedMobileHud(
     val autoLoot: Boolean,
     val wheelBounds: MobileHudBounds? = null,
     val settingsBounds: MobileHudBounds? = null,
+    val pointerWorld: Boolean = false,
+    val pointerX: Float = 0f,
+    val pointerY: Float = 0f,
+    val pointerSequence: Int = -1,
 )
 
 object MobileHudDecoder {
@@ -63,6 +67,10 @@ object MobileHudDecoder {
                 x - (radius * 664 + 4) / 1440, y - radius - 3f / 664,
                 x + (radius * 664 + 4) / 1440, y + radius + 3f / 664,
             ),
+            pointerWorld = decodePointer(pixel)?.let { it and 1 != 0 } ?: false,
+            pointerX = decodePointer(pixel)?.let { (it ushr 1 and 255) / 255f } ?: 0f,
+            pointerY = decodePointer(pixel)?.let { (it ushr 9 and 255) / 255f } ?: 0f,
+            pointerSequence = decodePointer(pixel)?.let { (it ushr 17 and 63) } ?: -1,
         )
     }
 
@@ -77,6 +85,22 @@ object MobileHudDecoder {
             if (sum > 585) value = value or (1 shl i)
         }
         return if (value and (1 shl 24) != 0 && value.countOneBits() % 2 == 0) value else 0
+    }
+
+    private inline fun decodePointer(pixel: (Int, Int) -> Int): Int? {
+        val first = 143
+        var value = 0
+        var parity = 0
+        for (i in 0..24) {
+            val rgb = pixel((first + i) % 13, (first + i) / 13)
+            val sum = (rgb and 255) + (rgb shr 8 and 255) + (rgb shr 16 and 255)
+            if (sum in 180..585) return null
+            val on = sum > 585
+            if (i < 24 && on) { value = value or (1 shl i); parity++ }
+            if (i == 24 && on != (parity % 2 == 1)) return null
+        }
+        if (value and (1 shl 23) == 0) return null
+        return value and 0x7fffff
     }
 
     private fun mobileValues(bits: Long, profile: Int, jump: Int): DecodedMobileHud {
