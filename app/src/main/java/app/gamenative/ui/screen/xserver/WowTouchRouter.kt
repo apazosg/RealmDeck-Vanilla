@@ -100,6 +100,7 @@ internal class WowTouchRouter {
                     inJump -> Owner.JUMP
                     inWheel && !context.rightClickInteract -> Owner.PANEL
                     inStick && (context.profile != 4 || cameraPointerId != null) -> Owner.STICK
+                    cameraPointerId != null -> Owner.WORLD
                     context.profile == 4 -> Owner.PENDING
                     else -> Owner.WORLD
                 }
@@ -149,7 +150,7 @@ internal class WowTouchRouter {
                         Owner.WORLD -> {
                             val moved = distance(finger, x, y) > finger.dragSlop
                             // A held wheel slot starts a left drag; quick swipes still turn the camera.
-                            if (finger.onActionWheel && !finger.dragged && moved && event.eventTime - finger.downTime >= 250L) {
+                            if (cameraPointerId == null && finger.onActionWheel && !finger.dragged && moved && event.eventTime - finger.downTime >= 250L) {
                                 movePointer(xServer, finger.downX, finger.downY, width, height)
                                 xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
                                 finger.leftPressed = true
@@ -228,7 +229,7 @@ internal class WowTouchRouter {
                         } else if (finger.leftPressed) {
                             movePointer(xServer, x, y, width, height)
                             xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT)
-                        } else if (!finger.dragged) {
+                        } else if (!finger.dragged && cameraPointerId == null) {
                             if (finger.onActionWheel) movePointer(xServer, finger.downX, finger.downY, width, height)
                             else movePointer(xServer, x, y, width, height)
                             val tap = !finger.controlTap && context.rightClickInteract && event.actionMasked == MotionEvent.ACTION_UP &&
@@ -306,6 +307,11 @@ internal class WowTouchRouter {
         onUp: Boolean = false,
         focusOnly: Boolean = false,
     ) {
+        // A second finger can still be awaiting focus when the first starts turning.
+        if (cameraPointerId != null && !finger.pendingStick) {
+            finger.owner = Owner.WORLD
+            return
+        }
         val viewport = viewport(xServer, width, height)
         val u = (finger.downX - viewport.left) / viewport.width
         val v = (finger.downY - viewport.top) / viewport.height
@@ -316,8 +322,8 @@ internal class WowTouchRouter {
         val matches = newSample && kotlin.math.abs(context.pointerX - u) <= epsilonX &&
             kotlin.math.abs(context.pointerY - v) <= epsilonY
         val moved = distance(finger, x, y) > finger.dragSlop
-        if (!matches && (focusOnly || (!onUp && eventTime - finger.downTime < 120L))) return
-        val panel = if (matches) !context.pointerWorld else finger.pendingStick && onUp && !moved
+        if (cameraPointerId == null && !matches && (focusOnly || (!onUp && eventTime - finger.downTime < 120L))) return
+        val panel = cameraPointerId == null && (if (matches) !context.pointerWorld else finger.pendingStick && onUp && !moved)
         if (panel || finger.pendingStick) lastTapTime = -1L
         if (finger.pendingStick && !panel) {
             finger.owner = Owner.STICK
@@ -410,6 +416,8 @@ internal class WowTouchRouter {
     }
 
     private fun movePointer(xServer: XServer, x: Float, y: Float, width: Float, height: Float) {
+        // Absolute cursor warps become large camera deltas while right-click is held.
+        if (cameraPointerId != null) return
         val viewport = viewport(xServer, width, height)
         val px = ((x - viewport.left) / viewport.width * xServer.screenInfo.width).toInt()
             .coerceIn(0, xServer.screenInfo.width - 1)
