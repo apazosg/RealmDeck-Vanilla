@@ -54,6 +54,7 @@ local baseComponents = {
 local controlState = {}
 componentState, originalComponentState, editZones = {}, {}, {}
 local function componentFrame(kind)
+	if kind == "quests" then return QuestieOctoTrackerFrame end
 	if kind == "castbar" then return CastingBarFrame end
 	if kind == "chat" then return ChatFrame1 end
 	return MinimapCluster
@@ -773,10 +774,43 @@ local function finishSelectedDrag()
 	activeDragButton = nil
 	dragKind = nil
 end
+-- Keep the top edge fixed as Octo changes the number of visible rows.
+local function placeQuests(frame, left, top, scale)
+	local target = originalComponentState.quests.scale * scale
+	local resized = math.abs(frame:GetScale() - target) > 0.0001
+	frame:SetScale(target)
+	local ratio = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	frame:ClearAllPoints()
+	frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", left * UIParent:GetWidth() / ratio, -top * UIParent:GetHeight() / ratio)
+	if resized then QuestieOcto.TrackerFrame:Render() end
+	captureComponent("quests", frame)
+	if componentState.quests then componentState.quests[3] = scale end
+end
+local function saveQuestLayout(frame)
+	local x, y, w, h = componentBoundsForFrame(frame)
+	if not x or not originalComponentState.quests then return end
+	local scale = frame:GetScale() / originalComponentState.quests.scale
+	local left, top = (x-w/2)/screenWidth, (y-h/2)/screenHeight
+	RealmDeckTouchLayout.quests = {left, top, scale}
+end
+function RealmDeckMobile.InitQuestLayout(frame)
+	if not frame then return end
+	captureComponent("quests", frame)
+	local saved = RealmDeckTouchLayout.quests
+	if saved then placeQuests(frame, saved[1], saved[2], saved[3]) end
+	refreshZones()
+end
 local function applyComponent(kind, x, y, scale)
 	local frame = componentFrame(kind)
 	local original = originalComponentState[kind]
 	if not frame or not original then return end
+	if kind == "quests" then
+		local _, _, w, h = componentBoundsForFrame(frame)
+		placeQuests(frame, (x-w/2)/screenWidth, (y-h/2)/screenHeight, scale)
+		saveQuestLayout(frame)
+		selectForEdit(kind)
+		return
+	end
 	componentState[kind] = { x, y, scale }
 	-- Keep Vanilla's dock manager from restoring the bottom-left anchor.
 	if kind == "chat" then frame:SetUserPlaced(true) end
@@ -793,6 +827,13 @@ local function applyComponent(kind, x, y, scale)
 	if selectedKind == kind then selectForEdit(kind) end
 end
 local function restoreComponent(kind)
+	if kind == "quests" then
+		local frame = componentFrame(kind)
+		placeQuests(frame, 12/UIParent:GetWidth(), 0.13, 1)
+		saveQuestLayout(frame)
+		selectForEdit(kind)
+		return
+	end
 	if kind == "chat" then
 		local defaults = baseComponents.chat
 		applyComponent(kind, defaults[1], defaults[2], defaults[3])
@@ -826,15 +867,17 @@ local function componentBounds(kind)
 		return state[1], state[2], state[3], state[3]
 	elseif componentState[kind] then
 		local frame = componentFrame(kind)
+		if kind == "quests" and not frame:IsShown() then return end
 		return componentBoundsForFrame(frame)
 	end
 end
-local zoneKinds = { "wheel", "stick", "jump", "settings", "chat", "minimap", "castbar" }
+local zoneKinds = { "wheel", "stick", "jump", "settings", "chat", "minimap", "castbar", "quests" }
 local zoneNames = { wheel = "WHEEL", stick = "JOYSTICK", jump = "JUMP", settings = "SETTINGS", chat = "CHAT", minimap = "MINIMAP", castbar = "CAST BAR" }
 local function setZoneColor(zone, kind)
 	if kind == selectedKind then colorTexture(zone.fill, 0.08, 1, 0.18, 0.30); zone.label:SetTextColor(0.75, 1, 0.75)
 	else colorTexture(zone.fill, 0.1, 0.55, 1, 0.20); zone.label:SetTextColor(0.8, 0.9, 1) end
 end
+zoneNames.quests = "MISIONES"
 refreshZones = function()
 	if not editing then return end
 	local kind, zone
@@ -931,6 +974,10 @@ end)
 updateEditPercent()
 editButton:Hide()
 enterEditing = function()
+	if componentState.quests then
+		local x, y = componentBoundsForFrame(componentFrame("quests"))
+		if x then componentState.quests[1], componentState.quests[2] = x, y end
+	end
 	editing = true
 	RealmDeckTouchEditing = true
 	shortcutsOpen = false
