@@ -495,12 +495,24 @@ end
 crossBar(0.58, 0.18)
 crossBar(0.18, 0.58)
 
-local autoLootLabel
-local function updateAutoLootLabel()
-	if RealmDeckTouchLayout.autoLoot then
-		autoLootLabel:SetText("AutoLoot\n|cff55ff55ON|r")
-	else
-		autoLootLabel:SetText("AutoLoot\n|cffffaaaaOFF|r")
+local autoLabels = {}
+local function updateAutoLabels()
+	local on, off = "|cff55ff55ON|r", "|cffffaaaaOFF|r"
+	autoLabels.AutoLoot:SetText("AutoLoot\n" .. (RealmDeckTouchLayout.autoLoot and on or off))
+	autoLabels.AutoSell:SetText("AutoSell\n" .. (RealmDeckTouchLayout.autoSell and on or off))
+	autoLabels.AutoRepair:SetText("AutoRepair\n" .. (RealmDeckTouchLayout.autoRepair and on or off))
+end
+
+local function sellGreyItems()
+	local slots = C_Container and C_Container.GetContainerNumSlots or GetContainerNumSlots
+	local link = C_Container and C_Container.GetContainerItemLink or GetContainerItemLink
+	local sell = C_Container and C_Container.UseContainerItem or UseContainerItem
+	for bag = 0, NUM_BAG_FRAMES do
+		for slot = 1, slots(bag) do
+			local item = link(bag, slot)
+			-- Vanilla item links carry the quality color even when bag info omits quality.
+			if item and string.find(item, "^|cff9d9d9d|Hitem:") then sell(bag, slot) end
+		end
 	end
 end
 
@@ -584,7 +596,15 @@ local shortcuts = {
 	{ "Edit", "Interface\\Icons\\Trade_Engineering", function() if enterEditing then enterEditing() end end },
 	{ "AutoLoot", "Interface\\Icons\\INV_Misc_Coin_01", function()
 		RealmDeckTouchLayout.autoLoot = not RealmDeckTouchLayout.autoLoot
-		updateAutoLootLabel()
+		updateAutoLabels()
+	end },
+	{ "AutoSell", "Interface\\Icons\\INV_Misc_Coin_06", function()
+		RealmDeckTouchLayout.autoSell = not RealmDeckTouchLayout.autoSell
+		updateAutoLabels()
+	end },
+	{ "AutoRepair", "Interface\\Icons\\Trade_BlackSmithing", function()
+		RealmDeckTouchLayout.autoRepair = not RealmDeckTouchLayout.autoRepair
+		updateAutoLabels()
 	end }
 }
 
@@ -629,14 +649,15 @@ for shortcutIndex = 1, arraySize(shortcuts) do
 		local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 		label:SetPoint("BOTTOM", button, "BOTTOM", 0, 2)
 		label:SetText("Editar")
-	elseif item[1] == "AutoLoot" then
-		autoLootLabel = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-		autoLootLabel:SetPoint("TOP", button, "BOTTOM", 0, 0)
-		updateAutoLootLabel()
+	elseif item[1] == "AutoLoot" or item[1] == "AutoSell" or item[1] == "AutoRepair" then
+		local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		label:SetPoint("TOP", button, "BOTTOM", 0, 0)
+		autoLabels[item[1]] = label
 	end
 	shortcutButtons[shortcutIndex] = button
 	button:Hide()
 end
+updateAutoLabels()
 
 local editButton = CreateFrame("Frame", "RealmDeckTouchEditBar", UIParent)
 -- Catch empty-space drags before they reach WorldFrame, below the editable controls.
@@ -969,6 +990,7 @@ end
 local updates = CreateFrame("Frame")
 local pendingChatLayout
 updates:RegisterEvent("PLAYER_ENTERING_WORLD")
+updates:RegisterEvent("MERCHANT_SHOW")
 updates:RegisterEvent("ACTIONBAR_PAGE_CHANGED")
 updates:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
 updates:RegisterEvent("ACTIONBAR_UPDATE_COOLDOWN")
@@ -991,6 +1013,14 @@ end
 updates:SetScript("OnEvent", function(self, eventName, eventArg1)
 	eventName = eventName or event
 	eventArg1 = eventArg1 or arg1
+	if eventName == "MERCHANT_SHOW" then
+		if RealmDeckTouchLayout.autoSell then sellGreyItems() end
+		if RealmDeckTouchLayout.autoRepair and CanMerchantRepair() then
+			local cost, canRepair = GetRepairAllCost()
+			if canRepair and cost > 0 then RepairAllItems() end
+		end
+		return
+	end
 	if eventName == "START_AUTOREPEAT_SPELL" then shooting = true; paintAttack(); return end
 	if eventName == "STOP_AUTOREPEAT_SPELL" then shooting = false; paintAttack(); return end
 	if eventName == "PLAYER_ENTER_COMBAT" or eventName == "PLAYER_REGEN_DISABLED" then attacking = true; paintAttack(); return end
@@ -1013,7 +1043,7 @@ updates:SetScript("OnEvent", function(self, eventName, eventArg1)
 	if eventName == "PLAYER_ENTERING_WORLD" then
 		enlargePanel(LootFrame, 1.65)
 		enlargePanel(SpellBookFrame, 1.4)
-		updateAutoLootLabel()
+		updateAutoLabels()
 		updateAttack()
 		upgradeLayout(RealmDeckTouchLayout)
 		local savedWheel = RealmDeckTouchLayout.wheel
