@@ -14,6 +14,8 @@ internal class WowTouchRouter {
     internal data class Viewport(val left: Float, val top: Float, val width: Float, val height: Float)
 
     internal companion object {
+        private const val TAP_DURATION_MS = 250L
+
         fun centeredViewport(width: Float, height: Float, screenWidth: Float, screenHeight: Float): Viewport {
             val scale = minOf(width / screenWidth, height / screenHeight)
             val viewportWidth = screenWidth * scale
@@ -230,15 +232,17 @@ internal class WowTouchRouter {
                             movePointer(xServer, x, y, width, height)
                             xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT)
                         } else if (!finger.dragged && cameraPointerId == null) {
-                            if (finger.onActionWheel) movePointer(xServer, finger.downX, finger.downY, width, height)
-                            else movePointer(xServer, x, y, width, height)
                             val tap = !finger.controlTap && context.rightClickInteract && event.actionMasked == MotionEvent.ACTION_UP &&
-                                event.downTime == finger.downTime && event.eventTime - finger.downTime < 250L
+                                event.downTime == finger.downTime && event.eventTime - finger.downTime < TAP_DURATION_MS
+                            // Aim at touchdown, not at the small drift as the finger lifts off a target.
+                            val point = if (tap || finger.onActionWheel) Offset(finger.downX, finger.downY) else Offset(x, y)
                             val interact = tap && lastTapTime >= 0 &&
                                 finger.downTime - lastTapTime <= ViewConfiguration.getDoubleTapTimeout() &&
-                                hypot(x - lastTap.x, y - lastTap.y) <= height * 0.06f
+                                (point - lastTap).getDistance() <= height * 0.06f
+                            val target = if (interact) lastTap else point
+                            movePointer(xServer, target.x, target.y, width, height)
                             lastTapTime = if (tap && !interact) event.eventTime else -1L
-                            lastTap = Offset(x, y)
+                            lastTap = point
                             val button = if (interact) Pointer.Button.BUTTON_RIGHT else Pointer.Button.BUTTON_LEFT
                             if (interact) {
                                 if (context.autoLoot) xServer.injectKeyPress(XKeycode.KEY_SHIFT_L)
@@ -323,6 +327,12 @@ internal class WowTouchRouter {
             kotlin.math.abs(context.pointerY - v) <= epsilonY
         val moved = distance(finger, x, y) > finger.dragSlop
         if (cameraPointerId == null && !matches && (focusOnly || (!onUp && eventTime - finger.downTime < 120L))) return
+        // A short stationary touch in the floating stick area can still be a world tap.
+        if (finger.pendingStick && cameraPointerId == null && !moved && context.rightClickInteract &&
+            eventTime - finger.downTime < TAP_DURATION_MS && (!matches || context.pointerWorld)) {
+            if (onUp) finger.owner = Owner.WORLD
+            return
+        }
         val panel = cameraPointerId == null && (if (matches) !context.pointerWorld else finger.pendingStick && onUp && !moved)
         if (panel || finger.pendingStick) lastTapTime = -1L
         if (finger.pendingStick && !panel) {
