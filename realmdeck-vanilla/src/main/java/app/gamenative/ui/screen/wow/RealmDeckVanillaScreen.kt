@@ -80,6 +80,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -158,6 +159,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { launchAfterDownload = false }
     var downloadAfterPick by rememberSaveable { mutableStateOf(false) }
     fun play() {
+        if (VanillaDownloadService.state.value.running) return
         val selectedPath = gamePath
         status = ""
         launching = true
@@ -178,6 +180,15 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
         if (!download.running && launchAfterDownload) {
             launchAfterDownload = false
             if (download.completed && download.path == gamePath && lifecycle.currentState == Lifecycle.State.RESUMED && !showSettings && !showAddons && !showAutoLogin) play()
+        }
+    }
+    LaunchedEffect(gamePath) {
+        if (gamePath.isBlank() || !File(gamePath, "WoW.exe").isFile || VanillaDownloadService.state.value.running || launching) return@LaunchedEffect
+        lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
+        val selectedPath = gamePath
+        val pending = runCatching { withContext(Dispatchers.IO) { vanillaUpdatePending(context, File(selectedPath)) } }.getOrNull()
+        if (pending == true && gamePath == selectedPath && !launching && lifecycle.currentState == Lifecycle.State.RESUMED && !VanillaDownloadService.state.value.running) {
+            VanillaDownloadService.start(context, selectedPath)
         }
     }
     fun startDownload() {

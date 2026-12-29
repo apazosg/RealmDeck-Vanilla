@@ -49,7 +49,7 @@ class VanillaDownloadService : Service() {
         downloadJob = serviceScope.launch {
             try {
                 val unverified = withContext(Dispatchers.IO) {
-                    installVanillaClient(File(path)) { message ->
+                    installVanillaClient(this@VanillaDownloadService, File(path)) { message ->
                         updateState(message = message)
                         updateNotification(message, ongoing = true)
                     }
