@@ -141,8 +141,15 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
     }
     var chat by remember { mutableStateOf(settings.getBoolean("chat_enabled", true)) }
     var overlay by remember { mutableStateOf(settings.getString("overlay_access", "gesture")) }
-    val adrenoDevice = remember { WowGraphicsProfile.isAdrenoDevice(context) }
-    val adrenoProfile = remember { if (adrenoDevice) WowGraphicsProfile.detect(context) else null }
+    var adrenoDevice by remember { mutableStateOf(false) }
+    var adrenoProfile by remember { mutableStateOf<WowGraphicsProfile?>(null) }
+    LaunchedEffect(Unit) {
+        val detected = withContext(Dispatchers.IO) {
+            if (WowGraphicsProfile.isAdrenoDevice(context)) WowGraphicsProfile.detect(context) else null
+        }
+        adrenoDevice = detected != null
+        adrenoProfile = detected
+    }
     var maliDriver by remember {
         val defaultDriver = if (isVanillaPixel10a) WowGraphicsProfile.SYSTEM_VULKAN_DRIVER else WowGraphicsProfile.PANVK_DRIVER
         mutableStateOf(WowGraphicsProfile.savedMaliDriver(context, "vanilla", defaultDriver))
