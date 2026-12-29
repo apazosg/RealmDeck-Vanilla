@@ -42,4 +42,12 @@ class WowGraphicsProfileTest {
     fun unknownRendererRetainsExistingAdrenoFallback() {
         assertEquals("Turnip-WoW-scheduler-test", WowGraphicsProfile.detect("", false).driver)
     }
+
+    @Test
+    fun adrenoRendererSelectsTurnipPathWhileMaliAndOtherRenderersDoNot() {
+        assertTrue(WowGraphicsProfile.isAdrenoRenderer("Adreno (TM) 710"))
+        assertTrue(WowGraphicsProfile.isAdrenoRenderer("adreno 830"))
+        assertFalse(WowGraphicsProfile.isAdrenoRenderer("Mali-G710"))
+        assertFalse(WowGraphicsProfile.isAdrenoRenderer("PowerVR DXT-48-1536"))
+    }
 }

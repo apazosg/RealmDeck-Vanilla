@@ -1,5 +1,9 @@
 package app.gamenative.ui.screen.wow
 
+import android.content.Context
+import android.os.Build
+import com.winlator.core.GPUInformation
+
 internal data class WowGraphicsProfile(
     val driver: String,
     val tuDebug: String,
@@ -53,6 +57,21 @@ internal data class WowGraphicsProfile(
             } else {
                 WowGraphicsProfile(ADRENO_DEFAULT, "noconform", "1920x1080", "Adreno 740", "Snapdragon 8 Series / Adreno 740")
             }
+        }
+
+        fun isAdrenoRenderer(renderer: String): Boolean =
+            renderer.contains("Adreno", ignoreCase = true)
+
+        fun isAdrenoDevice(context: Context): Boolean =
+            isAdrenoRenderer(GPUInformation.getRenderer(context))
+
+        fun detect(context: Context): WowGraphicsProfile {
+            val renderer = GPUInformation.getRenderer(context)
+            val adreno8xx = GPUInformation.isAdreno8Elite(context) ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    listOf("SM8735", "SM8750", "SM8845", "SM8850").any { Build.SOC_MODEL.contains(it, ignoreCase = true) }) ||
+                Build.HARDWARE.contains("sun", ignoreCase = true)
+            return detect(renderer, adreno8xx)
         }
 
         @JvmStatic

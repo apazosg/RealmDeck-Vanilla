@@ -202,13 +202,20 @@ internal suspend fun prepareVanillaLaunch(
     installBundledQuestie(context, gameRoot)
     installClassicApi(gameRoot, onStatus)
     installVanillaD3d9(context, gameRoot)
-    val gpu = WowGraphicsProfile.detect(com.winlator.core.GPUInformation.getRenderer(context), false).copy(
-        driver = driver,
-        screenSize = effectiveScreenSize,
-        label = "Mali",
-        edition = "Mali / PanVK",
-        mali = true,
-    )
+    val renderer = com.winlator.core.GPUInformation.getRenderer(context)
+    val adreno = WowGraphicsProfile.isAdrenoRenderer(renderer)
+    val detected = WowGraphicsProfile.detect(context)
+    val gpu = if (adreno) {
+        detected.copy(screenSize = effectiveScreenSize)
+    } else {
+        detected.copy(
+            driver = driver,
+            screenSize = effectiveScreenSize,
+            label = "Mali",
+            edition = "Mali / PanVK",
+            mali = true,
+        )
+    }
     installBundledComponents(context, gpu, onStatus)
     onStatus("Configuring RealmDeck Vanilla container")
     val mesaCache = File(context.cacheDir, "vanilla-mesa/${gpu.driver}").apply { mkdirs() }
@@ -224,13 +231,14 @@ internal suspend fun prepareVanillaLaunch(
         put("id", VANILLA_CONTAINER_ID)
         put("name", "RealmDeck Vanilla")
         put("screenSize", effectiveScreenSize)
-        put("envVars", "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=mailbox WINEDLLOVERRIDES=d3d9,winmm=n,b DXVK_HUD=fps " +
-            "MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB MESA_SHADER_CACHE_DIR=${mesaCache.path} " +
+        put("envVars", "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=mailbox WINEDLLOVERRIDES=d3d9,winmm=n,b DXVK_HUD=fps" +
+            (if (!gpu.mali && gpu.tuDebug.isNotEmpty()) " TU_DEBUG=${gpu.tuDebug}" else "") +
+            " MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB MESA_SHADER_CACHE_DIR=${mesaCache.path} " +
             "DXVK_SHADER_CACHE=1 DXVK_SHADER_CACHE_PATH=G:/${dxvkCache.name}")
-        put("graphicsDriver", "wrapper-gamenative")
+        put("graphicsDriver", if (gpu.mali) "wrapper-gamenative" else "Wrapper")
         put("graphicsDriverVersion", gpu.driver)
         put("graphicsDriverConfig", "$graphicsConfig,presentMode=mailbox")
-        put("displayRendererMode", "gl")
+        put("displayRendererMode", if (gpu.mali) "gl" else "vulkan")
         put("dxwrapper", "dxvk-$DXVK_VERSION-1")
         put("dxwrapperConfig", dxvkConfig(gpu))
         put("wineVersion", "$PROTON_VERSION-$PROTON_VERSION_CODE")
