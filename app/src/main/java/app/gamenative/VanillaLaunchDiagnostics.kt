@@ -21,7 +21,7 @@ internal object VanillaLaunchDiagnostics {
 
     private val lock = Any()
     private var active = false
-    private var completed = false
+    private var launchFailureReported = false
     private var startedAt = 0L
     private var phase = "idle"
     private var status = ""
@@ -68,7 +68,7 @@ internal object VanillaLaunchDiagnostics {
 
     internal fun begin(data: Map<String, Any>) = synchronized(lock) {
         active = true
-        completed = false
+        launchFailureReported = false
         startedAt = now()
         generation++
         watchdogTask?.cancel(false)
@@ -102,14 +102,14 @@ internal object VanillaLaunchDiagnostics {
     }
 
     internal fun breadcrumb(nextPhase: String, currentStatus: String? = null) = synchronized(lock) {
-        if (!active || completed) return@synchronized
+        if (!launchPendingLocked()) return@synchronized
         phase = nextPhase
         if (currentStatus != null) status = currentStatus
         reporter?.breadcrumb(nextPhase)
     }
 
     internal fun update(data: Map<String, Any>) = synchronized(lock) {
-        if (active && !completed) extras.putAll(data)
+        if (launchPendingLocked()) extras.putAll(data)
     }
 
     @JvmStatic
@@ -123,7 +123,7 @@ internal object VanillaLaunchDiagnostics {
         val requestedPath = env.get("ADRENOTOOLS_DRIVER_PATH")
         val driver = containedDriverDirectory(requestedPath, appFiles)
         synchronized(lock) {
-            if (!active || completed || exiting || guestPid != null) return null
+            if (!launchPendingLocked() || exiting || guestPid != null) return null
             extras.putAll(snapshot)
             extras["adrenotools_driver_candidate"] = driver != null
             guestDriver = driver
@@ -154,8 +154,7 @@ internal object VanillaLaunchDiagnostics {
                 override fun terminated(status: Int) = synchronized(lock) {
                     if (!active || session != generation || captureId != guestCaptureId) return@synchronized
                     emitPendingDegradationLocked()
-                    if (!firstFrameSeen && !completed) {
-                        completed = true
+                    if (launchPendingLocked()) {
                         val event = if (status == -1) "launch_failed" else "launch_returned_to_launcher"
                         capture(if (status == -1) IllegalStateException("guest exec failed") else null, event, status)
                     }
@@ -171,29 +170,20 @@ internal object VanillaLaunchDiagnostics {
         }
     }
 
-    internal fun isPending(): Boolean = synchronized(lock) { active && !completed }
+    private fun launchPendingLocked() = active && !firstFrameSeen && !launchFailureReported
+
+    internal fun isPending(): Boolean = synchronized(lock) { launchPendingLocked() }
 
     internal fun dismiss() = synchronized(lock) {
-        if (active) completed = true
         active = false
         stopGraphicsReaderLocked()
         watchdogTask?.cancel(false)
     }
 
     internal fun preparationFailed(error: Throwable) = synchronized(lock) {
-        if (!active || completed) return@synchronized
-        completed = true
+        if (!launchPendingLocked()) return@synchronized
+        launchFailureReported = true
         capture(error, "launch_failed", null)
-    }
-
-    internal fun firstFrame() = synchronized(lock) {
-        if (!active) return@synchronized
-        firstFrameSeen = true
-        lastFrameAt = now()
-        if (!completed) {
-            completed = true
-            reporter?.breadcrumb("first_frame")
-        }
     }
 
     internal fun gameWindowMapped(windowId: Int) = synchronized(lock) {
@@ -208,8 +198,9 @@ internal object VanillaLaunchDiagnostics {
     internal fun frameUpdate() = synchronized(lock) {
         if (!active || exiting) return@synchronized
         if (!firstFrameSeen) {
+            val launchWasPending = launchPendingLocked()
             firstFrameSeen = true
-            if (!completed) { completed = true; reporter?.breadcrumb("first_frame") }
+            if (launchWasPending) reporter?.breadcrumb("first_frame")
         }
         lastFrameAt = now()
         if (foreground && !suspended) frameCount++
@@ -390,8 +381,8 @@ internal object VanillaLaunchDiagnostics {
     }
 
     internal fun returned(exitStatus: Int? = null) = synchronized(lock) {
-        if (!active || completed) return@synchronized
-        completed = true
+        if (!launchPendingLocked()) return@synchronized
+        launchFailureReported = true
         capture(null, "launch_returned_to_launcher", exitStatus)
     }
 
