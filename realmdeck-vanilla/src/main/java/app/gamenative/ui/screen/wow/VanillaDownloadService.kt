@@ -48,14 +48,19 @@ class VanillaDownloadService : Service() {
         startForegroundCompat(notification("Preparing Vanilla download...", ongoing = true))
         downloadJob = serviceScope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                val unverified = withContext(Dispatchers.IO) {
                     installVanillaClient(File(path)) { message ->
                         updateState(message = message)
                         updateNotification(message, ongoing = true)
                     }
                 }
-                updateState(running = false, message = "Vanilla client installed successfully.", completed = true)
-                updateNotification("Vanilla client installed successfully.", ongoing = false)
+                val message = if (unverified.isEmpty()) {
+                    "Vanilla client installed successfully."
+                } else {
+                    "Vanilla client installed with ${unverified.size} file(s) that didn't match the OctoWoW manifest: ${unverified.joinToString(", ")}"
+                }
+                updateState(running = false, message = message, completed = true)
+                updateNotification(message, ongoing = false)
             } catch (error: CancellationException) {
                 val message = error.message?.takeIf(String::isNotBlank) ?: "Download stopped."
                 updateState(running = false, message = message, completed = false)

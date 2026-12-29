@@ -18,49 +18,21 @@ private const val VANILLA_FILE_URL = "https://octowow.st/api/file/latest/"
 
 private data class VanillaFile(val path: String, val size: Long, val sha1: String)
 
-internal suspend fun installVanillaClient(gameRoot: File, onStatus: (String) -> Unit) {
+internal suspend fun installVanillaClient(gameRoot: File, onStatus: (String) -> Unit): List<String> {
     val context = currentCoroutineContext()
     val root = gameRoot.canonicalFile
-    val manifestRequest = Request.Builder().url(VANILLA_MANIFEST_URL).build()
     onStatus("Checking Vanilla client files...")
-    val manifestCall = Net.http.newCall(manifestRequest)
-    context.job.invokeOnCompletion { if (it != null) manifestCall.cancel() }
-    val manifest = manifestCall.execute().use { response ->
-        if (!response.isSuccessful) throw IOException("Couldn't retrieve the Vanilla manifest (${response.code})")
-        JSONObject(response.body?.string() ?: throw IOException("Empty Vanilla manifest"))
-    }
-    val files = mutableListOf<VanillaFile>()
-    fun collect(node: JSONObject, parent: String) {
-        when (node.optString("type")) {
-            "dir" -> {
-                val name = node.optString("name")
-                if (name.isNotEmpty()) requireSafeSegment(name)
-                val path = if (name.isEmpty()) parent else listOf(parent, name).filter(String::isNotEmpty).joinToString("/")
-                val children = node.optJSONArray("files") ?: throw IOException("Invalid directory in Vanilla manifest: $path")
-                for (i in 0 until children.length()) collect(children.getJSONObject(i), path)
-            }
-            "file" -> {
-                val name = node.optString("name")
-                requireSafeSegment(name)
-                val path = listOf(parent, name).filter(String::isNotEmpty).joinToString("/")
-                val size = node.optLong("size", -1)
-                val sha1 = node.optString("hash").lowercase(Locale.ROOT)
-                if (size < 0 || !sha1.matches(Regex("[0-9a-f]{40}"))) throw IOException("Invalid metadata for $path")
-                files += VanillaFile(path, size, sha1)
-            }
-            "del" -> Unit
-            else -> throw IOException("Unknown entry type in Vanilla manifest")
-        }
-    }
-    collect(manifest.getJSONObject("root"), "")
+    val files = fetchVanillaFiles()
     if (files.isEmpty() || files.none { it.path.equals("WoW.exe", ignoreCase = true) }) {
         throw IOException("The Vanilla manifest does not contain WoW.exe")
     }
 
-    val orderedFiles = files.sortedBy { it.path.equals("WoW.exe", ignoreCase = true) }
-    val totalBytes = orderedFiles.sumOf { it.size }
+    var orderedFiles = files.sortedBy { it.path.equals("WoW.exe", ignoreCase = true) }
+    var totalBytes = orderedFiles.sumOf { it.size }
     var completedBytes = 0L
     var reportedPercent = -1
+    var manifestRefreshed = false
+    val unverified = mutableListOf<String>()
     fun reportProgress() {
         val percent = if (totalBytes == 0L) 100 else ((completedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
         if (percent != reportedPercent) {
@@ -115,12 +87,66 @@ internal suspend fun installVanillaClient(gameRoot: File, onStatus: (String) -> 
                 }
             }
             val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
-            if (written != entry.size || actualHash != entry.sha1) throw IOException("SHA-1 verification failed for ${entry.path}")
+            if (written != entry.size || actualHash != entry.sha1) {
+                val refreshed = if (!manifestRefreshed) {
+                    manifestRefreshed = true
+                    runCatching { fetchVanillaFiles() }.getOrNull()?.takeIf { it.isNotEmpty() }?.also { fresh ->
+                        orderedFiles = fresh.sortedBy { it.path.equals("WoW.exe", ignoreCase = true) }
+                        totalBytes = orderedFiles.sumOf { it.size }
+                    }
+                } else null
+                val updated = refreshed?.firstOrNull { it.path == entry.path }
+                if (updated == null || updated.size != written || updated.sha1 != actualHash) {
+                    unverified += entry.path
+                    onStatus("Kept ${entry.path} even though it doesn't match the OctoWoW manifest (${entry.size} -> $written bytes)")
+                }
+            }
         }
         publish(temporary, destination)
     }
     reportProgress()
-    onStatus("Vanilla client installed successfully.")
+    if (unverified.isEmpty()) {
+        onStatus("Vanilla client installed successfully.")
+    } else {
+        onStatus("Vanilla client installed with ${unverified.size} file(s) that didn't match the OctoWoW manifest: ${unverified.joinToString(", ")}")
+    }
+    return unverified
+}
+
+private suspend fun fetchVanillaFiles(): List<VanillaFile> {
+    val context = currentCoroutineContext()
+    val manifestRequest = Request.Builder().url(VANILLA_MANIFEST_URL).header("Cache-Control", "no-cache").build()
+    val manifestCall = Net.http.newCall(manifestRequest)
+    context.job.invokeOnCompletion { if (it != null) manifestCall.cancel() }
+    val manifest = manifestCall.execute().use { response ->
+        if (!response.isSuccessful) throw IOException("Couldn't retrieve the Vanilla manifest (${response.code})")
+        JSONObject(response.body?.string() ?: throw IOException("Empty Vanilla manifest"))
+    }
+    val files = mutableListOf<VanillaFile>()
+    fun collect(node: JSONObject, parent: String) {
+        when (node.optString("type")) {
+            "dir" -> {
+                val name = node.optString("name")
+                if (name.isNotEmpty()) requireSafeSegment(name)
+                val path = if (name.isEmpty()) parent else listOf(parent, name).filter(String::isNotEmpty).joinToString("/")
+                val children = node.optJSONArray("files") ?: throw IOException("Invalid directory in Vanilla manifest: $path")
+                for (i in 0 until children.length()) collect(children.getJSONObject(i), path)
+            }
+            "file" -> {
+                val name = node.optString("name")
+                requireSafeSegment(name)
+                val path = listOf(parent, name).filter(String::isNotEmpty).joinToString("/")
+                val size = node.optLong("size", -1)
+                val sha1 = node.optString("hash").lowercase(Locale.ROOT)
+                if (size < 0 || !sha1.matches(Regex("[0-9a-f]{40}"))) throw IOException("Invalid metadata for $path")
+                files += VanillaFile(path, size, sha1)
+            }
+            "del" -> Unit
+            else -> throw IOException("Unknown entry type in Vanilla manifest")
+        }
+    }
+    collect(manifest.getJSONObject("root"), "")
+    return files
 }
 
 private fun requireSafeSegment(segment: String) {
