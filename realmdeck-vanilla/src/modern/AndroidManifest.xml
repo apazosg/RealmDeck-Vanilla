@@ -1,5 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <meta-data android:name="io.sentry.dsn" android:value="${sentryDsn}" />
+        <meta-data android:name="io.sentry.auto-init" android:value="false" />
+        <provider
+            android:name=".VanillaSentryInitializer"
+            android:authorities="${applicationId}.vanilla-sentry"
+            android:exported="false" />
         <service
             android:name=".ui.screen.wow.VanillaDownloadService"
             android:exported="false"

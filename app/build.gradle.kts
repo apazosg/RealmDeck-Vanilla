@@ -51,6 +51,11 @@ android {
         buildConfigField("boolean", "XR_BUILD", "false")
         buildConfigField("boolean", "ASSISTANT_ENABLED", assistantEnabled.toString())
         buildConfigField("boolean", "VANILLA_CLIENT", vanillaClient.toString())
+        if (vanillaClient) {
+            val dsnFile = File(System.getProperty("user.home"), ".config/sentry/realmdeck-vanilla.dsn")
+            manifestPlaceholders["sentryDsn"] = providers.fileContents(layout.file(providers.provider { dsnFile }).get())
+                .asText.map(String::trim).getOrElse("")
+        }
 
         versionCode = 250
         versionName = "0.4.0"

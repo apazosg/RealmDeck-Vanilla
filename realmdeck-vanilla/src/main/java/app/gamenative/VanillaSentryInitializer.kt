@@ -1,0 +1,88 @@
+package app.gamenative
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.database.Cursor
+import android.net.Uri
+import io.sentry.Breadcrumb
+import io.sentry.Sentry
+import io.sentry.SentryLevel
+import io.sentry.SentryOptions
+import io.sentry.android.core.SentryAndroid
+import io.sentry.android.timber.SentryTimberIntegration
+
+/** Vanilla-only startup hook; keeps references to the SDK out of the shared Application. */
+class VanillaSentryInitializer : ContentProvider() {
+    @Suppress("DEPRECATION") // Set the legacy PII flag as well as the current data collection policy.
+    override fun onCreate(): Boolean {
+        val app = context ?: return false
+        if (!BuildConfig.VANILLA_CLIENT) return false
+
+        SentryAndroid.init(app) { options ->
+            options.release = "${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
+            options.environment = if (BuildConfig.DEBUG) "debug" else "production"
+            options.isSendDefaultPii = false
+            options.dataCollection.userInfo = false
+            options.dataCollection.filePaths = false
+            options.isAttachScreenshot = false
+            options.isAttachViewHierarchy = false
+            options.isEnableAutoSessionTracking = true
+            options.tracesSampleRate = if (BuildConfig.DEBUG) 1.0 else 0.1
+            options.setTracePropagationTargets(emptyList())
+            options.isEnableUserInteractionTracing = false
+            options.logs.isEnabled = true
+            // Timber messages can contain game paths, data, and raw guest logs.
+            options.integrations.removeAll { it is SentryTimberIntegration }
+            options.beforeBreadcrumb = SentryOptions.BeforeBreadcrumbCallback { breadcrumb, _ ->
+                breadcrumb.takeIf { it.category == LAUNCH_CATEGORY }
+            }
+            options.beforeSend = SentryOptions.BeforeSendCallback { event, _ ->
+                event.user = null
+                // Exception text can contain user-controlled paths and data; keep type and frames.
+                event.exceptions?.forEach { it.value = null }
+                event
+            }
+            options.beforeSendTransaction = SentryOptions.BeforeSendTransactionCallback { transaction, _ ->
+                transaction.apply { user = null }
+            }
+        }
+        if (Sentry.isEnabled()) VanillaLaunchDiagnostics.reporter = LaunchReporter
+        return true
+    }
+
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor? = null
+
+    override fun getType(uri: Uri): String? = null
+
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+
+    override fun delete(uri: Uri, selection: String?, args: Array<out String>?): Int = 0
+
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?): Int = 0
+
+    private object LaunchReporter : VanillaLaunchDiagnostics.Reporter {
+        override fun breadcrumb(phase: String) {
+            Sentry.addBreadcrumb(Breadcrumb().apply {
+                category = LAUNCH_CATEGORY
+                message = phase
+                level = SentryLevel.INFO
+            })
+        }
+
+        override fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>) {
+            Sentry.withScope { scope ->
+                scope.setTag("launch.outcome", event)
+                scope.setContexts("vanilla_launch", data)
+                if (error == null) {
+                    Sentry.captureMessage(event, SentryLevel.ERROR)
+                } else {
+                    Sentry.captureException(error)
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val LAUNCH_CATEGORY = "vanilla.launch"
+    }
+}

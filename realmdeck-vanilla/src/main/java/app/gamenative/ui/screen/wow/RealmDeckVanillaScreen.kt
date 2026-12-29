@@ -76,6 +76,7 @@ import app.gamenative.utils.StorageUtils
 import app.gamenative.utils.renderReleaseNotes
 import java.io.File
 import app.gamenative.R
+import app.gamenative.VanillaLaunchDiagnostics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -172,14 +173,39 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
         val selectedPath = gamePath
         status = ""
         launching = true
+        if (BuildConfig.VANILLA_CLIENT) {
+            VanillaLaunchDiagnostics.begin(
+                mapOf(
+                    "screen_size" to resolution.size,
+                    "render_scale_percent" to renderScalePercent,
+                    "model" to android.os.Build.MODEL,
+                ),
+            )
+        }
         scope.launch {
             try {
                 val screenSize = if (resolution.fitWindow) fitScreenSizeToWindow(context, resolution.size) else resolution.size
+                if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.breadcrumb("display_configuration_ready")
                 val id = withContext(Dispatchers.IO) {
-                    prepareVanillaLaunch(context, selectedPath, maliDriver.driver, screenSize, renderScalePercent) { status = it }
+                    prepareVanillaLaunch(context, selectedPath, maliDriver.driver, screenSize, renderScalePercent) {
+                        status = it
+                        if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.breadcrumb("component_preparation", "in_progress")
+                    }
                 }
-                if (lifecycle.currentState == Lifecycle.State.RESUMED) onLaunch(id) else launching = false
+                if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.breadcrumb("launch_ready")
+                if (lifecycle.currentState == Lifecycle.State.RESUMED) {
+                    onLaunch(id)
+                } else {
+                    if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.dismiss()
+                    launching = false
+                }
             } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) {
+                    if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.dismiss()
+                    launching = false
+                    throw error
+                }
+                if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.preparationFailed(error)
                 status = error.message ?: context.getString(R.string.vanilla_launch_failed)
                 launching = false
             }

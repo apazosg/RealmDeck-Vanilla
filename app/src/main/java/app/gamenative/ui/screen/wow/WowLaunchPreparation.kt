@@ -195,10 +195,13 @@ internal suspend fun prepareVanillaLaunch(
     renderScalePercent: Int = DEFAULT_RENDER_SCALE_PERCENT,
     onStatus: (String) -> Unit,
 ): String {
+    val diagnostics = app.gamenative.BuildConfig.VANILLA_CLIENT
     val effectiveScreenSize = scaledRenderResolution(screenSize, renderScalePercent.coerceIn(33, 200))
+    if (diagnostics) app.gamenative.VanillaLaunchDiagnostics.breadcrumb("preparation_started")
     val gameRoot = File(gamePath).absoluteFile
     val executable = File(gameRoot, "WoW.exe")
     check(executable.isFile) { "OctoWoW client not found at ${executable.absolutePath}" }
+    if (diagnostics) app.gamenative.VanillaLaunchDiagnostics.breadcrumb("client_check_complete")
     installBundledQuestie(context, gameRoot)
     installClassicApi(gameRoot, onStatus)
     installVanillaD3d9(context, gameRoot)
@@ -216,7 +219,21 @@ internal suspend fun prepareVanillaLaunch(
             mali = true,
         )
     }
+    if (diagnostics) {
+        app.gamenative.VanillaLaunchDiagnostics.update(
+            mapOf(
+                "renderer" to renderer,
+                "driver" to gpu.driver,
+                "tu_debug" to gpu.tuDebug,
+                "screen_size" to effectiveScreenSize,
+                "render_scale_percent" to renderScalePercent.coerceIn(33, 200),
+                "model" to Build.MODEL,
+            ),
+        )
+        app.gamenative.VanillaLaunchDiagnostics.breadcrumb("graphics_profile_ready")
+    }
     installBundledComponents(context, gpu, onStatus)
+    if (diagnostics) app.gamenative.VanillaLaunchDiagnostics.breadcrumb("components_ready")
     onStatus("Configuring RealmDeck Vanilla container")
     val mesaCache = File(context.cacheDir, "vanilla-mesa/${gpu.driver}").apply { mkdirs() }
     val dxvkCache = File(gameRoot, ".dxvk-cache").apply { mkdirs() }
@@ -256,6 +273,7 @@ internal suspend fun prepareVanillaLaunch(
         put("wincomponents", "direct3d=0,directsound=0,directinput8=0,directinput=0,directmusic=0,directplay=0,opengl=0")
     }
     val manager = ContainerManager(context)
+    if (diagnostics) app.gamenative.VanillaLaunchDiagnostics.breadcrumb("container_configuration")
     val existing = manager.getContainerById(VANILLA_CONTAINER_ID)
     if (existing == null) manager.createContainer(VANILLA_CONTAINER_ID, config)
     else existing.loadData(config).also { existing.saveData() }
@@ -268,6 +286,7 @@ internal suspend fun prepareVanillaLaunch(
         effectiveScreenSize.substringAfter('x').toInt(),
         if (vanillaPrefs.contains("camera_zoom")) vanillaPrefs.getFloat("camera_zoom", 1f) else null,
     )
+    if (diagnostics) app.gamenative.VanillaLaunchDiagnostics.breadcrumb("addon_configuration_complete")
     return VANILLA_CONTAINER_ID
 }
 

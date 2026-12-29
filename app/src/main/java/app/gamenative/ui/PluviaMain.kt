@@ -50,11 +50,13 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import app.gamenative.BuildConfig
 import app.gamenative.Constants
 import app.gamenative.MainActivity
 import app.gamenative.PluviaApp
 import app.gamenative.PrefManager
 import app.gamenative.R
+import app.gamenative.VanillaLaunchDiagnostics
 import app.gamenative.events.AndroidEvent
 import app.gamenative.ui.component.dialog.LoadingDialog
 import app.gamenative.ui.component.dialog.MessageDialog
@@ -343,6 +345,10 @@ fun PluviaMain(
                     }
                     if (!hasContainer) {
                         LaunchedEffect(launchedAppId) {
+                            if (BuildConfig.VANILLA_CLIENT) {
+                                VanillaLaunchDiagnostics.breadcrumb("xserver_route", "missing_container")
+                                VanillaLaunchDiagnostics.returned()
+                            }
                             Timber.w("XServer route entered without a container for '$launchedAppId', returning to WoW launcher")
                             navController.navigate(PluviaScreen.WoWLauncher.route) {
                                 popUpTo(PluviaScreen.XServer.route) { inclusive = true }

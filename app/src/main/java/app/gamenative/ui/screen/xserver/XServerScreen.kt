@@ -1027,6 +1027,7 @@ fun XServerScreen(
                         }
                         if (!hasNonEssential) {
                             app.gamenative.Diagnostics.onExitBeforeFirstWoWFrame(context)
+                            if (BuildConfig.VANILLA_CLIENT) app.gamenative.VanillaLaunchDiagnostics.returned()
                             withContext(Dispatchers.Main) {
                                 exit(
                                     winHandler,
@@ -1672,6 +1673,7 @@ fun XServerScreen(
     val onGuestProgramTerminated: (AndroidEvent.GuestProgramTerminated) -> Unit = {
         Timber.i("onGuestProgramTerminated")
         app.gamenative.Diagnostics.onExitBeforeFirstWoWFrame(context)
+        if (BuildConfig.VANILLA_CLIENT) app.gamenative.VanillaLaunchDiagnostics.returned()
         exit(xServerView?.getxServer()?.winHandler, frameRating, container, appId, onExit, navigateBack, "guest_terminated")
     }
     val onForceCloseApp: (AndroidEvent.ForceCloseApp) -> Unit = {
@@ -2334,6 +2336,10 @@ fun XServerScreen(
                                 window.isApplicationWindow() && windowMatchesExecutable(window, targetExecutable)) {
                                 app.gamenative.Diagnostics.onFirstWoWFrame(context)
                             }
+                            if (BuildConfig.VANILLA_CLIENT && app.gamenative.VanillaLaunchDiagnostics.isPending() &&
+                                window.isApplicationWindow() && windowMatchesExecutable(window, targetExecutable)) {
+                                app.gamenative.VanillaLaunchDiagnostics.firstFrame()
+                            }
                             if (!xServerState.value.winStarted && window.isApplicationWindow()) {
                                 if (shouldShowMouseCursor()) renderer?.setCursorVisible(true)
                                 xServerState.value.winStarted = true
@@ -2554,6 +2560,9 @@ fun XServerScreen(
                                 Timber.e(cleanupEx, "Error cleaning up environment after setup failure")
                             }
                             PluviaApp.xEnvironment = null
+                            if (BuildConfig.VANILLA_CLIENT && e !is kotlinx.coroutines.CancellationException) {
+                                app.gamenative.VanillaLaunchDiagnostics.preparationFailed(e)
+                            }
                             onGameLaunchError?.invoke(app.gamenative.utils.LocaleHelper.localize("Failed to setup wine: ${e.message}", "Error al configurar Wine: ${e.message}"))
                         } finally {
                             setupExecutor.shutdown()
@@ -4110,6 +4119,7 @@ private fun setupXEnvironment(
 
     val gameTerminationCallback = Callback<Int> { status ->
         app.gamenative.Diagnostics.onWoWProcessExit(context, status)
+        if (BuildConfig.VANILLA_CLIENT) app.gamenative.VanillaLaunchDiagnostics.returned(status)
         if (status != 0) {
             Timber.e("Guest program terminated with status: $status")
             onGameLaunchError?.invoke(app.gamenative.utils.LocaleHelper.localize("Game terminated with error status: $status", "El juego terminó con el estado de error: $status"))
@@ -4245,6 +4255,10 @@ private fun exit(
     if (!isExiting.compareAndSet(false, true)) {
         Timber.i("Exit already in progress, ignoring duplicate request")
         return
+    }
+
+    if (BuildConfig.VANILLA_CLIENT && reason != "processes_exited" && reason != "guest_terminated") {
+        app.gamenative.VanillaLaunchDiagnostics.dismiss()
     }
 
     if (reason != "processes_exited" && reason != "guest_terminated") {

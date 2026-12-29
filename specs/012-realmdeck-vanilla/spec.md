@@ -55,6 +55,23 @@ Characterize the RealmDeck Vanilla build, separate from Realmdeck (WoW Forever),
 
 ## Evidence and pending work
 
+### Vanilla launch diagnostics
+
+**Reported:** On a moto g57 power (Adreno 710), pressing Play returns to the launcher, including on 0.4.0-beta.1. No launch trace was available because the Vanilla Play path did not start a diagnostics game session. The underlying cause is not established.
+
+| ID | Scenario | Expected behavior |
+|---|---|---|
+| V012-D1 | Preparing a Vanilla launch throws | Report the exception, last launch phase and allowlisted device/graphics settings to Sentry. |
+| V012-D2 | The game returns to the launcher before a first frame or world entry | Report the early return once, with elapsed time and last launch status. Do not report a normal exit after rendering. |
+| V012-D3 | Building Vanilla with or without a Sentry upload token | Both builds work; only the token-enabled build uploads the R8 mapping. No source context or native symbols are uploaded. |
+| V012-D4 | Using a Sentry-configured Vanilla build | Send errors, anonymous sessions and sampled traces, without account data, screenshots or view hierarchies. Forever does not initialize or package Sentry. |
+
+**Design:** The Vanilla root configures the Sentry plugin only on the Vanilla application module. The modern manifest reads the client DSN from `~/.config/sentry/realmdeck-vanilla.dsn`; the mapping upload uses `SENTRY_AUTH_TOKEN` only when set. A Vanilla-only startup hook initializes the SDK and registers a launch reporter, leaving shared Kotlin free of SDK dependencies. Launch status uses fixed phase names and a numeric process exit code rather than raw Wine logs or user-visible error messages. The WoW window content update is a first-frame proxy, not proof that the player reached the world.
+
+**Verification plan:** Exercise preparation failures and early return versus normal exit in unit tests, compile the Vanilla release and Forever variants, assemble the release without credentials, and verify mapping upload separately with credentials. Then reproduce on the affected device to diagnose the original failure.
+
+- **Pending:** Reproduce the early return on the reported device and inspect its Sentry event. Build and unit-test evidence alone cannot diagnose the graphics/runtime cause.
+
 - **Implemented (static inspection):** launcher, download, preparation, container, auto login, settings, updates, feedback, touch addon, add-on catalog, chat and touch routing per the linked sources.
 - **Verified in execution (outside this spec):** ClassicAPI and its startup fix in [011](../011-classicapi/spec.md); RealmDeck Vanilla on the public site in [009](../009-public-website/spec.md). Vanilla frame pacing benchmark is in [006](../006-diagnostics-performance/spec.md).
 - **Pending:** device validation of each touch flow, auto login, live catalog/updates, camera, AutoLoot, bags and chat; no specific tests were executed for these paths in this preparation. General device compatibility and OctoWoW server behavior are not established.
