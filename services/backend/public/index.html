@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#10110f">
-  <meta name="description" content="Realmdeck is an independent Android ARM64 project for playing WoW Forever and Vanilla 1.12 on Android. Work in progress; device compatibility varies.">
+  <meta name="description" content="RealmDeck Vanilla brings Vanilla 1.12 on OctoWoW to Android with touch controls and an interactive quest tracker; Realmdeck does the same for WoW Forever. Independent project; work in progress.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M20 2 38 12v16L20 38 2 28V12z' fill='%2310110f' stroke='%23e2bb70'/%3E%3Cpath d='M20 10v20m-7-16 14 8m0-8-14 8' fill='none' stroke='%23e2bb70'/%3E%3C/svg%3E">
   <title>Realmdeck — WoW Forever &amp; Vanilla on Android</title>
   <style>
@@ -52,6 +52,9 @@
     .release-note { margin: 13px 0 0; color: var(--dim); font-size: 11px; letter-spacing: .025em; }
     .release-note + .release-note { margin-top: 4px; }
     .release-note a { color: #aaa99f; text-underline-offset: 3px; }
+    .tag { display: inline-block; margin-left: 10px; padding: 3px 9px; border: 1px solid rgba(226,187,112,.5); border-radius: 999px; color: var(--gold); font: 700 9px/1.2 Inter, ui-sans-serif, system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; vertical-align: middle; }
+    .spotlight-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 26px; }
+    .spotlight-cta .release-note { margin: 0; }
     .art { position: relative; min-height: 390px; display: grid; place-items: center; isolation: isolate; }
     .art::before { content: ""; position: absolute; width: min(390px, 90%); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, rgba(174,130,54,.17), rgba(174,130,54,.04) 48%, transparent 70%); z-index: -2; }
     .art::after { content: ""; position: absolute; inset: 5% 0; z-index: -1; opacity: .31; background-image: linear-gradient(rgba(230,220,195,.08) 1px, transparent 1px), linear-gradient(90deg, rgba(230,220,195,.08) 1px, transparent 1px); background-size: 40px 40px; mask-image: radial-gradient(ellipse, black, transparent 73%); }
@@ -105,7 +108,7 @@
       .wrap { width: min(100% - 40px, 560px); }
       .topbar { height: 70px; }
       .nav { gap: 17px; font-size: 11px; }
-      .nav a:first-child { display: none; }
+      .nav a:nth-child(2) { display: none; }
       .hero { grid-template-columns: 1fr; gap: 4px; min-height: auto; padding-block: 68px 22px; }
       h1 { font-size: clamp(54px, 13vw, 72px); }
       .lead { font-size: 14px; }
@@ -146,8 +149,9 @@
       <span>REALMDECK</span>
     </a>
     <nav class="nav" aria-label="Main navigation">
+      <a href="#vanilla">Vanilla</a>
       <a href="#features">The project</a>
-      <a href="https://github.com/apazosg/Realmdeck-Android">GitHub</a>
+      <a href="https://github.com/apazosg/RealmDeck-Vanilla">GitHub</a>
       <a class="nav-download" href="#versions">Downloads <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
@@ -157,21 +161,21 @@
       <div>
         <div class="eyebrow">A personal Android project</div>
         <h1 id="hero-title">A world<br>in your <span>hands.</span></h1>
-        <p class="lead">Play World of Warcraft on Android. <strong>Realmdeck</strong> brings WoW Forever to your phone, and <strong>RealmDeck Vanilla</strong> does the same for Vanilla 1.12 on OctoWoW — with touch controls, addons and a mobile-first interface. No physical keyboard required.</p>
+        <p class="lead">Play World of Warcraft on Android. <strong>RealmDeck Vanilla</strong> takes you through Vanilla 1.12 on OctoWoW with touch controls, an interactive quest tracker and addons — and <strong>Realmdeck</strong> does the same for WoW Forever. No physical keyboard required.</p>
         <div class="actions">
-          <a class="button" href="https://github.com/apazosg/Realmdeck-Android/releases/download/v0.1.0/Realmdeck-Android-0.1.0.apk" aria-label="Download Realmdeck version 0.1.0 APK">
+          <a class="button" href="https://github.com/apazosg/RealmDeck-Vanilla/releases/download/v0.3.0/RealmDeck-Vanilla-0.3.0.apk" aria-label="Download RealmDeck Vanilla version 0.3.0 APK">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v3h16v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Download Vanilla 0.3.0
+          </a>
+          <a class="button secondary" href="https://github.com/apazosg/Realmdeck-Android/releases/download/v0.1.0/Realmdeck-Android-0.1.0.apk" aria-label="Download Realmdeck version 0.1.0 APK">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v3h16v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download Realmdeck 0.1.0
           </a>
-          <a class="button secondary" href="https://github.com/apazosg/RealmDeck-Vanilla/releases/download/v0.1.0/RealmDeck-Vanilla-0.1.0.apk" aria-label="Download RealmDeck Vanilla version 0.1.0 APK">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v3h16v-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            Download Vanilla 0.1.0
-          </a>
-          <a class="text-link" href="https://github.com/apazosg/Realmdeck-Android">Read the project README <span aria-hidden="true">↗</span></a>
+          <a class="text-link" href="https://github.com/apazosg/RealmDeck-Vanilla">Read the Vanilla README <span aria-hidden="true">↗</span></a>
           <a class="text-link" href="https://ko-fi.com/realmdeck">Support on Ko-fi <span aria-hidden="true">↗</span></a>
         </div>
+        <p class="release-note">Vanilla 1.12 · RealmDeck Vanilla 0.3.0 · December 28, 2026 · APK ~188 MiB · <a href="https://github.com/apazosg/RealmDeck-Vanilla/releases/tag/v0.3.0">Release notes</a></p>
         <p class="release-note">WoW Forever · Realmdeck 0.1.0 · December 13, 2026 · APK ~177 MiB · <a href="https://github.com/apazosg/Realmdeck-Android/releases/tag/v0.1.0">Release notes</a></p>
-        <p class="release-note">Vanilla 1.12 · RealmDeck Vanilla 0.1.0 · December 25, 2026 · APK ~188 MiB · <a href="https://github.com/apazosg/RealmDeck-Vanilla/releases/tag/v0.1.0">Release notes</a></p>
       </div>
       <div class="art" aria-hidden="true">
         <div class="orbit"></div>
@@ -186,6 +190,25 @@
       </div>
     </section>
 
+    <section class="section" id="vanilla">
+      <div class="wrap">
+        <div class="section-head">
+          <div><div class="eyebrow">Vanilla 1.12 · OctoWoW</div><h2>Questing on the go. <span class="tag">New 0.3.0</span></h2></div>
+          <p class="section-intro">RealmDeck Vanilla is the most active release line: a dedicated OctoWoW launcher that downloads the Vanilla client for you, then layers touch-first questing on top. Existing installs update in place.</p>
+        </div>
+        <div class="features">
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M5 4h14v14H5zM8 8h8M8 12h8M8 16h5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div><h3>Interactive quest tracker</h3><p>Tap any quest to see its details, prioritize objectives, link it in chat, untrack or abandon it. A scrollable, collapsible Questie-Octo panel you can move and resize in the interface editor.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M4 7h16v10H4z" stroke="currentColor" stroke-width="1.3"/><path d="M8 11h8M8 14h5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div><h3>AutoSell &amp; AutoRepair</h3><p>Sell junk automatically at merchants and repair your gear at repair vendors, with quick toggles next to AutoLoot.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M7 9h10a4 4 0 0 1 3.8 5.2l-.8 2.6a2 2 0 0 1-3.2 1l-2.1-1.6H9.3l-2.1 1.6a2 2 0 0 1-3.2-1l-.8-2.6A4 4 0 0 1 7 9Z" stroke="currentColor" stroke-width="1.3"/><path d="M8 11v4m-2-2h4m6-1h.01M18 14h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div><h3>Refined touch controls</h3><p>More reliable double-tap targeting for looting and gathering, better multitouch camera handling and cleaner interface editing while moving.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v3h16v-3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h3>Client download built in</h3><p>Install the OctoWoW client from the launcher, use the addon catalog with Questie-Octo enabled by default, and update straight from GitHub releases.</p></article>
+        </div>
+        <div class="spotlight-cta">
+          <a class="button" href="https://github.com/apazosg/RealmDeck-Vanilla/releases/download/v0.3.0/RealmDeck-Vanilla-0.3.0.apk" aria-label="Download RealmDeck Vanilla version 0.3.0 APK">Download RealmDeck Vanilla 0.3.0</a>
+          <p class="release-note">December 28, 2026 · APK ~188 MiB · <a href="https://github.com/apazosg/RealmDeck-Vanilla/releases/tag/v0.3.0">Release notes</a> · <a href="https://github.com/apazosg/RealmDeck-Vanilla">Vanilla README</a></p>
+        </div>
+      </div>
+    </section>
+
     <section class="section" id="versions">
       <div class="wrap">
         <div class="section-head">
@@ -194,16 +217,16 @@
         </div>
         <div class="versions">
           <article class="version">
+            <div class="eyebrow">Vanilla 1.12 · OctoWoW <span class="tag">Latest 0.3.0</span></div>
+            <h3>RealmDeck Vanilla</h3>
+            <p>A dedicated launcher for OctoWoW. Downloads the Vanilla client in the app, then adds an interactive Questie-Octo quest tracker, touch controls, an editable HUD, AutoLoot, AutoSell and AutoRepair, touch chat with channels and nearby whisper suggestions, the OctoWoW addon catalog and ClassicAPI/AIO compatibility.</p>
+            <div class="version-meta"><a href="https://github.com/apazosg/RealmDeck-Vanilla/releases/download/v0.3.0/RealmDeck-Vanilla-0.3.0.apk">Download RealmDeck Vanilla 0.3.0</a> · ~188 MiB · <a href="https://github.com/apazosg/RealmDeck-Vanilla/releases/tag/v0.3.0">Release notes</a></div>
+          </article>
+          <article class="version">
             <div class="eyebrow">WoW Forever</div>
             <h3>Realmdeck</h3>
             <p>The original build for World of Warcraft Forever. Play with your Battle.net account or switch between the Classic Forever and Forever Plus profiles. Includes Realmdeck Go touch controls, frame generation (TFG), voice-to-text chat and addon management.</p>
             <div class="version-meta"><a href="https://github.com/apazosg/Realmdeck-Android/releases/download/v0.1.0/Realmdeck-Android-0.1.0.apk">Download Realmdeck 0.1.0</a> · ~177 MiB · <a href="https://github.com/apazosg/Realmdeck-Android/releases/tag/v0.1.0">Release notes</a></div>
-          </article>
-          <article class="version">
-            <div class="eyebrow">Vanilla 1.12 · OctoWoW</div>
-            <h3>RealmDeck Vanilla</h3>
-            <p>A dedicated launcher for OctoWoW. Downloads the Vanilla client in the app, then adds touch controls, an editable HUD, touch chat with channels and nearby whisper suggestions, the OctoWoW addon catalog with Questie-Octo enabled by default, and ClassicAPI/AIO compatibility.</p>
-            <div class="version-meta"><a href="https://github.com/apazosg/RealmDeck-Vanilla/releases/download/v0.1.0/RealmDeck-Vanilla-0.1.0.apk">Download RealmDeck Vanilla 0.1.0</a> · ~188 MiB · <a href="https://github.com/apazosg/RealmDeck-Vanilla/releases/tag/v0.1.0">Release notes</a></div>
           </article>
         </div>
       </div>
@@ -219,8 +242,8 @@
           <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M7 9h10a4 4 0 0 1 3.8 5.2l-.8 2.6a2 2 0 0 1-3.2 1l-2.1-1.6H9.3l-2.1 1.6a2 2 0 0 1-3.2-1l-.8-2.6A4 4 0 0 1 7 9Z" stroke="currentColor" stroke-width="1.3"/><path d="M8 11v4m-2-2h4m6-1h.01M18 14h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div><h3>Touch controls</h3><p>Virtual joystick, floating strafe stick, radial ability wheel and an editable HUD. Play with touch or a gamepad.</p></article>
           <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M5 5h14v14H5zM9 9h6v6H9zM2 9h3m14 0h3M2 15h3m14 0h3M9 2v3m6-3v3m-6 14v3m6-3v3" stroke="currentColor" stroke-width="1.3"/></svg></div><h3>Frame generation</h3><p>Choose 30, 45 or 60 FPS and compare original and visual frame rates. TFG can be toggled without restarting; Adreno support is experimental.</p></article>
           <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M12 3v3m0 12v3M3 12h3m12 0h3m-2.6-6.4-2.1 2.1m-8.6 8.6-2.1 2.1m0-12.8 2.1 2.1m8.6 8.6 2.1 2.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.3"/></svg></div><h3>Touch chat</h3><p>Channel picker, nearby whisper suggestions and voice-to-text dictation. On-device recognition depends on your phone and language.</p></article>
-          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M4 4h16v16H4zM8 8h8v8H8zM2 8h2m16 0h2M2 16h2m16 0h2" stroke="currentColor" stroke-width="1.3"/></svg></div><h3>Addons</h3><p>Install and manage supported addons from the OctoWoW catalog, with Questie-Octo enabled by default in Vanilla and ClassicAPI/AIO compatibility.</p></article>
-          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div><h3>Mobile UI</h3><p>Realmdeck Go plus enlarged bags, loot and spellbook panels, XP bar, native AutoLoot and long-press item use.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M4 4h16v16H4zM8 8h8v8H8zM2 8h2m16 0h2M2 16h2m16 0h2" stroke="currentColor" stroke-width="1.3"/></svg></div><h3>Addons</h3><p>Install and manage supported addons from the OctoWoW catalog, with Questie-Octo and its interactive quest tracker enabled by default in Vanilla, and ClassicAPI/AIO compatibility.</p></article>
+          <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div><h3>Mobile UI</h3><p>Realmdeck Go plus enlarged bags, loot and spellbook panels, XP bar, native AutoLoot, AutoSell and AutoRepair, and long-press item use.</p></article>
           <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><rect x="4" y="5" width="16" height="11" rx="2" stroke="currentColor" stroke-width="1.3"/><path d="M8 19h8M12 16v3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div><h3>Graphics profiles</h3><p>Mali (PanVK) and Adreno (Turnip) profiles, plus a System Vulkan option for Mali devices. No root required.</p></article>
           <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v3h16v-3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h3>Easy setup</h3><p>Install the game client from the launcher, save credentials separately per profile and update from GitHub releases.</p></article>
           <article class="feature"><div class="feature-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M4 5h16v11H9l-5 4z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 10h6M9 13h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div><h3>Feedback built in</h3><p>Report bugs or send suggestions directly from the launcher, with diagnostics and performance traces when you choose to send them.</p></article>
@@ -232,7 +255,7 @@
       <div class="detail">
         <div class="eyebrow">Your first steps</div><h2>Ready to explore?</h2>
         <ol class="steps">
-          <li><span>Download and install the <a href="https://github.com/apazosg/Realmdeck-Android/releases/download/v0.1.0/Realmdeck-Android-0.1.0.apk">Realmdeck APK</a> or the <a href="https://github.com/apazosg/RealmDeck-Vanilla/releases/download/v0.1.0/RealmDeck-Vanilla-0.1.0.apk">RealmDeck Vanilla APK</a>.</span></li>
+          <li><span>Download and install the <a href="https://github.com/apazosg/RealmDeck-Vanilla/releases/download/v0.3.0/RealmDeck-Vanilla-0.3.0.apk">RealmDeck Vanilla APK</a> or the <a href="https://github.com/apazosg/Realmdeck-Android/releases/download/v0.1.0/Realmdeck-Android-0.1.0.apk">Realmdeck APK</a>.</span></li>
           <li><span>Install the game files you are entitled to use, then let the launcher set things up. RealmDeck Vanilla can download the OctoWoW client for you.</span></li>
           <li><span>Choose your account and enter the game. The <a href="https://github.com/apazosg/Realmdeck-Android">project README</a> and <a href="https://github.com/apazosg/RealmDeck-Vanilla">Vanilla README</a> have the full setup guides.</span></li>
         </ol>
