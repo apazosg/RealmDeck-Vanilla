@@ -5,6 +5,8 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.net.Uri
 import io.sentry.Breadcrumb
+import io.sentry.Attachment
+import io.sentry.ScopeCallback
 import io.sentry.Sentry
 import io.sentry.SentryLevel
 import io.sentry.SentryOptions
@@ -38,8 +40,9 @@ class VanillaSentryInitializer : ContentProvider() {
             }
             options.beforeSend = SentryOptions.BeforeSendCallback { event, _ ->
                 event.user = null
-                // Exception text can contain user-controlled paths and data; keep type and frames.
-                event.exceptions?.forEach { it.value = null }
+                event.exceptions?.forEach { exception ->
+                    exception.value = exception.value?.let(VanillaLaunchDiagnostics::redact)
+                }
                 event
             }
             options.beforeSendTransaction = SentryOptions.BeforeSendTransactionCallback { transaction, _ ->
@@ -70,15 +73,17 @@ class VanillaSentryInitializer : ContentProvider() {
         }
 
         override fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>) {
-            Sentry.withScope { scope ->
+            val eventScope = ScopeCallback { scope ->
                 scope.setTag("launch.outcome", event)
-                scope.setContexts("vanilla_launch", data)
-                if (error == null) {
-                    Sentry.captureMessage(event, SentryLevel.ERROR)
-                } else {
-                    Sentry.captureException(error)
+                val context = LinkedHashMap(data)
+                val launchLog = context.remove("_launch_log") as? String
+                scope.setContexts("vanilla_launch", context)
+                if (!launchLog.isNullOrBlank()) {
+                    scope.addAttachment(Attachment(launchLog.toByteArray(Charsets.UTF_8), "vanilla-launch.log"))
                 }
             }
+            if (error == null) Sentry.captureMessage(event, SentryLevel.ERROR, eventScope)
+            else Sentry.captureException(error, eventScope)
         }
     }
 

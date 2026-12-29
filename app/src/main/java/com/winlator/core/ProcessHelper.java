@@ -301,6 +301,11 @@ public abstract class ProcessHelper {
     }
 
     public static int exec(String command, String[] envp, File workingDir, Callback<Integer> terminationCallback) {
+        return exec(command, envp, workingDir, terminationCallback, null, null);
+    }
+
+    public static int exec(String command, String[] envp, File workingDir, Callback<Integer> terminationCallback,
+                           Callback<String> outputCallback, Callback<Integer> startedCallback) {
         int pid = -1;
         java.lang.Process process = null;
         try {
@@ -317,15 +322,21 @@ public abstract class ProcessHelper {
             pid = pidField.getInt(process);
             pidField.setAccessible(false);
 
-            if (!debugCallbacks.isEmpty()) {
-                createDebugThread(process.getInputStream());
-                createDebugThread(process.getErrorStream());
+            Thread stdout = null;
+            Thread stderr = null;
+            if (startedCallback != null) startedCallback.call(pid);
+            if (outputCallback != null || !debugCallbacks.isEmpty()) {
+                stdout = createDebugThread(process.getInputStream(), "stdout", outputCallback);
+                stderr = createDebugThread(process.getErrorStream(), "stderr", outputCallback);
             }
 //            Uncomment the following lines to see logs from wine
 //            createDebugThread(process.getInputStream(), "STDOUT", pid);
 //            createDebugThread(process.getErrorStream(), "STDERR", pid);
 
-            if (terminationCallback != null) createWaitForThread(process, terminationCallback);
+            if (terminationCallback != null) {
+                createWaitForThread(process, terminationCallback,
+                    outputCallback == null ? null : stdout, outputCallback == null ? null : stderr);
+            }
         }
         catch (Exception e) {
             Log.e("ProcessHelper", "Failed to execute command: " + e);
@@ -415,10 +426,15 @@ public abstract class ProcessHelper {
     }
 
     private static void createDebugThread(final InputStream inputStream) {
-        Executors.newSingleThreadExecutor().execute(() -> {
+        createDebugThread(inputStream, "output", null);
+    }
+
+    private static Thread createDebugThread(InputStream inputStream, String stream, Callback<String> outputCallback) {
+        Thread readerThread = new Thread(() -> {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
+                    if (outputCallback != null) outputCallback.call("[" + stream + "] " + line);
                     if (PRINT_DEBUG) System.out.println(line);
                     synchronized (debugCallbacks) {
                         if (!debugCallbacks.isEmpty()) {
@@ -433,7 +449,9 @@ public abstract class ProcessHelper {
             catch (IOException e) {
                 Log.e("ProcessHelper", "Error on debug thread: " + e);
             }
-        });
+        }, "process-" + stream);
+        readerThread.start();
+        return readerThread;
     }
 
     private static void createDebugThread(final InputStream inputStream, final String streamType, final int pid) {
@@ -462,19 +480,20 @@ public abstract class ProcessHelper {
     }
 
 
-    private static void createWaitForThread(java.lang.Process process, final Callback<Integer> terminationCallback) {
-        Executors.newSingleThreadExecutor().execute(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    int status = process.waitFor();
-                    terminationCallback.call(status);
-                }
-                catch (InterruptedException e) {
-                    Log.e("ProcessHelper", "Error waiting for process termination", e);
-                }
+    private static void createWaitForThread(java.lang.Process process, Callback<Integer> terminationCallback,
+                                            Thread stdout, Thread stderr) {
+        new Thread(() -> {
+            try {
+                int status = process.waitFor();
+                // Give readers time to drain without waiting indefinitely on inherited pipes.
+                if (stdout != null) stdout.join(200);
+                if (stderr != null) stderr.join(200);
+                terminationCallback.call(status);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                Log.e("ProcessHelper", "Error waiting for process termination", e);
             }
-        });
+        }, "process-wait").start();
     }
 
     public static void removeAllDebugCallbacks() {

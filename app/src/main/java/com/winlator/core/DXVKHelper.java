@@ -7,6 +7,8 @@ import com.winlator.xenvironment.ImageFs;
 
 import java.io.File;
 
+import app.gamenative.BuildConfig;
+
 public class DXVKHelper {
     public static final String DEFAULT_CONFIG = "version="+DefaultVersion.DXVK+",framerate=0,maxDeviceMemory=0";
 
@@ -18,7 +20,7 @@ public class DXVKHelper {
     public static void setEnvVars(Context context, KeyValueSet config, EnvVars envVars) {
         ImageFs imageFs = ImageFs.find(context);
         envVars.put("DXVK_STATE_CACHE_PATH", imageFs.getRootDir().getAbsolutePath() + ImageFs.CACHE_PATH);
-        envVars.put("DXVK_LOG_LEVEL", "warn");
+        envVars.put("DXVK_LOG_LEVEL", BuildConfig.VANILLA_CLIENT ? "info" : "warn");
         envVars.put("DXVK_LOG_PATH", "none");
 
         File rootDir = ImageFs.find(context).getRootDir();

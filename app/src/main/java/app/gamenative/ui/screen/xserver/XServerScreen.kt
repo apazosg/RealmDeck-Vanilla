@@ -1673,7 +1673,6 @@ fun XServerScreen(
     val onGuestProgramTerminated: (AndroidEvent.GuestProgramTerminated) -> Unit = {
         Timber.i("onGuestProgramTerminated")
         app.gamenative.Diagnostics.onExitBeforeFirstWoWFrame(context)
-        if (BuildConfig.VANILLA_CLIENT) app.gamenative.VanillaLaunchDiagnostics.returned()
         exit(xServerView?.getxServer()?.winHandler, frameRating, container, appId, onExit, navigateBack, "guest_terminated")
     }
     val onForceCloseApp: (AndroidEvent.ForceCloseApp) -> Unit = {
@@ -3997,6 +3996,11 @@ private fun setupXEnvironment(
         guestProgramLauncherComponent.setSteamType(container.getSteamType())
 
         envVars.putAll(container.envVars)
+        if (BuildConfig.VANILLA_CLIENT && !usrGlibc &&
+            KeyValueSet(container.graphicsDriverConfig).get("version", DefaultVersion.WRAPPER).contains("turnip", ignoreCase = true) &&
+            GPUInformation.isAdreno710_720_732(context)) {
+            envVars.put("TU_DEBUG", app.gamenative.VanillaLaunchDiagnostics.turnipDebugForAdreno710720732(envVars.get("TU_DEBUG")))
+        }
         envVars.remove("DXVK_FRAME_RATE")
         envVars.remove("VKD3D_FRAME_RATE")
         if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1")
@@ -4115,11 +4119,27 @@ private fun setupXEnvironment(
         envVars.put("DXVK_LOG_PATH", "G:\\_forever_\\Logs")
         Timber.i("Pixel 10a BCn trial: wrapper mode=%s", envVars.get("WRAPPER_EMULATE_BCN"))
     }
+    if (BuildConfig.VANILLA_CLIENT) {
+        if (envVars.has("DXVK_LOG_LEVEL").not()) envVars.put("DXVK_LOG_LEVEL", "info")
+        guestProgramLauncherComponent.setCaptureVanillaStartup(true)
+        val dxConfig = DXVKHelper.parseConfig(container.dxWrapperConfig)
+        app.gamenative.VanillaLaunchDiagnostics.update(mapOf(
+            "container_proton" to container.wineVersion,
+            "container_box64" to container.box64Version,
+            "container_dx_wrapper" to container.dxWrapper,
+            "container_dxvk_version" to dxConfig.get("version"),
+            "container_wrapper" to container.graphicsDriver,
+            "container_wrapper_version" to KeyValueSet(container.graphicsDriverConfig).get("version", DefaultVersion.WRAPPER),
+            "container_display_mode" to container.displayRenderer,
+            "display_renderer" to if (container.graphicsDriver == "virgl" || container.displayRenderer.equals("gl", true)) "gl" else "vulkan",
+            "container_resolution" to xServer.screenInfo.toString(),
+            "container_driver" to container.graphicsDriverVersion,
+        ))
+    }
     guestProgramLauncherComponent.envVars = EnvVars().apply { putAll(envVars) }
 
     val gameTerminationCallback = Callback<Int> { status ->
         app.gamenative.Diagnostics.onWoWProcessExit(context, status)
-        if (BuildConfig.VANILLA_CLIENT) app.gamenative.VanillaLaunchDiagnostics.returned(status)
         if (status != 0) {
             Timber.e("Guest program terminated with status: $status")
             onGameLaunchError?.invoke(app.gamenative.utils.LocaleHelper.localize("Game terminated with error status: $status", "El juego terminó con el estado de error: $status"))

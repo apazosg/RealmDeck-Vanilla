@@ -57,6 +57,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import app.gamenative.BuildConfig;
+import app.gamenative.VanillaLaunchDiagnostics;
 import app.gamenative.PluviaApp;
 import app.gamenative.events.AndroidEvent;
 
@@ -427,7 +428,11 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
             FileUtils.chmod(box64File, 0755);
         }
 
+        VanillaLaunchDiagnostics.GuestCapture capture = BuildConfig.VANILLA_CLIENT && captureVanillaStartup
+                && !environment.isWinetricksRunning()
+                ? VanillaLaunchDiagnostics.prepareGuest(envVars, context.getFilesDir()) : null;
         return ProcessHelper.exec(command, envVars.toStringArray(), workingDir != null ? workingDir : rootDir, (status) -> {
+            if (capture != null) capture.terminated(status);
             synchronized (lock) {
                 pid = -1;
             }
@@ -436,7 +441,7 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
                 if (terminationCallback != null)
                     terminationCallback.call(status);
             }
-        });
+        }, capture == null ? null : capture::line, capture == null ? null : capture::started);
     }
 
     @NonNull

@@ -185,7 +185,7 @@ Whenever Blizzard patches the game:
 | Returns to the launcher after "Launching Game…" | Check the files under `_forever_/Errors/` on the device. |
 | Handheld frontend (e.g. Cocoon) shows the wrong icon | The frontend cached an old icon. Set it with the frontend's "Edit App Artwork", or reinstall the app. |
 
-**RealmDeck Vanilla diagnostics:** Builds configured with Sentry send error reports, anonymous app sessions, and sampled performance traces. Launch reports include device model and graphics settings to help diagnose returns to the launcher. No game account data, screenshots, or view hierarchies are sent. RealmDeck Forever does not use this integration.
+**RealmDeck Vanilla diagnostics:** Builds configured with Sentry send error reports, anonymous app sessions, and sampled performance traces. Startup failure reports include the device model, effective guest graphics/runtime settings and, when available, fingerprints of the extracted Vulkan driver. Only startup failures attach recent Wine/Box64/DXVK output and filtered app-UID graphics/error logcat, up to 64 KiB combined. Credentials and private paths are redacted; screenshots and view hierarchies are not sent. RealmDeck Forever does not use this integration.
 
 ---
 

@@ -26,6 +26,12 @@ import java.util.Arrays;
 import java.util.List;
 
 public class GuestProgramLauncherComponent extends EnvironmentComponent {
+    protected boolean captureVanillaStartup;
+
+    public void setCaptureVanillaStartup(boolean enabled) {
+        captureVanillaStartup = enabled;
+    }
+
     private String guestExecutable;
     private static int pid = -1;
     private String[] bindingPaths;

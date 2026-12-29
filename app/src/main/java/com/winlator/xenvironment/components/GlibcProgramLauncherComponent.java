@@ -8,6 +8,7 @@ import android.os.Process;
 import android.util.Log;
 
 import app.gamenative.BuildConfig;
+import app.gamenative.VanillaLaunchDiagnostics;
 import com.winlator.PrefManager;
 import com.winlator.box86_64.Box86_64Preset;
 import com.winlator.box86_64.Box86_64PresetManager;
@@ -231,14 +232,17 @@ public class GlibcProgramLauncherComponent extends GuestProgramLauncherComponent
         String command = box64Path + " " + guestExecutable;
         Log.d("GlibcProgramLauncherComponent", "Final command: " + command);
 
+        VanillaLaunchDiagnostics.GuestCapture capture = BuildConfig.VANILLA_CLIENT && captureVanillaStartup
+                ? VanillaLaunchDiagnostics.prepareGuest(envVars, context.getFilesDir()) : null;
         return ProcessHelper.exec(command, envVars.toStringArray(), workingDir != null ? workingDir : rootDir, (status) -> {
+            if (capture != null) capture.terminated(status);
             Log.d("GlibcProgramLauncherComponent", "Process terminated " + pid + " with status " + status);
             synchronized (lock) {
                 pid = -1;
             }
             PluviaApp.setKeepAlive(false);
             if (terminationCallback != null) terminationCallback.call(status);
-        });
+        }, capture == null ? null : capture::line, capture == null ? null : capture::started);
     }
 
     private void extractBox64Files() {
