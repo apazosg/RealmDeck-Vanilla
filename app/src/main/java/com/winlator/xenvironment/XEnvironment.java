@@ -1,5 +1,8 @@
 package com.winlator.xenvironment;
 
+import app.gamenative.BuildConfig;
+import app.gamenative.VanillaLaunchDiagnostics;
+
 import android.content.Context;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
@@ -111,6 +114,7 @@ public class XEnvironment implements Iterable<EnvironmentComponent> {
     }
 
     public void pauseGameProcesses() {
+        if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.setSuspended(true);
         GuestProgramLauncherComponent guestProgramLauncherComponent = getComponent(GuestProgramLauncherComponent.class);
         if (guestProgramLauncherComponent != null) guestProgramLauncherComponent.suspendProcess();
         GlibcProgramLauncherComponent glibcProgramLauncherComponent = getComponent(GlibcProgramLauncherComponent.class);
@@ -126,5 +130,6 @@ public class XEnvironment implements Iterable<EnvironmentComponent> {
         if (glibcProgramLauncherComponent != null) glibcProgramLauncherComponent.resumeProcess();
         BionicProgramLauncherComponent bionicProgramLauncherComponent = getComponent(BionicProgramLauncherComponent.class);
         if (bionicProgramLauncherComponent != null) bionicProgramLauncherComponent.resumeProcess();
+        if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.setSuspended(false);
     }
 }

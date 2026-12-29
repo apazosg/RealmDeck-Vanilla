@@ -37,6 +37,7 @@ public class WindowManager extends XResourceManager {
         default void onChangeWindowZOrder(Window window) {}
 
         default void onUpdateWindowContent(Window window) {}
+        default void onDirectWindowPresent(Window window) {}
 
         default void onUpdateWindowGeometry(Window window, boolean resized) {}
 
@@ -350,6 +351,12 @@ public class WindowManager extends XResourceManager {
     protected void triggerOnUpdateWindowContent(Window window) {
         for (int i = onWindowModificationListeners.size()-1; i >= 0; i--) {
             onWindowModificationListeners.get(i).onUpdateWindowContent(window);
+        }
+    }
+
+    public void notifyDirectWindowPresent(Window window) {
+        for (int i = onWindowModificationListeners.size() - 1; i >= 0; i--) {
+            onWindowModificationListeners.get(i).onDirectWindowPresent(window);
         }
     }
 

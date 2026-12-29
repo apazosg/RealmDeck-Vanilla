@@ -452,7 +452,6 @@ fun XServerScreen(
     onWindowUnmapped: ((Window) -> Unit)? = null,
     onGameLaunchError: ((String) -> Unit)? = null,
 ) {
-    Timber.i("Starting up XServerScreen")
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -2330,14 +2329,19 @@ fun XServerScreen(
                             }
                         }
 
+                        private fun isVanillaGameWindow(window: Window) =
+                            BuildConfig.VANILLA_CLIENT && window.attributes.isMapped() &&
+                                window.isApplicationWindow() && windowMatchesExecutable(window, targetExecutable)
+
+                        override fun onDirectWindowPresent(window: Window) {
+                            if (isVanillaGameWindow(window)) app.gamenative.VanillaLaunchDiagnostics.frameUpdate()
+                        }
+
                         override fun onUpdateWindowContent(window: Window) {
+                            onDirectWindowPresent(window)
                             if (app.gamenative.Diagnostics.isFirstWoWFramePending() &&
                                 window.isApplicationWindow() && windowMatchesExecutable(window, targetExecutable)) {
                                 app.gamenative.Diagnostics.onFirstWoWFrame(context)
-                            }
-                            if (BuildConfig.VANILLA_CLIENT && app.gamenative.VanillaLaunchDiagnostics.isPending() &&
-                                window.isApplicationWindow() && windowMatchesExecutable(window, targetExecutable)) {
-                                app.gamenative.VanillaLaunchDiagnostics.firstFrame()
                             }
                             if (!xServerState.value.winStarted && window.isApplicationWindow()) {
                                 if (shouldShowMouseCursor()) renderer?.setCursorVisible(true)
@@ -2357,6 +2361,7 @@ fun XServerScreen(
                         }
 
                         override fun onModifyWindowProperty(window: Window, property: Property) {
+                            if (isVanillaGameWindow(window)) app.gamenative.VanillaLaunchDiagnostics.gameWindowMapped(window.id)
                             if (window.id == frameRatingWindowId || window.isApplicationWindow()) {
                                 refreshFrameRatingTracking("property:${property.nameAsString()}")
                             }
@@ -2372,6 +2377,7 @@ fun XServerScreen(
                                         "\n\tchildrenSize: ${window.children.size}",
                             )
                             refreshFrameRatingTracking("map-window")
+                            if (isVanillaGameWindow(window)) app.gamenative.VanillaLaunchDiagnostics.gameWindowMapped(window.id)
                             win32AppWorkarounds?.applyWindowWorkarounds(window)
                             val isGameWindow = (targetExecutable.isNotBlank() && windowMatchesExecutable(window, targetExecutable)) ||
                                     (window.isApplicationWindow() && !window.name.equals("shell", ignoreCase = true) && !window.className.contains("explorer", ignoreCase = true))
@@ -2390,6 +2396,7 @@ fun XServerScreen(
                                         "\n\tchildrenSize: ${window.children.size}",
                             )
                             refreshFrameRatingTracking("unmap-window")
+                            if (BuildConfig.VANILLA_CLIENT) app.gamenative.VanillaLaunchDiagnostics.gameWindowUnmapped(window.id)
                             startExitWatchForUnmappedGameWindow(window)
                             onWindowUnmapped?.invoke(window)
                         }
@@ -2405,6 +2412,18 @@ fun XServerScreen(
                         }
                     }
                 getxServer().windowManager.addOnWindowModificationListener(wmListener)
+                if (BuildConfig.VANILLA_CLIENT) {
+                    fun observeMappedWindows(parent: Window) {
+                        for (child in parent.children.toList()) {
+                            if (!child.attributes.isMapped()) continue
+                            if (child.isApplicationWindow() && windowMatchesExecutable(child, targetExecutable)) {
+                                app.gamenative.VanillaLaunchDiagnostics.gameWindowMapped(child.id)
+                            }
+                            observeMappedWindows(child)
+                        }
+                    }
+                    observeMappedWindows(getxServer().windowManager.rootWindow)
+                }
                 windowModificationListener = wmListener
                 mainRoot.tag = XServerViewReleaseBinding(this, wmListener, screenWidth = screenWidth)
 
@@ -4277,8 +4296,11 @@ private fun exit(
         return
     }
 
-    if (BuildConfig.VANILLA_CLIENT && reason != "processes_exited" && reason != "guest_terminated") {
-        app.gamenative.VanillaLaunchDiagnostics.dismiss()
+    if (BuildConfig.VANILLA_CLIENT) {
+        app.gamenative.VanillaLaunchDiagnostics.markExitRequested()
+        if (reason != "processes_exited" && reason != "guest_terminated") {
+            app.gamenative.VanillaLaunchDiagnostics.dismiss()
+        }
     }
 
     if (reason != "processes_exited" && reason != "guest_terminated") {

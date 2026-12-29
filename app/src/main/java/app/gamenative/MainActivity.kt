@@ -159,6 +159,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         PluviaApp.isActivityInForeground = true
+        if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.setForeground(true)
         Diagnostics.resumePerformanceInterval()
 
         // Re-apply immersive mode to ensure fullscreen persists
@@ -193,6 +194,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         PluviaApp.isActivityInForeground = false
+        if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.setForeground(false)
         Diagnostics.flushPerformanceOnBackground()
         if (hasReadyGameLifecycleState("pause")) {
             when {

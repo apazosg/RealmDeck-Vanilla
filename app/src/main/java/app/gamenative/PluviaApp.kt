@@ -92,6 +92,7 @@ class PluviaApp : Application() {
          */
         fun shutdownEnvironment() {
             val env = xEnvironment
+            if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.markExitRequested()
             Timber.i("shutdownEnvironment: env=%s", env != null)
             runCatching { Diagnostics.endGameSession() }
 

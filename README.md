@@ -185,7 +185,9 @@ Whenever Blizzard patches the game:
 | Returns to the launcher after "Launching Game…" | Check the files under `_forever_/Errors/` on the device. |
 | Handheld frontend (e.g. Cocoon) shows the wrong icon | The frontend cached an old icon. Set it with the frontend's "Edit App Artwork", or reinstall the app. |
 
-**RealmDeck Vanilla diagnostics:** Builds configured with Sentry send error reports, anonymous app sessions, and sampled performance traces. Startup failure reports include the device model, effective guest graphics/runtime settings and, when available, fingerprints of the extracted Vulkan driver. Only startup failures attach recent Wine/Box64/DXVK output and filtered app-UID graphics/error logcat, up to 64 KiB combined. Credentials and private paths are redacted; screenshots and view hierarchies are not sent. RealmDeck Forever does not use this integration.
+**RealmDeck Vanilla diagnostics:** Builds configured with Sentry send error reports, anonymous app sessions, and sampled performance traces. Graphics monitoring continues after the first WoW window update. `graphics_driver_error` reports a kbase queue-group progress timeout, `VK_ERROR_DEVICE_LOST`, or GPU hang/fault/reset once per signature per game. While the game is foregrounded and not suspended or exiting, a watchdog reports `graphics_stall` (15 seconds without updates after the first), `graphics_severe_degradation` (below 5 fps for 20 seconds), or `graphics_first_frame_timeout` (60 seconds with a mapped WoW window and no first update). `graphics_degraded_exit` only reports pending degradation not already reported. These are nonfatal reports; window updates are a proxy for frames, not proof of on-screen presentation.
+
+Startup failure and graphics reports include the device, effective guest graphics/runtime settings and, when available, SHA-256 fingerprints of extracted Vulkan driver files. Attachments include recent guest output and up to 24 KiB of filtered app-UID logcat (64 KiB combined); logs are not uploaded periodically. Credentials and private paths are redacted; screenshots and view hierarchies are not sent. RealmDeck Forever does not use this integration.
 
 ---
 

@@ -1,5 +1,7 @@
 package com.winlator.xserver.extensions;
 
+import app.gamenative.BuildConfig;
+
 import static com.winlator.xserver.XClientRequestHandler.RESPONSE_CODE_SUCCESS;
 
 import android.util.SparseArray;
@@ -335,11 +337,13 @@ public class PresentExtension implements Extension {
                 content.setTexture(pixmap.drawable.getTexture());
                 sendCompleteNotify(window, serial, Kind.PIXMAP, Mode.FLIP, ust, msc);
                 if (window.attributes.isMapped()) {
+                    if (BuildConfig.VANILLA_CLIENT) client.xServer.windowManager.notifyDirectWindowPresent(window);
                     asr.onUpdateWindowContent(window);
                 }
                 if (targetFps > 0) scheduleIdleNotify(window, pixmap, serial, idleFence, targetFps, vr);
                 else sendIdleNotify(window, pixmap, serial, idleFence);
             } else if (vr != null && window.attributes.isMapped()) {
+                if (BuildConfig.VANILLA_CLIENT) client.xServer.windowManager.notifyDirectWindowPresent(window);
                 sendCompleteNotify(window, serial, Kind.PIXMAP, Mode.COPY, ust, msc);
                 vr.onUpdateWindowContentDirect(window, pixmap.drawable, xOff, yOff);
                 if (targetFps > 0) scheduleIdleNotify(window, pixmap, serial, idleFence, targetFps, vr);

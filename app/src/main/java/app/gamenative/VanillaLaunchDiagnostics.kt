@@ -5,6 +5,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ScheduledFuture
 import org.json.JSONObject
 
 /** Vanilla-only launch breadcrumbs and one-shot pre-world launch outcomes. */
@@ -12,6 +13,7 @@ internal object VanillaLaunchDiagnostics {
     interface Reporter {
         fun breadcrumb(phase: String)
         fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>)
+        fun captureGraphics(event: String, signature: String, data: Map<String, Any>) = Unit
     }
 
     @Volatile
@@ -30,10 +32,33 @@ internal object VanillaLaunchDiagnostics {
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "vanilla-launch-diagnostics").apply { isDaemon = true } }
     private val timer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "vanilla-launch-timer").apply { isDaemon = true } }
     private var generation = 0L
-    private var launchStartedAtMillis = 0L
+    private var guestCaptureId = 0L
     private var guestPid: Int? = null
     private var guestDriver: File? = null
     private var mappedDriver: String? = null
+    private var firstFrameSeen = false
+    private var exiting = false
+    private var pendingDegradation = false
+    private var graphicsLogcatProcess: Process? = null
+    private var graphicsReaderStartingGeneration: Long? = null
+    private val graphicsLog = LogTail(LOGCAT_BYTES)
+    private val graphicsDedup = mutableSetOf<String>()
+    private var gameWindowMappedAt = 0L
+    private val mappedWindowIds = mutableSetOf<Int>()
+    private var lastFrameAt = 0L
+    private var frameCount = 0L
+    private var sampledFrameCount = 0L
+    private var lowFpsSince = -1L
+    private var recentFps = 0.0
+    private var lastWatchdogAt = 0L
+    private var eligibleSince = 0L
+    private var suspended = false
+    private var lowFpsHadFrames = false
+    private val fpsSamples = ArrayDeque<Double>()
+    @Volatile private var foreground = true
+    internal var clockMillis: () -> Long = { System.nanoTime() / 1_000_000L }
+    private val graphicsWatchdog = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "vanilla-graphics-watchdog").apply { isDaemon = true } }
+    private var watchdogTask: ScheduledFuture<*>? = null
 
     internal interface GuestCapture {
         fun line(line: String)
@@ -44,9 +69,27 @@ internal object VanillaLaunchDiagnostics {
     internal fun begin(data: Map<String, Any>) = synchronized(lock) {
         active = true
         completed = false
-        startedAt = System.nanoTime() / 1_000_000L
-        launchStartedAtMillis = System.currentTimeMillis()
+        startedAt = now()
         generation++
+        watchdogTask?.cancel(false)
+        stopGraphicsReaderLocked()
+        firstFrameSeen = false
+        exiting = false
+        pendingDegradation = false
+        gameWindowMappedAt = 0L
+        mappedWindowIds.clear()
+        lastFrameAt = 0L
+        frameCount = 0L
+        sampledFrameCount = 0L
+        lowFpsSince = -1L
+        recentFps = 0.0
+        lastWatchdogAt = 0L
+        eligibleSince = startedAt
+        suspended = false
+        lowFpsHadFrames = false
+        fpsSamples.clear()
+        graphicsDedup.clear()
+        graphicsLog.clear()
         guestPid = null
         guestDriver = null
         mappedDriver = null
@@ -80,33 +123,49 @@ internal object VanillaLaunchDiagnostics {
         val requestedPath = env.get("ADRENOTOOLS_DRIVER_PATH")
         val driver = containedDriverDirectory(requestedPath, appFiles)
         synchronized(lock) {
-            if (!active || completed) return null
+            if (!active || completed || exiting || guestPid != null) return null
             extras.putAll(snapshot)
             extras["adrenotools_driver_candidate"] = driver != null
             guestDriver = driver
             val session = generation
+            val captureId = ++guestCaptureId
             return object : GuestCapture {
                 override fun line(line: String) = synchronized(lock) {
-                    if (active && !completed && session == generation) launchLog.add(redact(line).trimEnd())
+                    if (active && !exiting && session == generation && captureId == guestCaptureId) {
+                        launchLog.add(redactGuestLine(line).trimEnd())
+                        detectGraphics(line, "guest")
+                    }
                 }
 
                 override fun started(pid: Int) = synchronized(lock) {
-                    if (!active || completed || session != generation) return@synchronized
+                    if (!active || exiting || session != generation || captureId != guestCaptureId || guestPid != null) return@synchronized
                     guestPid = pid
+                    startWatchdog(session)
+                    startGraphicsReader(session)
                     if (driver != null) for (delay in listOf(100L, 400L, 1200L, 3000L, 6000L)) {
                         timer.schedule({
-                            if (synchronized(lock) { completed || session != generation || mappedDriver != null }) return@schedule
+                            if (synchronized(lock) { !active || session != generation || mappedDriver != null }) return@schedule
                             val mapped = readMappedDriver(pid, driver) ?: return@schedule
-                            synchronized(lock) { if (session == generation && !completed) mappedDriver = mapped }
+                            synchronized(lock) { if (session == generation && active) mappedDriver = mapped }
                         }, delay, TimeUnit.MILLISECONDS)
                     }
                 }
 
                 override fun terminated(status: Int) = synchronized(lock) {
-                    if (!active || completed || session != generation) return@synchronized
-                    completed = true
-                    val event = if (status == -1) "launch_failed" else "launch_returned_to_launcher"
-                    capture(if (status == -1) IllegalStateException("guest exec failed") else null, event, status)
+                    if (!active || session != generation || captureId != guestCaptureId) return@synchronized
+                    emitPendingDegradationLocked()
+                    if (!firstFrameSeen && !completed) {
+                        completed = true
+                        val event = if (status == -1) "launch_failed" else "launch_returned_to_launcher"
+                        capture(if (status == -1) IllegalStateException("guest exec failed") else null, event, status)
+                    }
+                    if (pendingDegradation) {
+                        pendingDegradation = false
+                        capture(null, "graphics_degraded_exit", status)
+                    }
+                    active = false
+                    stopGraphicsReaderLocked()
+                    watchdogTask?.cancel(false)
                 }
             }
         }
@@ -116,6 +175,9 @@ internal object VanillaLaunchDiagnostics {
 
     internal fun dismiss() = synchronized(lock) {
         if (active) completed = true
+        active = false
+        stopGraphicsReaderLocked()
+        watchdogTask?.cancel(false)
     }
 
     internal fun preparationFailed(error: Throwable) = synchronized(lock) {
@@ -125,9 +187,204 @@ internal object VanillaLaunchDiagnostics {
     }
 
     internal fun firstFrame() = synchronized(lock) {
-        if (!active || completed) return@synchronized
-        completed = true
-        reporter?.breadcrumb("first_frame")
+        if (!active) return@synchronized
+        firstFrameSeen = true
+        lastFrameAt = now()
+        if (!completed) {
+            completed = true
+            reporter?.breadcrumb("first_frame")
+        }
+    }
+
+    internal fun gameWindowMapped(windowId: Int) = synchronized(lock) {
+        if (active && mappedWindowIds.add(windowId) && !firstFrameSeen && gameWindowMappedAt == 0L) gameWindowMappedAt = now()
+    }
+
+    internal fun gameWindowUnmapped(windowId: Int) = synchronized(lock) {
+        mappedWindowIds.remove(windowId)
+        if (mappedWindowIds.isEmpty()) gameWindowMappedAt = 0L
+    }
+
+    internal fun frameUpdate() = synchronized(lock) {
+        if (!active || exiting) return@synchronized
+        if (!firstFrameSeen) {
+            firstFrameSeen = true
+            if (!completed) { completed = true; reporter?.breadcrumb("first_frame") }
+        }
+        lastFrameAt = now()
+        if (foreground && !suspended) frameCount++
+    }
+
+    internal fun setForeground(value: Boolean) = synchronized(lock) {
+        if (foreground != value) resetWatchdogBaselineLocked()
+        foreground = value
+    }
+    internal fun markExitRequested() = synchronized(lock) {
+        emitPendingDegradationLocked()
+        exiting = true
+        stopGraphicsReaderLocked()
+        watchdogTask?.cancel(false)
+    }
+
+    @JvmStatic
+    fun setSuspended(value: Boolean) = synchronized(lock) {
+        if (suspended != value) resetWatchdogBaselineLocked()
+        suspended = value
+    }
+
+    private fun startWatchdog(session: Long) {
+        watchdogTask?.cancel(false)
+        resetWatchdogBaselineLocked()
+        watchdogTask = graphicsWatchdog.scheduleWithFixedDelay({ synchronized(lock) {
+            if (!active || session != generation || !foreground || exiting) return@synchronized
+            watchdogTickLocked(now())
+        } }, 2, 2, TimeUnit.SECONDS)
+    }
+
+    internal fun watchdogTick() = synchronized(lock) { watchdogTickLocked(now()) }
+
+    private fun watchdogTickLocked(at: Long) {
+        if (!active || !foreground || suspended || exiting) return
+        val elapsed = if (lastWatchdogAt == 0L) 2_000L else (at - lastWatchdogAt).coerceAtLeast(0L)
+        if (elapsed == 0L) return
+        lastWatchdogAt = at
+        val delta = frameCount - sampledFrameCount
+        sampledFrameCount = frameCount
+        recentFps = delta * 1_000.0 / elapsed
+        if (fpsSamples.size == 10) fpsSamples.removeFirst()
+        fpsSamples.addLast(recentFps)
+        if (firstFrameSeen) {
+            val age = at - maxOf(lastFrameAt, eligibleSince)
+            if (age >= 15_000L) {
+                pendingDegradation = false
+                reportGraphicsLocked("graphics_stall", "last_frame_age", "$age ms without updates", "graphics_stall")
+                return
+            }
+            if (recentFps < 5.0) {
+                if (lowFpsSince < 0L) lowFpsSince = maxOf(eligibleSince, at - elapsed)
+                lowFpsHadFrames = lowFpsHadFrames || delta > 0
+                val key = "graphics_severe_degradation|low_fps|${extras["game"] ?: extras["app_id"] ?: "wow"}"
+                pendingDegradation = lowFpsHadFrames && key !in graphicsDedup
+                if (at - lowFpsSince >= 20_000L && pendingDegradation) reportGraphicsLocked("graphics_severe_degradation", "low_fps", "<5fps sustained 20s", "graphics_severe_degradation")
+            } else { lowFpsSince = -1L; lowFpsHadFrames = false; pendingDegradation = false }
+        }
+        val mappedAge = at - maxOf(gameWindowMappedAt, eligibleSince)
+        if (!firstFrameSeen && mappedWindowIds.isNotEmpty() && mappedAge >= 60_000L)
+            reportGraphicsLocked("graphics_first_frame_timeout", "mapped_window_age", "$mappedAge ms mapped without updates", "graphics_first_frame_timeout")
+    }
+
+    private fun startGraphicsReader(session: Long) {
+        val since = java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+        Thread({
+            synchronized(lock) {
+                if (!active || exiting || session != generation || graphicsLogcatProcess != null || graphicsReaderStartingGeneration != null) return@Thread
+                graphicsReaderStartingGeneration = session
+            }
+            val process = runCatching { ProcessBuilder("logcat", "-v", "epoch", "-T", since, "--uid", android.os.Process.myUid().toString()).redirectErrorStream(true).start() }.getOrNull()
+            if (process == null) {
+                synchronized(lock) { if (graphicsReaderStartingGeneration == session) graphicsReaderStartingGeneration = null }
+                return@Thread
+            }
+            synchronized(lock) {
+                if (!active || exiting || session != generation || graphicsReaderStartingGeneration != session || graphicsLogcatProcess != null) { process.destroyForcibly(); return@Thread }
+                graphicsReaderStartingGeneration = null
+                graphicsLogcatProcess = process
+            }
+            runCatching { process.inputStream.bufferedReader().useLines { lines -> lines.forEach { line ->
+                synchronized(lock) {
+                    if (session == generation && active && !exiting && graphicsLogcatProcess === process) {
+                        val signature = graphicsSignature(line)
+                        if (signature != null || GRAPHICS_LOG_PATTERN.containsMatchIn(line)) graphicsLog.add(redactGuestLine(line))
+                        if (signature != null) reportGraphicsLocked(signature, "logcat", line, "graphics_driver_error")
+                    }
+                }
+            } } }
+            synchronized(lock) { if (graphicsLogcatProcess === process) graphicsLogcatProcess = null }
+        }, "vanilla-graphics-logcat-launch").apply { isDaemon = true; start() }
+    }
+
+    private fun stopGraphicsReaderLocked() {
+        graphicsLogcatProcess?.destroyForcibly()
+        graphicsLogcatProcess = null
+        graphicsReaderStartingGeneration = null
+    }
+
+    private fun detectGraphics(line: String, source: String) {
+        val signature = graphicsSignature(line) ?: return
+        reportGraphicsLocked(signature, source, line, "graphics_driver_error")
+    }
+
+    internal fun graphicsSignature(line: String): String? =
+        GRAPHICS_SIGNATURES.firstOrNull { (_, pattern) -> pattern.containsMatchIn(line) }?.first
+
+    private fun reportGraphicsLocked(signature: String, source: String, trigger: String, event: String) {
+        val key = "$event|$signature|${extras["game"] ?: extras["app_id"] ?: "wow"}"
+        if (!graphicsDedup.add(key)) return
+        val data = LinkedHashMap(extras)
+        data["signature"] = signature
+        data["graphics.event"] = event
+        data["trigger_source"] = source
+        data["trigger_line"] = redactGuestLine(trigger)
+        data["last_frame_age_ms"] = if (lastFrameAt == 0L) -1L else now() - lastFrameAt
+        data["session_duration_ms"] = now() - startedAt
+        data["fps_recent"] = recentFpsLocked()
+        data["fps_samples"] = fpsSamples.toList()
+        val currentReporter = reporter ?: return
+        val driver = guestDriver
+        val mapped = mappedDriver
+        val pid = guestPid
+        val guest = launchLog.toString()
+        data["graphics_log"] = boundedGraphicsLog(guest, readGraphicsLogcat())
+        io.execute {
+            if (driver != null) {
+                val hashes = driver.listFiles().orEmpty().filter { it.name.endsWith(".so") }.take(16)
+                    .mapNotNull { file -> runCatching { if (file.canonicalFile.parentFile == driver && file.isFile) file.name to sha256(file) else null }.getOrNull() }.toMap()
+                if (hashes.isNotEmpty()) data["adrenotools_driver_sha256"] = hashes
+                val metadata = readDriverMetadata(driver)
+                if (metadata.isNotEmpty()) data["adrenotools_metadata"] = metadata
+                data["adrenotools_driver_load"] = mapped ?: pid?.let { readMappedDriver(it, driver) } ?: "not_observed"
+            }
+            if (pid != null) data["guest_pid"] = pid
+            currentReporter.captureGraphics(event, signature, data)
+        }
+        if (event == "graphics_severe_degradation" || event == "graphics_degraded_exit") pendingDegradation = false
+    }
+
+    private fun now() = clockMillis()
+
+    private fun boundedGraphicsLog(guest: String, logcat: String): String {
+        val headers = "--- guest output ---\n\n--- filtered UID logcat ---\n"
+        val headerBytes = headers.toByteArray(Charsets.UTF_8).size
+        val cat = boundedUtf8(logcat, LOGCAT_BYTES)
+        val guestBudget = (MAX_FAILURE_SOURCES_BYTES - headerBytes - cat.toByteArray(Charsets.UTF_8).size - 1).coerceAtLeast(0)
+        return "--- guest output ---\n${boundedUtf8(guest, guestBudget)}\n--- filtered UID logcat ---\n$cat"
+    }
+
+    private fun resetWatchdogBaselineLocked() {
+        sampledFrameCount = frameCount
+        lowFpsSince = -1L
+        lowFpsHadFrames = false
+        pendingDegradation = false
+        eligibleSince = now()
+        lastWatchdogAt = eligibleSince
+    }
+
+    private fun emitPendingDegradationLocked() {
+        if (!pendingDegradation) return
+        reportGraphicsLocked("graphics_degraded_exit", "watchdog", "degraded graphics before exit", "graphics_degraded_exit")
+    }
+
+    private fun recentFpsLocked(): Double {
+        val age = now() - lastFrameAt
+        if (age < 0L || age >= 4_000L) return 0.0
+        return recentFps
+    }
+
+    private fun redactGuestLine(line: String): String {
+        if (!line.contains("hook_impl", true) || !line.contains("loading custom driver", true)) return redact(line)
+        val path = Regex("(?i)(?:[a-z]:\\\\|/)[^\\s\"']+").find(line)?.value ?: return redact(line)
+        val basename = path.substringAfterLast('/').substringAfterLast('\\')
+        return redact(line.replace(path, basename))
     }
 
     internal fun returned(exitStatus: Int? = null) = synchronized(lock) {
@@ -138,7 +395,10 @@ internal object VanillaLaunchDiagnostics {
 
     private fun capture(error: Throwable?, event: String, exitStatus: Int?) {
         val data = LinkedHashMap(extras)
-        data["elapsed_ms"] = (System.nanoTime() / 1_000_000L - startedAt).coerceAtLeast(0L)
+        data["elapsed_ms"] = (now() - startedAt).coerceAtLeast(0L)
+        data["session_duration_ms"] = (now() - startedAt).coerceAtLeast(0L)
+        data["last_frame_age_ms"] = if (lastFrameAt == 0L) -1L else now() - lastFrameAt
+        data["fps_recent"] = recentFpsLocked()
         data["last_phase"] = phase
         if (status.isNotBlank()) data["last_status"] = status
         if (exitStatus != null) data["guest_exit_status"] = exitStatus
@@ -146,11 +406,10 @@ internal object VanillaLaunchDiagnostics {
         val currentReporter = reporter
         if (currentReporter == null) return
         val capturedLog = launchLog.toString()
+        val logcat = readGraphicsLogcat()
         val pid = guestPid
         val driver = guestDriver
         val mapped = mappedDriver
-        val since = launchStartedAtMillis
-        val end = System.currentTimeMillis()
         io.execute {
             val failureData = LinkedHashMap(data)
             if (driver != null) {
@@ -164,34 +423,13 @@ internal object VanillaLaunchDiagnostics {
                 failureData["adrenotools_driver_load"] = mapped ?: pid?.let { readMappedDriver(it, driver) } ?: "not_observed"
             }
             if (pid != null) failureData["guest_pid"] = pid
-            val logcat = readGraphicsLogcat(since, end)
             val suffix = if (logcat.isBlank()) "" else "\n--- filtered UID logcat ---\n$logcat"
             failureData["_launch_log"] = boundedUtf8(capturedLog, MAX_FAILURE_SOURCES_BYTES - suffix.toByteArray().size) + suffix
             currentReporter.captureFailure(error, event, failureData)
         }
     }
 
-    private fun readGraphicsLogcat(since: Long, until: Long): String = runCatching {
-        val uid = android.os.Process.myUid()
-        val process = ProcessBuilder("logcat", "-d", "-v", "epoch", "-T", "${since / 1000}.${(since % 1000).toString().padStart(3, '0')}", "--uid", uid.toString())
-            .redirectErrorStream(true).start()
-        val timeout = timer.schedule({ process.destroyForcibly() }, 3, TimeUnit.SECONDS)
-        try {
-            val selected = LogTail(LOGCAT_BYTES)
-            process.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach { line ->
-                    val timestamp = line.trimStart().substringBefore(' ').toDoubleOrNull()
-                    if (timestamp != null && (timestamp * 1000).toLong() in since..until && GRAPHICS_LOG_PATTERN.containsMatchIn(line)) {
-                        selected.add(redact(line))
-                    }
-                }
-            }
-            selected.toString()
-        } finally {
-            timeout.cancel(false)
-            process.destroyForcibly()
-        }
-    }.getOrDefault("")
+    private fun readGraphicsLogcat(): String = graphicsLog.toString()
 
     private fun containedDriverDirectory(path: String, appFiles: File): File? = runCatching {
         if (path.isBlank()) return null
@@ -244,7 +482,14 @@ internal object VanillaLaunchDiagnostics {
     }
 
     private val ENV_ALLOWLIST = setOf("VK_ICD_FILENAMES", "ADRENOTOOLS_DRIVER_NAME", "ADRENOTOOLS_DRIVER_PATH", "TU_DEBUG", "DXVK_LOG_LEVEL")
-    private val GRAPHICS_LOG_PATTERN = Regex("(?i)turnip|adreno|kgsl|vulkan|linker|mesa|panvk|dxvk|fatal|signal|sigsegv|sigabrt|error|failed|failure|assert|crash|out of memory")
+    private val GRAPHICS_SIGNATURES = listOf(
+        "kbase_queue_group_progress_timeout" to Regex("(?i)\\bkbase\\b.*\\bqueue[- ]group\\b.*\\bprogress timeout\\b"),
+        "vk_error_device_lost" to Regex("(?i)\\bVK_ERROR_DEVICE_LOST\\b"),
+        "gpu_hang" to Regex("(?i)\\bGPU[- ]+hang\\b"),
+        "gpu_fault" to Regex("(?i)\\bGPU[- ]+fault\\b"),
+        "gpu_reset" to Regex("(?i)\\bGPU[- ]+reset\\b"),
+    )
+    private val GRAPHICS_LOG_PATTERN = Regex("(?i)hook_impl|loading custom driver|unsupported native buffer format|turnip|adreno|kgsl|vulkan|linker|mesa|panvk|dxvk|fatal|signal|sigsegv|sigabrt|error|failed|failure|assert|crash|out of memory|timeout")
     private val CREDENTIAL = Regex("""(?i)\b([\w-]*(?:token|password|passwd|secret|api[_-]?key|authorization|login|account|username)[\w-]*)["']?\s*(?:[:=]\s*|\s+)(?:Bearer\s+)?(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)""")
     private val HTTP_URL = Regex("""(?i)https?://[^\s"'<>]+""")
     private val PRIVATE_PATH = Regex("""(?i)(?<=^|[\s'"=(,:])(?:[a-z]:\\|/)[^\s'"<>,;)]+""")
@@ -265,6 +510,8 @@ internal object VanillaLaunchDiagnostics {
             entries.addLast(text to bytes)
             size += bytes
         }
+
+        fun clear() { entries.clear(); size = 0 }
 
         override fun toString() = entries.joinToString("") { it.first }
     }

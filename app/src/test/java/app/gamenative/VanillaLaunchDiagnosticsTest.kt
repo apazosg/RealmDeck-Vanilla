@@ -31,6 +31,8 @@ class VanillaLaunchDiagnosticsTest {
     @After
     fun resetReporter() {
         VanillaLaunchDiagnostics.reporter = null
+        VanillaLaunchDiagnostics.clockMillis = { System.nanoTime() / 1_000_000L }
+        VanillaLaunchDiagnostics.setForeground(true)
     }
 
     @Test
@@ -183,5 +185,114 @@ class VanillaLaunchDiagnosticsTest {
         assertEquals("not_observed", outcome.data["adrenotools_driver_load"])
         assertEquals(mapOf("driver.so" to "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"), outcome.data["adrenotools_driver_sha256"])
         appFiles.deleteRecursively()
+    }
+
+    @Test
+    fun graphicsSignaturesAndWatchdogUseInjectedClockWithoutSleeping() {
+        assertEquals("kbase_queue_group_progress_timeout", VanillaLaunchDiagnostics.graphicsSignature("KBASE queue group progress timeout"))
+        assertEquals(null, VanillaLaunchDiagnostics.graphicsSignature("queue group progress timeout"))
+        assertEquals("vk_error_device_lost", VanillaLaunchDiagnostics.graphicsSignature("vkQueueSubmit returned VK_ERROR_DEVICE_LOST"))
+        assertEquals("gpu_hang", VanillaLaunchDiagnostics.graphicsSignature("GPU hang detected"))
+        assertEquals("gpu_fault", VanillaLaunchDiagnostics.graphicsSignature("GPU fault detected"))
+        assertEquals("gpu_reset", VanillaLaunchDiagnostics.graphicsSignature("GPU reset detected"))
+        assertEquals(null, VanillaLaunchDiagnostics.graphicsSignature("MESA warning: timeout"))
+
+        val graphics = mutableListOf<String>()
+        val graphicsLatch = CountDownLatch(1)
+        VanillaLaunchDiagnostics.reporter = object : VanillaLaunchDiagnostics.Reporter {
+            override fun breadcrumb(phase: String) = Unit
+            override fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>) = Unit
+            override fun captureGraphics(event: String, signature: String, data: Map<String, Any>) { graphics += event; graphicsLatch.countDown() }
+        }
+        var clock = 10_000L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        VanillaLaunchDiagnostics.firstFrame()
+        clock += 15_000L
+        VanillaLaunchDiagnostics.watchdogTick()
+        VanillaLaunchDiagnostics.watchdogTick()
+        assertTrue(graphicsLatch.await(5, TimeUnit.SECONDS))
+        assertEquals(listOf("graphics_stall"), graphics)
+    }
+
+    @Test
+    fun severeDegradationNeedsTwentySecondsOfLowUpdateDeltasAndRecoveryClearsIt() {
+        val graphics = mutableListOf<String>()
+        val severeLatch = CountDownLatch(1)
+        VanillaLaunchDiagnostics.reporter = object : VanillaLaunchDiagnostics.Reporter {
+            override fun breadcrumb(phase: String) = Unit
+            override fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>) = Unit
+            override fun captureGraphics(event: String, signature: String, data: Map<String, Any>) { synchronized(graphics) { graphics += event }; severeLatch.countDown() }
+        }
+        var clock = 1_000L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        VanillaLaunchDiagnostics.firstFrame()
+        repeat(9) { if (it % 2 == 0) VanillaLaunchDiagnostics.frameUpdate(); clock += 2_000; VanillaLaunchDiagnostics.watchdogTick() }
+        assertTrue(graphics.isEmpty())
+        clock += 2_000; VanillaLaunchDiagnostics.watchdogTick()
+        assertTrue(severeLatch.await(5, TimeUnit.SECONDS))
+        assertEquals(listOf("graphics_severe_degradation"), graphics)
+    }
+
+    @Test
+    fun firstFrameTimeoutRequiresSixtySecondsAndBackgroundAndExitPauseWatchdog() {
+        val graphics = mutableListOf<String>()
+        val graphicsLatch = CountDownLatch(1)
+        VanillaLaunchDiagnostics.reporter = object : VanillaLaunchDiagnostics.Reporter {
+            override fun breadcrumb(phase: String) = Unit
+            override fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>) = Unit
+            override fun captureGraphics(event: String, signature: String, data: Map<String, Any>) { synchronized(graphics) { graphics += event }; graphicsLatch.countDown() }
+        }
+        var clock = 100L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        VanillaLaunchDiagnostics.gameWindowMapped(17)
+        clock = 58_100L
+        VanillaLaunchDiagnostics.watchdogTick()
+        VanillaLaunchDiagnostics.setForeground(false)
+        clock = 120_100L
+        VanillaLaunchDiagnostics.watchdogTick()
+        assertTrue(graphics.isEmpty())
+        VanillaLaunchDiagnostics.setForeground(true)
+        clock = 178_100L
+        VanillaLaunchDiagnostics.watchdogTick()
+        assertTrue(graphics.isEmpty())
+        clock = 180_100L
+        VanillaLaunchDiagnostics.watchdogTick()
+        assertTrue(graphicsLatch.await(5, TimeUnit.SECONDS))
+        assertEquals(listOf("graphics_first_frame_timeout"), graphics)
+        VanillaLaunchDiagnostics.markExitRequested()
+        clock = 300_100L
+        VanillaLaunchDiagnostics.watchdogTick()
+        assertEquals(listOf("graphics_first_frame_timeout"), graphics)
+    }
+
+    @Test
+    fun graphicsLogSignaturesUseDriverErrorEventAndExitFlushesDegradation() {
+        val graphics = mutableListOf<String>()
+        val graphicsLatch = CountDownLatch(2)
+        VanillaLaunchDiagnostics.reporter = object : VanillaLaunchDiagnostics.Reporter {
+            override fun breadcrumb(phase: String) = Unit
+            override fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>) = Unit
+            override fun captureGraphics(event: String, signature: String, data: Map<String, Any>) {
+                synchronized(graphics) { graphics += event }
+                graphicsLatch.countDown()
+            }
+        }
+        var clock = 1_000L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        val guest = VanillaLaunchDiagnostics.prepareGuest(EnvVars(), createTempDir())!!
+        guest.line("VK_ERROR_DEVICE_LOST")
+        guest.line("vkQueueSubmit: VK_ERROR_DEVICE_LOST")
+        guest.line("MESA: unsupported native buffer format 0x21")
+        assertTrue(VanillaLaunchDiagnostics.graphicsSignature("GPU hang detected") == "gpu_hang")
+        VanillaLaunchDiagnostics.frameUpdate()
+        clock += 2_000L
+        VanillaLaunchDiagnostics.watchdogTick()
+        VanillaLaunchDiagnostics.markExitRequested()
+        assertTrue(graphicsLatch.await(5, TimeUnit.SECONDS))
+        assertEquals(listOf("graphics_driver_error", "graphics_degraded_exit"), graphics)
     }
 }

@@ -85,6 +85,17 @@ class VanillaSentryInitializer : ContentProvider() {
             if (error == null) Sentry.captureMessage(event, SentryLevel.ERROR, eventScope)
             else Sentry.captureException(error, eventScope)
         }
+
+        override fun captureGraphics(event: String, signature: String, data: Map<String, Any>) {
+            Sentry.captureMessage(event, SentryLevel.ERROR, ScopeCallback { scope ->
+                scope.setTag("graphics.event", event)
+                scope.fingerprint = listOf(event, signature)
+                val context = LinkedHashMap(data)
+                val log = context.remove("graphics_log") as? String
+                scope.setContexts("graphics", context)
+                if (!log.isNullOrBlank()) scope.addAttachment(Attachment(log.toByteArray(Charsets.UTF_8), "graphics-runtime.log"))
+            })
+        }
     }
 
     private companion object {
