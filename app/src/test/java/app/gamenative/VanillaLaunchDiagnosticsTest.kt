@@ -216,23 +216,36 @@ class VanillaLaunchDiagnosticsTest {
     }
 
     @Test
-    fun severeDegradationNeedsTwentySecondsOfLowUpdateDeltasAndRecoveryClearsIt() {
-        val graphics = mutableListOf<String>()
+    fun severeDegradationDoesNotCountTimeBeforeFirstFrameBetweenSamples() {
+        var reportedSessionDuration: Any? = null
         val severeLatch = CountDownLatch(1)
         VanillaLaunchDiagnostics.reporter = object : VanillaLaunchDiagnostics.Reporter {
             override fun breadcrumb(phase: String) = Unit
             override fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>) = Unit
-            override fun captureGraphics(event: String, signature: String, data: Map<String, Any>) { synchronized(graphics) { graphics += event }; severeLatch.countDown() }
+            override fun captureGraphics(event: String, signature: String, data: Map<String, Any>) {
+                if (event == "graphics_severe_degradation") {
+                    reportedSessionDuration = data["session_duration_ms"]
+                    severeLatch.countDown()
+                }
+            }
         }
         var clock = 1_000L
         VanillaLaunchDiagnostics.clockMillis = { clock }
         VanillaLaunchDiagnostics.begin(emptyMap())
+        clock += 2_000L
+        VanillaLaunchDiagnostics.watchdogTick()
+        clock += 1_000L
         VanillaLaunchDiagnostics.frameUpdate()
-        repeat(9) { if (it % 2 == 0) VanillaLaunchDiagnostics.frameUpdate(); clock += 2_000; VanillaLaunchDiagnostics.watchdogTick() }
-        assertTrue(graphics.isEmpty())
-        clock += 2_000; VanillaLaunchDiagnostics.watchdogTick()
+        clock += 1_000L
+        VanillaLaunchDiagnostics.watchdogTick()
+        repeat(10) {
+            if (it % 2 == 0) VanillaLaunchDiagnostics.frameUpdate()
+            clock += 2_000L
+            VanillaLaunchDiagnostics.watchdogTick()
+        }
         assertTrue(severeLatch.await(5, TimeUnit.SECONDS))
-        assertEquals(listOf("graphics_severe_degradation"), graphics)
+        // The samples at session ages 22 s and 24 s are 19 s and 21 s after the first frame.
+        assertEquals(24_000L, reportedSessionDuration)
     }
 
     @Test

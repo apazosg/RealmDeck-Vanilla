@@ -36,7 +36,8 @@ internal object VanillaLaunchDiagnostics {
     private var guestPid: Int? = null
     private var guestDriver: File? = null
     private var mappedDriver: String? = null
-    private var firstFrameSeen = false
+    private var firstFrameAt: Long? = null
+    private val firstFrameSeen get() = firstFrameAt != null
     private var exiting = false
     private var pendingDegradation = false
     private var graphicsLogcatProcess: Process? = null
@@ -73,7 +74,7 @@ internal object VanillaLaunchDiagnostics {
         generation++
         watchdogTask?.cancel(false)
         stopGraphicsReaderLocked()
-        firstFrameSeen = false
+        firstFrameAt = null
         exiting = false
         pendingDegradation = false
         gameWindowMappedAt = 0L
@@ -197,12 +198,13 @@ internal object VanillaLaunchDiagnostics {
 
     internal fun frameUpdate() = synchronized(lock) {
         if (!active || exiting) return@synchronized
+        val at = now()
         if (!firstFrameSeen) {
             val launchWasPending = launchPendingLocked()
-            firstFrameSeen = true
+            firstFrameAt = at
             if (launchWasPending) reporter?.breadcrumb("first_frame")
         }
-        lastFrameAt = now()
+        lastFrameAt = at
         if (foreground && !suspended) frameCount++
     }
 
@@ -244,7 +246,8 @@ internal object VanillaLaunchDiagnostics {
         recentFps = delta * 1_000.0 / elapsed
         if (fpsSamples.size == 10) fpsSamples.removeFirst()
         fpsSamples.addLast(recentFps)
-        if (firstFrameSeen) {
+        val firstFrame = firstFrameAt
+        if (firstFrame != null) {
             val age = at - maxOf(lastFrameAt, eligibleSince)
             if (age >= 15_000L) {
                 pendingDegradation = false
@@ -252,7 +255,7 @@ internal object VanillaLaunchDiagnostics {
                 return
             }
             if (recentFps < 5.0) {
-                if (lowFpsSince < 0L) lowFpsSince = maxOf(eligibleSince, at - elapsed)
+                if (lowFpsSince < 0L) lowFpsSince = maxOf(firstFrame, eligibleSince, at - elapsed)
                 lowFpsHadFrames = lowFpsHadFrames || delta > 0
                 val key = "graphics_severe_degradation|low_fps|${extras["game"] ?: extras["app_id"] ?: "wow"}"
                 if (lowFpsHadFrames && key !in graphicsDedup) {
