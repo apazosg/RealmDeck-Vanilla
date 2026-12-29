@@ -264,8 +264,10 @@ internal object VanillaLaunchDiagnostics {
                 if (lowFpsSince < 0L) lowFpsSince = maxOf(eligibleSince, at - elapsed)
                 lowFpsHadFrames = lowFpsHadFrames || delta > 0
                 val key = "graphics_severe_degradation|low_fps|${extras["game"] ?: extras["app_id"] ?: "wow"}"
-                pendingDegradation = lowFpsHadFrames && key !in graphicsDedup
-                if (at - lowFpsSince >= 20_000L && pendingDegradation) reportGraphicsLocked("graphics_severe_degradation", "low_fps", "<5fps sustained 20s", "graphics_severe_degradation")
+                if (lowFpsHadFrames && key !in graphicsDedup) {
+                    pendingDegradation = true
+                    if (at - lowFpsSince >= 20_000L) reportGraphicsLocked("graphics_severe_degradation", "low_fps", "<5fps sustained 20s", "graphics_severe_degradation")
+                }
             } else { lowFpsSince = -1L; lowFpsHadFrames = false; pendingDegradation = false }
         }
         val mappedAge = at - maxOf(gameWindowMappedAt, eligibleSince)
@@ -364,7 +366,7 @@ internal object VanillaLaunchDiagnostics {
         sampledFrameCount = frameCount
         lowFpsSince = -1L
         lowFpsHadFrames = false
-        pendingDegradation = false
+        // Pausing resets the sampling interval, not evidence of unreported degradation.
         eligibleSince = now()
         lastWatchdogAt = eligibleSince
     }

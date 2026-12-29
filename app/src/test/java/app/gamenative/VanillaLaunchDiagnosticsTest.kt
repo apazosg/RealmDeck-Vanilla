@@ -295,4 +295,53 @@ class VanillaLaunchDiagnosticsTest {
         assertTrue(graphicsLatch.await(5, TimeUnit.SECONDS))
         assertEquals(listOf("graphics_driver_error", "graphics_degraded_exit"), graphics)
     }
+
+    @Test
+    fun exitAfterSuspensionReportsOnlyUnreportedDegradation() {
+        val diagnostics = VanillaLaunchDiagnostics
+        val graphics = mutableListOf<String>()
+        val drained = CountDownLatch(1)
+        diagnostics.reporter = object : VanillaLaunchDiagnostics.Reporter {
+            override fun breadcrumb(phase: String) = Unit
+            override fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>) = Unit
+            override fun captureGraphics(event: String, signature: String, data: Map<String, Any>) {
+                graphics += event
+                if (event == "graphics_driver_error") drained.countDown()
+            }
+        }
+        var clock = 1_000L
+        diagnostics.clockMillis = { clock }
+
+        for (samples in listOf(1, 10)) {
+            diagnostics.begin(emptyMap())
+            repeat(samples) {
+                diagnostics.frameUpdate()
+                clock += 2_000L
+                diagnostics.watchdogTick()
+            }
+            diagnostics.setSuspended(true)
+            diagnostics.setForeground(false)
+            clock += 60_000L
+            diagnostics.watchdogTick()
+            diagnostics.setSuspended(false)
+            diagnostics.setForeground(true)
+            clock += 2_000L
+            diagnostics.watchdogTick() // No new frame or evidence of recovery.
+            diagnostics.setSuspended(true)
+            diagnostics.markExitRequested()
+            diagnostics.markExitRequested()
+        }
+
+        // A subsequent report drains the same executor, including unexpected duplicate exits.
+        val dir = createTempDir()
+        try {
+            diagnostics.begin(emptyMap())
+            diagnostics.prepareGuest(EnvVars(), dir)!!.line("VK_ERROR_DEVICE_LOST")
+            assertTrue(drained.await(5, TimeUnit.SECONDS))
+            assertEquals(listOf("graphics_degraded_exit", "graphics_severe_degradation", "graphics_driver_error"), graphics)
+        } finally {
+            diagnostics.dismiss()
+            dir.deleteRecursively()
+        }
+    }
 }
