@@ -228,16 +228,21 @@ private fun calibrateVanillaHud(
         }
         val marker = booleanArrayOf(true, true, false, false, true, false, true, true, true, false, false, false, true)
         val sat = IntArray((width + 1) * (height + 1))
+        val validSat = IntArray(sat.size)
         for (y in 0 until height) {
             var rowWhite = 0
+            var rowValid = 0
             for (x in 0 until width) {
                 if (on[y * width + x]) rowWhite++
-                sat[(y + 1) * (width + 1) + x + 1] = sat[y * (width + 1) + x + 1] + rowWhite
+                if (!invalid[y * width + x]) rowValid++
+                val index = y * (width + 1) + x + 1
+                sat[index + width + 1] = sat[index] + rowWhite
+                validSat[index + width + 1] = validSat[index] + rowValid
             }
         }
-        fun whiteArea(left: Int, top: Int, right: Int, bottom: Int): Int {
+        fun whiteArea(left: Int, top: Int, right: Int, bottom: Int, table: IntArray = sat): Int {
             val stride = width + 1
-            return sat[bottom * stride + right] - sat[top * stride + right] - sat[bottom * stride + left] + sat[top * stride + left]
+            return table[bottom * stride + right] - table[top * stride + right] - table[bottom * stride + left] + table[top * stride + left]
         }
         fun rasterError(x: Float, y: Float, pitchX: Float, pitchY: Float, limit: Float): Float {
             var error = 0f
@@ -256,9 +261,8 @@ private fun calibrateVanillaHud(
             return error
         }
         data class CoarseCandidate(val score: Float, val grid: MobileHudGrid)
-        data class CoarseKey(val top: Int, val firstEdge: Float, val pitchX: Int, val pitchY: Int)
-        // Nearby origins can share a seed, but distinct pitch bins have distinct
-        // ±0.05 px refinement windows even when they share the same marker edge.
+        data class CoarseKey(val top: Int, val firstEdge: Float, val pitchX: Int, val pitchY: Int, val originStep: Int)
+        // Distinct pitch bins and subpixel origins need their own refinement windows.
         val coarseCandidates = linkedMapOf<CoarseKey, CoarseCandidate>()
         for (rowY in 0 until height) {
             val transitions = ArrayList<Pair<Float, Boolean>>()
@@ -316,7 +320,7 @@ private fun calibrateVanillaHud(
                                     val markerX = (candidateX + 6 * pitchX).roundToInt()
                                     val markerY = (bandCenterY + 4 * pitchY).roundToInt()
                                     if (whiteArea(markerX - 1, markerY - 1, markerX + 2, markerY + 2) == 0) continue
-                                    val key = CoarseKey(bandTop, firstX, pitchTenths, pitchTenthsY)
+                                    val key = CoarseKey(bandTop, firstX, pitchTenths, pitchTenthsY, originStep)
                                     val previous = coarseCandidates[key]
                                     val limit = previous?.score ?: Float.POSITIVE_INFINITY
                                     val score = rasterError(candidateX, bandCenterY, pitchX, pitchY, limit)
@@ -336,23 +340,50 @@ private fun calibrateVanillaHud(
         val yRadius = 5
         val pitchStep = 0.01f
         val originStep = 0.1f
-        for ((_, seed) in coarseCandidates.values.sortedBy { it.score }) {
+        val left = IntArray(13)
+        val right = IntArray(13)
+        val xCount = 2 * xRadius + 1
+        val yCount = 2 * yRadius + 1
+        val sampleX = IntArray((2 * pitchRadius + 1) * xCount * 13)
+        val sampleY = IntArray((2 * pitchRadius + 1) * yCount * 11)
+        seeds@ for ((_, seed) in coarseCandidates.values.sortedBy { it.score }) {
             val (bestX, bestY, bestPitchX, bestPitchY) = seed
-            // Once missing controls have been diagnosed, there is no need to
-            // refine windows where a mandatory presence bit cannot be white.
-            if (bestFailure >= MobileHudDecodeFailure.missingControl) {
-                val col = 11
-                val left = (bestX - xRadius * originStep + col * (bestPitchX - pitchRadius * pitchStep))
+            // Reject only windows whose rounded sample bounds cannot supply a required bit.
+            for (col in 0..12) {
+                left[col] = (bestX - xRadius * originStep + col * (bestPitchX - pitchRadius * pitchStep))
                     .roundToInt().coerceIn(0, width - 1)
-                val right = (bestX + xRadius * originStep + col * (bestPitchX + pitchRadius * pitchStep))
+                right[col] = (bestX + xRadius * originStep + col * (bestPitchX + pitchRadius * pitchStep))
                     .roundToInt().coerceIn(0, width - 1) + 1
-                if ((6..10 step 2).any { row ->
-                    val top = (bestY - yRadius * originStep + row * (bestPitchY - pitchRadius * pitchStep))
-                        .roundToInt().coerceIn(0, height - 1)
-                    val bottom = (bestY + yRadius * originStep + row * (bestPitchY + pitchRadius * pitchStep))
-                        .roundToInt().coerceIn(0, height - 1) + 1
-                    whiteArea(left, top, right, bottom) == 0
-                }) continue
+            }
+            for (row in 0..10) {
+                if (row > 4 && (bestFailure < MobileHudDecodeFailure.missingControl || row % 2 != 0)) continue
+                val top = (bestY - yRadius * originStep + row * (bestPitchY - pitchRadius * pitchStep))
+                    .roundToInt().coerceIn(0, height - 1)
+                val bottom = (bestY + yRadius * originStep + row * (bestPitchY + pitchRadius * pitchStep))
+                    .roundToInt().coerceIn(0, height - 1) + 1
+                if (row > 4) {
+                    if (whiteArea(left[11], top, right[11], bottom) == 0) continue@seeds
+                } else for (col in 0..12) {
+                    val white = whiteArea(left[col], top, right[col], bottom)
+                    val valid = whiteArea(left[col], top, right[col], bottom, validSat)
+                    if (valid == 0 || (row == 4 && col == 6 && white == 0) ||
+                        (row == 0 && col != 9 && col != 10 && if (marker[col]) white == 0 else valid == white)) continue@seeds
+                }
+            }
+            // Each axis is reused across every combination on the other axis.
+            for (step in -pitchRadius..pitchRadius) {
+                val pitchX = bestPitchX + step * pitchStep
+                val pitchY = bestPitchY + step * pitchStep
+                for (offset in -xRadius..xRadius) {
+                    val start = ((step + pitchRadius) * xCount + offset + xRadius) * 13
+                    val x = bestX + offset * originStep
+                    for (col in 0..12) sampleX[start + col] = (x + col * pitchX).roundToInt()
+                }
+                for (offset in -yRadius..yRadius) {
+                    val start = ((step + pitchRadius) * yCount + offset + yRadius) * 11
+                    val y = bestY + offset * originStep
+                    for (row in 0..10) sampleY[start + row] = (y + row * pitchY).roundToInt() * width
+                }
             }
             var bestValid: MobileHudPixelResult? = null
             var refinedScore = Float.POSITIVE_INFINITY
@@ -363,14 +394,12 @@ private fun calibrateVanillaHud(
                     val pitchY = bestPitchY + iy * pitchStep
                     if (pitchY !in 2f..6.5f) continue
                     for (dxStep in -xRadius..xRadius) for (dyStep in -yRadius..yRadius) {
-                        val dx = dxStep * originStep
-                        val dy = dyStep * originStep
-                        val cx0 = bestX + dx
-                        val cy0 = bestY + dy
-                        if (cx0.roundToInt() < 0 || cy0.roundToInt() < 0 ||
-                            (cx0 + 12 * pitchX).roundToInt() >= width || (cy0 + 10 * pitchY).roundToInt() >= height) continue
+                        val xStart = ((ix + pitchRadius) * xCount + dxStep + xRadius) * 13
+                        val yStart = ((iy + pitchRadius) * yCount + dyStep + yRadius) * 11
+                        if (sampleX[xStart] < 0 || sampleY[yStart] < 0 ||
+                            sampleX[xStart + 12] >= width || sampleY[yStart + 10] >= width * height) continue
                         fun index(col: Int, row: Int): Int =
-                            (cy0 + row * pitchY).roundToInt() * width + (cx0 + col * pitchX).roundToInt()
+                            sampleY[yStart + row] + sampleX[xStart + col]
                         if (!on[index(6, 4)]) continue // Fixed bit 58.
                         val hasControls = on[index(11, 6)] && on[index(11, 8)] && on[index(11, 10)]
                         if (!hasControls && bestFailure >= MobileHudDecodeFailure.missingControl) continue
@@ -399,6 +428,8 @@ private fun calibrateVanillaHud(
                         }
                         // Only valid grids tighten the score cutoff. A lower-error grid with
                         // bad controls must not prune a higher-error but decodable grid.
+                        val cx0 = bestX + dxStep * originStep
+                        val cy0 = bestY + dyStep * originStep
                         val score = rasterError(cx0, cy0, pitchX, pitchY, refinedScore)
                         if (score >= refinedScore) continue
                         val result = MobileHudDecoder.decodeDetailed { col, row ->

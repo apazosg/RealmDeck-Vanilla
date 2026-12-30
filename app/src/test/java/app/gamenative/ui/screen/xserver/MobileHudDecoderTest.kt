@@ -84,6 +84,34 @@ class MobileHudDecoderTest {
         assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 50)
     }
 
+    @Test fun calibrationTriesSubpixelOriginsAtTheSameMarkerEdgeAndPitch() {
+        val projection = checkNotNull(projectHudCapture(2004, 1034, 2208, 1138))
+        val cells = vanillaCells(profile = 4, withControls = true)
+        cells[0][8] = true
+        cells[0][12] = true
+        cells[2][0] = true
+        cells[2][12] = true
+        val pixels = filledFixture(cells, 156, 376, 24f, 36f, 4f, 4f)
+        // The marker is unchanged, but only the right edge of three later cells is legible.
+        for ((col, row) in listOf(0 to 2, 12 to 2, 11 to 6)) {
+            for (dy in -2..1) for (dx in -2..0) {
+                pixels[(36 + row * 4 + dy) * 156 + 24 + col * 4 + dx] = 0xff808080.toInt()
+            }
+        }
+        fun atOrigin(x: Float) = MobileHudDecoder.decodeDetailed { col, row ->
+            pixels[(36 + row * 4) * 156 + (x + col * 4).roundToInt()]
+        }
+        assertEquals(MobileHudDecodeFailure.signature, atOrigin(24f).failure)
+        val expected = checkNotNull(atOrigin(24.5f).decoded)
+        assertNull(decodeMobileHudPixels(pixels, 156, 376, true, 2004, 1034, projection,
+            allowCalibration = false).decoded)
+        val start = System.nanoTime()
+        val result = decodeMobileHudPixels(pixels, 156, 376, true, 2004, 1034, projection)
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000
+        assertEquals(expected, result.decoded)
+        assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 50)
+    }
+
     private fun assertCalibrationSkipsInvalidCandidate(validX: Float, validY: Float) {
         val projection = checkNotNull(projectHudCapture(2004, 1034, 2208, 1138))
         fun markedCells(withControls: Boolean) = vanillaCells(profile = 4, withControls = withControls).also { cells ->
