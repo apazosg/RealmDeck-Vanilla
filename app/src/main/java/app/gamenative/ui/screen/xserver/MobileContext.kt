@@ -30,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 internal data class MobileContext(
@@ -105,7 +106,13 @@ private class MobileReader {
             lastCalibration = null
             captureKey = newCaptureKey
         }
-        val result = decodeMobileHudPixels(pixels, width, height, vanilla, sw, sh, projection, lastCalibration)
+        return accept(decodeMobileHudPixels(pixels, width, height, vanilla, sw, sh, projection, lastCalibration,
+            allowCalibration = false))
+    }
+
+    fun calibrate(): MobileContext? = accept(calibrateVanillaHud(pixels, width, height, lastDecodeFailure))
+
+    private fun accept(result: MobileHudPixelResult): MobileContext? {
         lastDecodeFailure = result.failure
         lastCalibration = result.grid
         return result.decoded?.toMobileContext()
@@ -126,6 +133,7 @@ internal fun decodeMobileHudPixels(
     pixels: IntArray, width: Int, height: Int, vanilla: Boolean, sw: Int, sh: Int,
     projection: HudCaptureRegion,
     previous: MobileHudGrid? = null,
+    allowCalibration: Boolean = true,
 ): MobileHudPixelResult {
     var failure = MobileHudDecodeFailure.none
     fun signature(centerX: Float, centerY: Float, stepX: Float, stepY: Float): Boolean {
@@ -188,7 +196,12 @@ internal fun decodeMobileHudPixels(
         tryProjectedGrid(1f)?.let { return it }
     }
 
-    // Keep the original ordered square-pitch fallback, but search its complete valid area.
+    if (vanilla) {
+        return if (allowCalibration) calibrateVanillaHud(pixels, width, height, failure)
+        else MobileHudPixelResult(null, failure, null)
+    }
+
+    // Preserve the original ordered square-pitch fallback for non-Vanilla captures.
     val steps = intArrayOf(8, 7, 9, 6, 10, 5, 11, 4, 12)
     for (stepHalf in steps) {
         val squareStep = stepHalf / 2f
@@ -198,6 +211,181 @@ internal fun decodeMobileHudPixels(
             sample(x + 2f, y + 2f, squareStep, squareStep)?.let { return it }
         }
     }
+    return MobileHudPixelResult(null, failure, null)
+}
+
+private fun calibrateVanillaHud(
+    pixels: IntArray, width: Int, height: Int, failure: MobileHudDecodeFailure,
+): MobileHudPixelResult {
+        // Classify once, then seed X from the known row-0 transition geometry.
+        val on = BooleanArray(pixels.size)
+        val invalid = BooleanArray(pixels.size)
+        for (i in pixels.indices) {
+            val color = pixels[i]
+            val sum = (color and 255) + (color shr 8 and 255) + (color shr 16 and 255)
+            invalid[i] = sum in 180..585
+            on[i] = sum > 585
+        }
+        val marker = booleanArrayOf(true, true, false, false, true, false, true, true, true, false, false, false, true)
+        val sat = IntArray((width + 1) * (height + 1))
+        for (y in 0 until height) {
+            var rowWhite = 0
+            for (x in 0 until width) {
+                if (on[y * width + x]) rowWhite++
+                sat[(y + 1) * (width + 1) + x + 1] = sat[y * (width + 1) + x + 1] + rowWhite
+            }
+        }
+        fun whiteArea(left: Int, top: Int, right: Int, bottom: Int): Int {
+            val stride = width + 1
+            return sat[bottom * stride + right] - sat[top * stride + right] - sat[bottom * stride + left] + sat[top * stride + left]
+        }
+        fun rasterError(x: Float, y: Float, pitchX: Float, pitchY: Float, limit: Float): Float {
+            var error = 0f
+            for (row in 0..10) {
+                val top = ceil(y + (row - 0.5f) * pitchY).toInt().coerceIn(0, height - 1)
+                val bottom = ceil(y + (row + 0.5f) * pitchY).toInt().coerceIn(top + 1, height)
+                for (col in 0..12) {
+                    val left = ceil(x + (col - 0.5f) * pitchX).toInt().coerceIn(0, width - 1)
+                    val right = ceil(x + (col + 0.5f) * pitchX).toInt().coerceIn(left + 1, width)
+                    val area = (right - left) * (bottom - top)
+                    val white = whiteArea(left, top, right, bottom)
+                    error += minOf(white, area - white).toFloat() / area
+                    if (error >= limit) return error
+                }
+            }
+            return error
+        }
+        var bestScore = Float.POSITIVE_INFINITY
+        var bestX = 0f
+        var bestY = 0f
+        var bestPitchX = 0f
+        var bestPitchY = 0f
+        for (rowY in 0 until height) {
+            val transitions = ArrayList<Pair<Float, Boolean>>()
+            var previousX = -1
+            for (x in 0 until width) {
+                val index = rowY * width + x
+                if (invalid[index]) continue
+                if (previousX >= 0 && x - previousX <= 3 && on[index - x + previousX] != on[index]) {
+                    transitions.add((previousX + x + 1) * 0.5f to !on[index])
+                }
+                previousX = x
+            }
+            // Pair transitions at columns 1->2 and 3->4 to estimate pitch; validate the
+            // remaining known transitions and marker samples before considering a row band.
+            for (first in transitions.indices) {
+                val (firstX, firstPolarity) = transitions[first]
+                if (!firstPolarity) continue
+                for (second in first + 1 until transitions.size) {
+                    val (secondX, secondPolarity) = transitions[second]
+                    if (secondX - firstX > 15f) break
+                    if (secondPolarity) continue
+                    val seedPitch = (secondX - firstX) / 2f
+                    if (seedPitch !in 1f..7.5f) continue
+                    for (pitchTenths in 20..65) {
+                        val pitchX = pitchTenths / 10f
+                        if (kotlin.math.abs(pitchX - seedPitch) > 0.8f) continue
+                        val centerX = firstX - 1.5f * pitchX
+                        for (originStep in -2..2) {
+                            val originAdjust = originStep * 0.25f
+                            val candidateX = centerX + originAdjust
+                            if (candidateX < 0f || candidateX + 12 * pitchX >= width) continue
+                            var rowMatches = true
+                            for (col in 0..12) {
+                                val index = rowY * width + (candidateX + col * pitchX).roundToInt()
+                                if (invalid[index] || (col != 9 && col != 10 && on[index] != marker[col])) { rowMatches = false; break }
+                            }
+                            if (!rowMatches) continue
+                            var bandTop = rowY
+                            while (bandTop > 0 && (0..12).all { col ->
+                                val index = (bandTop - 1) * width + (candidateX + col * pitchX).roundToInt()
+                                !invalid[index] && (col == 9 || col == 10 || on[index] == marker[col])
+                            }) bandTop--
+                            var bandBottom = rowY
+                            while (bandBottom + 1 < height && (0..12).all { col ->
+                                val index = (bandBottom + 1) * width + (candidateX + col * pitchX).roundToInt()
+                                !invalid[index] && (col == 9 || col == 10 || on[index] == marker[col])
+                            }) bandBottom++
+                            if (rowY != bandTop) continue
+                            // Search Y independently: a blurred, clipped, or repeated marker row
+                            // does not necessarily occupy exactly one cell's worth of pixels.
+                            for (pitchTenthsY in 20..65) {
+                                val pitchY = pitchTenthsY / 10f
+                                val bandCenterY = minOf((bandTop + bandBottom) / 2f, bandTop + (pitchY - 1) / 2)
+                                if (bandCenterY + 10 * pitchY < height) {
+                                    val markerX = (candidateX + 6 * pitchX).roundToInt()
+                                    val markerY = (bandCenterY + 4 * pitchY).roundToInt()
+                                    if (whiteArea(markerX - 1, markerY - 1, markerX + 2, markerY + 2) == 0) continue
+                                    val score = rasterError(candidateX, bandCenterY, pitchX, pitchY, bestScore)
+                                    if (score < bestScore) {
+                                        bestScore = score
+                                        bestX = candidateX
+                                        bestY = bandCenterY
+                                        bestPitchX = pitchX
+                                        bestPitchY = pitchY
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (bestScore.isFinite()) {
+            var refinedScore = Float.POSITIVE_INFINITY
+            var refinedX = bestX
+            var refinedY = bestY
+            var refinedPitchX = bestPitchX
+            var refinedPitchY = bestPitchY
+            for (ix in -5..5) {
+                val pitchX = bestPitchX + ix * 0.01f
+                if (pitchX !in 2f..6.5f) continue
+                for (iy in -5..5) {
+                    val pitchY = bestPitchY + iy * 0.01f
+                    if (pitchY !in 2f..6.5f) continue
+                    for (dxStep in -3..3) for (dyStep in -5..5) {
+                        val dx = dxStep * 0.1f
+                        val dy = dyStep * 0.1f
+                        val cx0 = bestX + dx
+                        val cy0 = bestY + dy
+                        if (cx0 < 0f || cy0 < 0f || cx0 + 12 * pitchX >= width || cy0 + 10 * pitchY >= height) continue
+                        val score = rasterError(cx0, cy0, pitchX, pitchY, refinedScore)
+                        if (score < refinedScore) {
+                            refinedScore = score
+                            refinedX = cx0
+                            refinedY = cy0
+                            refinedPitchX = pitchX
+                            refinedPitchY = pitchY
+                        }
+                    }
+                }
+            }
+            var bits = 0L
+            var signatureValid = true
+            for (i in 0..64) {
+                val x = (refinedX + (i % 13) * refinedPitchX).roundToInt()
+                val y = (refinedY + (i / 13) * refinedPitchY).roundToInt()
+                if (x !in 0 until width || y !in 0 until height) { signatureValid = false; break }
+                val index = y * width + x
+                if (invalid[index]) { signatureValid = false; break }
+                val bit = on[index]
+                if (i < 64 && bit) bits = bits or (1L shl i)
+                if (i == 58 && !bit || i == 64 && bit != (bits.countOneBits() % 2 == 1)) {
+                    signatureValid = false
+                    break
+                }
+            }
+            if (signatureValid) {
+                val result = MobileHudDecoder.decodeDetailed { col, row ->
+                    val x = (refinedX + col * refinedPitchX).roundToInt()
+                    val y = (refinedY + row * refinedPitchY).roundToInt()
+                    if (x in 0 until width && y in 0 until height) pixels[y * width + x] else 0
+                }
+                if (result.decoded?.profile == 4) return MobileHudPixelResult(result.decoded, result.failure,
+                    MobileHudGrid(refinedX, refinedY, refinedPitchX, refinedPitchY))
+                if (result.failure.ordinal > failure.ordinal) return MobileHudPixelResult(null, result.failure, null)
+            }
+        }
     return MobileHudPixelResult(null, failure, null)
 }
 
@@ -216,7 +404,9 @@ internal fun rememberMobileContext(server: XServer?, diagnostics: VanillaTouchDi
                     val view = PluviaApp.xServerView?.takeIf { it.getxServer() === server } as? SurfaceView
                     reader.resetCapture()
                     val surface = view?.captureSize()
-                    val sample = if (view != null && surface != null) view.readMobile(server, reader, handler, surface, BuildConfig.VANILLA_CLIENT) else null
+                    val sample = if (view != null && surface != null) {
+                        view.readMobile(server, reader, handler, surface, BuildConfig.VANILLA_CLIENT) { context = null }
+                    } else null
                     val now = SystemClock.uptimeMillis()
                     diagnostics?.observe(VanillaTouchDiagnostics.Sample(surface, server.screenInfo.width.toInt(),
                         server.screenInfo.height.toInt(), reader.projection, reader.pixelCopyResult,
@@ -279,6 +469,7 @@ internal fun projectHudCapture(
 
 private suspend fun SurfaceView.readMobile(
     server: XServer, reader: MobileReader, handler: Handler, size: VanillaTouchDiagnostics.SurfaceSize, vanilla: Boolean,
+    onCalibrating: () -> Unit,
 ): MobileContext? {
     val useFrame = vanilla && size.frameW > 0 && size.frameH > 0
     val w = if (useFrame) size.frameW else size.viewW
@@ -313,7 +504,13 @@ private suspend fun SurfaceView.readMobile(
         return null
     }
     val key = MobileHudCaptureKey(this, surface, size, sw, sh, projection)
-    val decoded = withContext(Dispatchers.Default) { reader.read(vanilla, sw, sh, projection, key) }
+    var decoded = withContext(Dispatchers.Default) { reader.read(vanilla, sw, sh, projection, key) }
+    if (decoded == null && vanilla) {
+        // Keep the frame loop suspended and the overlay absent while this capture is calibrated.
+        // The worker is awaited before any further PixelCopy can reuse the reader's pixels.
+        onCalibrating()
+        decoded = withContext(Dispatchers.Default) { reader.calibrate() }
+    }
     val currentSize = captureSize()
     val currentProjection = hudProjection(server.screenInfo.width.toInt(), server.screenInfo.height.toInt(),
         if (vanilla && currentSize.frameW > 0 && currentSize.frameH > 0) currentSize.frameW else currentSize.viewW,

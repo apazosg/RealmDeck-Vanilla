@@ -4,6 +4,7 @@ import app.realmdeck.core.xserver.MobileHudDecodeFailure
 import app.realmdeck.core.xserver.MobileHudDecoder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.roundToInt
 
@@ -52,6 +53,57 @@ class MobileHudDecoderTest {
         assertNull(staleFrame.decoded)
     }
 
+    @Test fun genericFallbackFindsIndependentPitchesAndLivePanelFlags() {
+        val projection = checkNotNull(projectHudCapture(2004, 1034, 2208, 1138))
+        for ((index, grid) in listOf(
+            MobileHudGrid(23.35f, 38f, 3.59f, 3.59f),
+            MobileHudGrid(23.65f, 37.7f, 3.16f, 3.54f),
+            MobileHudGrid(23.4f, 37.95f, 4f, 4f),
+            MobileHudGrid(105.75f, 1.8f, 4.007f, 4.007f),
+            MobileHudGrid(130.8f, 307.75f, 2f, 6.5f),
+            MobileHudGrid(3.15f, 354.8f, 6.5f, 2f),
+        ).withIndex()) {
+            val (x, y, pitchX, pitchY) = grid
+            val cells = vanillaCells(profile = 4, withControls = true)
+            setControl(cells, 5, 91, 173, 54)
+            setControl(cells, 7, 27, 202, 68)
+            setControl(cells, 9, 143, 82, 36)
+            for (col in 0..12) cells[0][col] = col in listOf(0, 1, 4, 6, 7, 8, 12)
+            val panelsOpen = index % 2 == 1
+            cells[0][9] = panelsOpen
+            cells[0][10] = panelsOpen
+            cells[4][12] = (0..63).count { cells[it / 13][it % 13] } % 2 == 1
+            val pixels = filledFixture(cells, 156, 376, x, y, pitchX, pitchY)
+            val started = System.nanoTime()
+            val result = decodeMobileHudPixels(pixels, 156, 376, true, 2004, 1034, projection)
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000
+            assertEquals("pitch $pitchX x $pitchY", MobileHudDecodeFailure.none, result.failure)
+            val hud = checkNotNull(result.decoded)
+            assertEquals(4, hud.profile)
+            assertEquals(panelsOpen, hud.panel)
+            assertEquals(panelsOpen, hud.bags)
+            assertEquals(27f / 255, hud.stickX, 0f)
+            assertEquals(202f / 255, hud.stickY, 0f)
+            assertEquals(68f / 255, hud.stickSize, 0f)
+            assertEquals(91f / 255, hud.jumpX, 0f)
+            assertEquals(173f / 255, hud.jumpY, 0f)
+            assertEquals(54f / 255, hud.jumpSize, 0f)
+            val settings = checkNotNull(hud.settingsBounds)
+            assertEquals(143f / 255, (settings.left + settings.right) / 2, 0.001f)
+            assertEquals(82f / 255, (settings.top + settings.bottom) / 2, 0.001f)
+            assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 50)
+            val cached = decodeMobileHudPixels(pixels, 156, 376, true, 2004, 1034, projection, result.grid)
+            assertEquals(hud, cached.decoded)
+            val stale = decodeMobileHudPixels(IntArray(156 * 376), 156, 376, true, 2004, 1034, projection, result.grid)
+            assertNull(stale.decoded)
+            if (index == 0) {
+                cells[4][12] = !cells[4][12]
+                val badParity = filledFixture(cells, 156, 376, x, y, pitchX, pitchY)
+                assertNull(decodeMobileHudPixels(badParity, 156, 376, true, 2004, 1034, projection).decoded)
+            }
+        }
+    }
+
     @Test fun decodesShiftedGridsAtReaderSearchScales() {
         val cells = vanillaCells(profile = 4, withControls = true)
         for (step in listOf(2f, 3.5f, 4f, 5.5f, 6f)) {
@@ -93,6 +145,12 @@ class MobileHudDecoderTest {
             for (bit in listOf(7, 14, 21, 24)) cells[row + bit / 13][bit % 13] = true
         }
         return cells
+    }
+
+    private fun setControl(cells: Array<BooleanArray>, row: Int, x: Int, y: Int, size: Int) {
+        var value = x or (y shl 8) or (size shl 16) or (1 shl 24)
+        if (value.countOneBits() % 2 != 0) value = value or (1 shl 25)
+        for (bit in 0..25) cells[row + bit / 13][bit % 13] = value and (1 shl bit) != 0
     }
 
     private fun projectedFixture(projection: HudCaptureRegion, squeeze: Float): IntArray {
