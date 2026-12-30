@@ -17,11 +17,14 @@ internal data class WowGraphicsProfile(
         const val PANVK_BETA_DRIVER = "PanVK-Mali-beta17"
         const val PANVK_JIMVULKAN_DRIVER = "PanVK-Mali-JimVulkan-1.6.0"
         const val SYSTEM_VULKAN_DRIVER = "System"
+        const val ADRENO_TEST_DRIVER = "Turnip-WoW-scheduler-test"
+        const val ADRENO_8XX_DRIVER = "Turnip-V32-RP6sched"
+        const val GPU_DRIVER_PREFERENCE = "gpu_driver"
         const val MALI_GRAPHICS_OPTIONS = "resourceType=ahb,bcnEmulationType=software,bcnEmulation=none,bcnEmulationCache=0"
         const val MALI_DXVK_OPTIONS = "async=0,asyncCache=0"
         const val MALI_COMPILER_OVERRIDE = "d3dcompiler_47=b"
-        private const val ADRENO_DEFAULT = "Turnip-WoW-scheduler-test"
-        private const val ADRENO_8XX = "Turnip-V32-RP6sched"
+        private const val ADRENO_DEFAULT = ADRENO_TEST_DRIVER
+        private const val ADRENO_8XX = ADRENO_8XX_DRIVER
 
         val PANVK_VERSIONS = listOf(
             PanvkVersion(PANVK_DRIVER, "Zenith 26.3.1", "panvk-mali.zip", "26.3.0-devel", "2026-10-31"),
@@ -29,13 +32,78 @@ internal data class WowGraphicsProfile(
             PanvkVersion(PANVK_JIMVULKAN_DRIVER, "JimVulkan 1.6.0 (r10)", "panvk-mali-jimvulkan-1.6.0.zip", "27.0.0-devel", "2026-11-04"),
         )
 
-        val MALI_DRIVER_OPTIONS = PANVK_VERSIONS.sortedByDescending { it.releaseDate }.map { MaliDriverOption(it.driver, it.label, it) } +
-            MaliDriverOption(SYSTEM_VULKAN_DRIVER, "System Vulkan", null)
+        val MALI_DRIVER_OPTIONS = PANVK_VERSIONS.sortedByDescending { it.releaseDate }.map { GpuDriverOption(it.driver, it.label, it) } +
+            GpuDriverOption(SYSTEM_VULKAN_DRIVER, "System Vulkan", null)
+        val ADRENO_DRIVER_OPTIONS = listOf(
+            GpuDriverOption(SYSTEM_VULKAN_DRIVER, "System Vulkan", null),
+            GpuDriverOption(ADRENO_TEST_DRIVER, "Turnip · WoW scheduler (test)", null),
+            GpuDriverOption(ADRENO_8XX_DRIVER, "Turnip · V32 RP6sched", null),
+        )
 
         fun panvkVersion(driver: String): PanvkVersion {
             val currentDriver = if (driver == "PanVK-Mali-JimVulkan-1.5.0") PANVK_JIMVULKAN_DRIVER else driver
             return PANVK_VERSIONS.firstOrNull { it.driver == currentDriver } ?: PANVK_VERSIONS.first()
         }
+
+        fun isAdreno(renderer: String): Boolean = renderer.contains("Adreno", ignoreCase = true)
+
+        private val adrenoModelPattern = Regex("\\bAdreno(?:\\s*\\(TM\\))?\\s*(\\d+)\\b", RegexOption.IGNORE_CASE)
+        private val incompatibleAdrenoModels = setOf(710, 720, 722, 732)
+
+        private fun adrenoModel(renderer: String): Int? =
+            adrenoModelPattern.find(renderer)?.groupValues?.get(1)?.toIntOrNull()
+
+        fun hasAdrenoSchedulerWarning(renderer: String): Boolean = adrenoModel(renderer) in incompatibleAdrenoModels
+
+        fun recommendedDriver(model: String, renderer: String): String {
+            if (model.startsWith("Pixel", ignoreCase = true) || renderer.contains("PowerVR", ignoreCase = true)) return SYSTEM_VULKAN_DRIVER
+            if (isAdreno(renderer)) {
+                val number = adrenoModel(renderer)
+                return when {
+                    number != null && (number in incompatibleAdrenoModels || number in 850..899) -> SYSTEM_VULKAN_DRIVER
+                    number != null && number in 800..899 -> ADRENO_8XX_DRIVER
+                    else -> ADRENO_TEST_DRIVER
+                }
+            }
+            return PANVK_DRIVER
+        }
+
+        fun recommendedDriver(context: Context): String = recommendedDriver(Build.MODEL, GPUInformation.getRenderer(context))
+
+        fun savedGpuDriver(context: Context, preferenceName: String = "vanilla"): String {
+            val prefs = context.getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
+            val renderer = GPUInformation.getRenderer(context)
+            val adreno = isAdreno(renderer)
+            return resolveSavedDriver(
+                prefs.getString(GPU_DRIVER_PREFERENCE, null),
+                if (adreno) null else prefs.getString("panvk_driver", null),
+                recommendedDriver(Build.MODEL, renderer),
+                adreno,
+            )
+        }
+
+        fun normalizedGpuDriverSelection(saved: String?, legacy: String?, adreno: Boolean): String? {
+            val stored = saved ?: legacy?.takeUnless { adreno } ?: return null
+            val normalized = if (!adreno && stored == "PanVK-Mali-JimVulkan-1.5.0") PANVK_JIMVULKAN_DRIVER else stored
+            val options = if (adreno) ADRENO_DRIVER_OPTIONS else MALI_DRIVER_OPTIONS
+            return options.firstOrNull { it.driver == normalized }?.driver
+        }
+
+        fun resolveSavedDriver(saved: String?, legacy: String?, recommended: String, adreno: Boolean): String {
+            return normalizedGpuDriverSelection(saved, legacy, adreno) ?: recommended
+        }
+
+        fun saveGpuDriver(context: Context, driver: String?, preferenceName: String = "vanilla") {
+            context.getSharedPreferences(preferenceName, Context.MODE_PRIVATE).edit().apply {
+                if (driver == null || driver == "auto") remove(GPU_DRIVER_PREFERENCE).remove("panvk_driver")
+                else putString(GPU_DRIVER_PREFERENCE, driver).remove("panvk_driver")
+            }.apply()
+        }
+
+        fun gpuDriverOptions(adreno: Boolean): List<GpuDriverOption> =
+            (if (adreno) ADRENO_DRIVER_OPTIONS else MALI_DRIVER_OPTIONS).let { options ->
+                listOf(GpuDriverOption("auto", "Automatic", null, automatic = true)) + options
+            }
 
         fun savedMaliDriver(context: android.content.Context, preferenceName: String, defaultDriver: String): MaliDriverOption {
             val savedDriver = context.getSharedPreferences(preferenceName, android.content.Context.MODE_PRIVATE)
@@ -60,7 +128,7 @@ internal data class WowGraphicsProfile(
         }
 
         fun isAdrenoRenderer(renderer: String): Boolean =
-            renderer.contains("Adreno", ignoreCase = true)
+            isAdreno(renderer)
 
         fun isAdrenoDevice(context: Context): Boolean =
             isAdrenoRenderer(GPUInformation.getRenderer(context))
@@ -80,6 +148,8 @@ internal data class WowGraphicsProfile(
     }
 }
 
-internal data class MaliDriverOption(val driver: String, val label: String, val panvkVersion: PanvkVersion?)
+internal data class GpuDriverOption(val driver: String, val label: String, val panvkVersion: PanvkVersion?, val automatic: Boolean = false)
+
+internal typealias MaliDriverOption = GpuDriverOption
 
 internal data class PanvkVersion(val driver: String, val label: String, val asset: String, val mesaVersion: String, val releaseDate: String)

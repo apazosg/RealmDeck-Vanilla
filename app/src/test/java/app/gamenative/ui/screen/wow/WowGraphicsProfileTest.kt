@@ -4,7 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import androidx.test.core.app.ApplicationProvider
+import org.robolectric.RobolectricTestRunner
+import org.junit.runner.RunWith
+import android.content.Context
 
+@RunWith(RobolectricTestRunner::class)
 class WowGraphicsProfileTest {
     @Test
     fun maliDetectionIsCaseInsensitiveAndTakesPriorityOverAdrenoHardware() {
@@ -49,5 +54,47 @@ class WowGraphicsProfileTest {
         assertTrue(WowGraphicsProfile.isAdrenoRenderer("adreno 830"))
         assertFalse(WowGraphicsProfile.isAdrenoRenderer("Mali-G710"))
         assertFalse(WowGraphicsProfile.isAdrenoRenderer("PowerVR DXT-48-1536"))
+    }
+
+    @Test
+    fun recommendsDriverByModelAndRenderer() {
+        val recommend: (String, String) -> String = { model, renderer -> WowGraphicsProfile.recommendedDriver(model, renderer) }
+        assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, recommend("Pixel 10a", "Adreno 740"))
+        assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, recommend("Other", "PowerVR DXT"))
+        listOf(710, 720, 722, 732, 850, 899).forEach { number ->
+            assertEquals("Adreno $number", WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, recommend("Other", "Adreno $number"))
+        }
+        listOf(830, 840).forEach { number ->
+            assertEquals("Adreno $number", WowGraphicsProfile.ADRENO_8XX_DRIVER, recommend("Other", "Adreno $number"))
+        }
+        listOf(740, 750).forEach { number ->
+            assertEquals("Adreno $number", WowGraphicsProfile.ADRENO_TEST_DRIVER, recommend("Other", "Adreno $number"))
+        }
+        assertEquals(WowGraphicsProfile.PANVK_DRIVER, recommend("Other", "Mali-G610"))
+    }
+
+    @Test
+    fun savedDriverResolutionSupportsAutoLegacyAndInvalidValues() {
+        assertEquals("PanVK-Mali-26.3.1", WowGraphicsProfile.resolveSavedDriver(null, null, "PanVK-Mali-26.3.1", false))
+        assertEquals("PanVK-Mali-JimVulkan-1.6.0", WowGraphicsProfile.resolveSavedDriver(null, "PanVK-Mali-JimVulkan-1.5.0", "PanVK-Mali-26.3.1", false))
+        assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, WowGraphicsProfile.resolveSavedDriver(null, "System", WowGraphicsProfile.PANVK_DRIVER, false))
+        assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver(null, "unknown", WowGraphicsProfile.PANVK_DRIVER, false))
+        assertEquals(null, WowGraphicsProfile.normalizedGpuDriverSelection(null, "unknown", false))
+        assertEquals(WowGraphicsProfile.PANVK_JIMVULKAN_DRIVER, WowGraphicsProfile.normalizedGpuDriverSelection(null, "PanVK-Mali-JimVulkan-1.5.0", false))
+        assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.normalizedGpuDriverSelection(null, WowGraphicsProfile.PANVK_DRIVER, false))
+        assertEquals(WowGraphicsProfile.ADRENO_TEST_DRIVER, WowGraphicsProfile.resolveSavedDriver("auto", null, WowGraphicsProfile.ADRENO_TEST_DRIVER, true))
+        assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver("bogus", null, WowGraphicsProfile.PANVK_DRIVER, false))
+        assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver(null, WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.PANVK_DRIVER, true))
+        assertEquals(null, WowGraphicsProfile.normalizedGpuDriverSelection(null, "System", true))
+    }
+
+    @Test
+    fun selectingAutomaticClearsCurrentAndLegacyPreferences() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("vanilla", Context.MODE_PRIVATE)
+        prefs.edit().putString("gpu_driver", "System").putString("panvk_driver", "PanVK-Mali-26.3.1").commit()
+        WowGraphicsProfile.saveGpuDriver(context, null)
+        assertFalse(prefs.contains("gpu_driver"))
+        assertFalse(prefs.contains("panvk_driver"))
     }
 }

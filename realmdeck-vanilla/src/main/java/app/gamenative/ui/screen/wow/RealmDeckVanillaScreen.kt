@@ -142,18 +142,16 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
     }
     var chat by remember { mutableStateOf(settings.getBoolean("chat_enabled", true)) }
     var overlay by remember { mutableStateOf(settings.getString("overlay_access", "gesture")) }
-    var adrenoDevice by remember { mutableStateOf(false) }
-    var adrenoProfile by remember { mutableStateOf<WowGraphicsProfile?>(null) }
-    LaunchedEffect(Unit) {
-        val detected = withContext(Dispatchers.IO) {
-            if (WowGraphicsProfile.isAdrenoDevice(context)) WowGraphicsProfile.detect(context) else null
-        }
-        adrenoDevice = detected != null
-        adrenoProfile = detected
-    }
-    var maliDriver by remember {
-        val defaultDriver = if (isVanillaPixel10a) WowGraphicsProfile.SYSTEM_VULKAN_DRIVER else WowGraphicsProfile.PANVK_DRIVER
-        mutableStateOf(WowGraphicsProfile.savedMaliDriver(context, "vanilla", defaultDriver))
+    val adrenoDevice = remember { WowGraphicsProfile.isAdrenoDevice(context) }
+    val recommendedDriver = remember { WowGraphicsProfile.recommendedDriver(context) }
+    val gpuDriverOptions = remember(adrenoDevice) { WowGraphicsProfile.gpuDriverOptions(adrenoDevice) }
+    var gpuDriver by remember {
+        val saved = WowGraphicsProfile.normalizedGpuDriverSelection(
+            settings.getString(WowGraphicsProfile.GPU_DRIVER_PREFERENCE, null),
+            if (adrenoDevice) null else settings.getString("panvk_driver", null),
+            adrenoDevice,
+        )
+        mutableStateOf(gpuDriverOptions.firstOrNull { it.driver == saved } ?: gpuDriverOptions.first())
     }
     var resolution by remember {
         val saved = context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE).getString("resolution", null)
@@ -187,7 +185,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                 val screenSize = if (resolution.fitWindow) fitScreenSizeToWindow(context, resolution.size) else resolution.size
                 if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.breadcrumb("display_configuration_ready")
                 val id = withContext(Dispatchers.IO) {
-                    prepareVanillaLaunch(context, selectedPath, maliDriver.driver, screenSize, renderScalePercent) {
+                    prepareVanillaLaunch(context, selectedPath, if (gpuDriver.automatic) WowGraphicsProfile.savedGpuDriver(context) else gpuDriver.driver, screenSize, renderScalePercent) {
                         status = it
                         if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.breadcrumb("component_preparation", "in_progress")
                     }
@@ -418,15 +416,10 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                 }
                 val baseSize = if (resolution.fitWindow) fitScreenSizeToWindow(context, resolution.size) else resolution.size
                 Text("Effective: ${scaledRenderResolution(baseSize, renderScalePercent)} · also scales the UI", color = Color.White, fontSize = 11.sp)
-                if (adrenoDevice) {
-                    Text("Adreno / ${adrenoProfile?.driver.orEmpty()}", color = gold)
-                } else {
-                    Text("Mali / ${maliDriver.label}", color = gold)
-                    WowMaliDriverControl(maliDriver, !launching) {
-                        maliDriver = it
-                        context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE)
-                            .edit().putString("panvk_driver", it.driver).apply()
-                    }
+                val family = if (adrenoDevice) "Adreno" else "Mali"
+                WowGpuDriverControl(family, gpuDriverOptions, gpuDriver, recommendedDriver, !launching) {
+                    gpuDriver = it
+                    WowGraphicsProfile.saveGpuDriver(context, it.driver.takeUnless { _ -> it.automatic })
                 }
                 WowResolutionControl(resolution, !launching) {
                     resolution = it

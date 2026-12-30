@@ -50,9 +50,14 @@
     <string name="cf_launcher_downgrade_restored">Versión %1$s restaurada.</string>
     <string name="cf_launcher_downgrade_already_supported">La versión instalada %1$s ya es compatible.</string>
     <string name="cf_launcher_panvk_version">Versión de PanVK: %1$s</string>
-    <string name="cf_launcher_mali_driver">Controlador Mali: %1$s</string>
+    <string name="cf_launcher_gpu_driver">%1$s / %2$s</string>
+    <string name="cf_launcher_gpu_automatic">Automático (%1$s)</string>
+    <string name="cf_launcher_gpu_recommended">%1$s (recomendado)</string>
+    <string name="cf_launcher_adreno_compat_warning">Incompatible con Adreno 710, 720, 722 y 732</string>
     <string name="cf_launcher_system_vulkan">Vulkan del sistema</string>
     <string name="cf_launcher_panvk_details">%1$s · %2$s\nMesa %3$s</string>
+    <string name="cf_launcher_gpu_order">Automático sigue la recomendación para este dispositivo.</string>
+    <string name="cf_launcher_mali_driver">Controlador Mali: %1$s</string>
     <string name="cf_launcher_panvk_order">Publicación más reciente primero; más reciente no implica mayor compatibilidad.</string>
     <string name="cf_launcher_app_check_updates">Buscar actualizaciones de la app</string><string name="cf_launcher_app_checking">Buscando actualizaciones de la app…</string><string name="cf_launcher_app_check_error">No se pudieron consultar las actualizaciones</string><string name="cf_launcher_app_update_found">Actualización de la app disponible</string><string name="cf_launcher_app_up_to_date">La app está actualizada</string><string name="cf_launcher_app_update_whats_new">Novedades</string>
     <string name="cf_launcher_overlay_access">Acceso al overlay: %1$s</string><string name="cf_launcher_overlay_gesture">Gesto</string><string name="cf_launcher_overlay_button">Botón</string>

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,6 +76,73 @@ internal fun WowCameraSensitivityControl(
 }
 
 @Composable
+internal fun WowGpuDriverControl(
+    family: String,
+    options: List<GpuDriverOption>,
+    selected: GpuDriverOption,
+    recommended: String,
+    enabled: Boolean,
+    onSelect: (GpuDriverOption) -> Unit,
+) {
+    val context = LocalContext.current
+    val renderer = remember { com.winlator.core.GPUInformation.getRenderer(context) }
+    val incompatibleAdreno = WowGraphicsProfile.hasAdrenoSchedulerWarning(renderer)
+    val recommendedLabel = options.firstOrNull { it.driver == recommended }?.let {
+        if (it.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER) context.getString(R.string.cf_launcher_system_vulkan) else it.label
+    } ?: recommended
+    val selectedLabel = if (selected.automatic) {
+        context.getString(R.string.cf_launcher_gpu_automatic, recommendedLabel)
+    } else if (selected.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER) {
+        context.getString(R.string.cf_launcher_system_vulkan)
+    } else selected.label
+    var expanded by remember { mutableStateOf(false) }
+    Column {
+        Box(Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = { expanded = true },
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(5.dp),
+            ) {
+                Icon(Icons.Default.Settings, contentDescription = null, tint = Color(0xFFC69A48), modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.cf_launcher_gpu_driver, family, selectedLabel), Modifier.weight(1f), color = Color(0xFFC69A48), fontSize = 12.sp)
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFFC69A48), modifier = Modifier.size(18.dp))
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { option ->
+                    val optionLabel = when {
+                        option.automatic -> context.getString(R.string.cf_launcher_gpu_automatic, recommendedLabel)
+                        option.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER -> context.getString(R.string.cf_launcher_system_vulkan)
+                        else -> option.label
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(if (!option.automatic && option.driver == recommended) {
+                                    stringResource(R.string.cf_launcher_gpu_recommended, optionLabel)
+                                } else optionLabel)
+                                option.panvkVersion?.let { version ->
+                                    Text(stringResource(R.string.cf_launcher_panvk_details, version.label, version.releaseDate, version.mesaVersion), fontSize = 12.sp)
+                                }
+                                if (option.driver == WowGraphicsProfile.ADRENO_TEST_DRIVER && incompatibleAdreno) {
+                                    Text(stringResource(R.string.cf_launcher_adreno_compat_warning), fontSize = 12.sp)
+                                }
+                            }
+                        },
+                        trailingIcon = { if (option == selected) Icon(Icons.Default.Check, contentDescription = null) },
+                        onClick = { expanded = false; onSelect(option) },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(stringResource(R.string.cf_launcher_gpu_order), color = Color(0xFFAAA29A), fontSize = 10.sp, modifier = Modifier.padding(horizontal = 4.dp))
+    }
+}
+
+@Composable
 internal fun WowMaliDriverControl(
     selected: MaliDriverOption,
     enabled: Boolean,
@@ -101,16 +169,11 @@ internal fun WowMaliDriverControl(
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 WowGraphicsProfile.MALI_DRIVER_OPTIONS.forEach { option ->
-                    val optionLabel = option.panvkVersion?.let { version ->
+                    val detail = option.panvkVersion?.let { version ->
                         context.getString(R.string.cf_launcher_panvk_details, version.label, version.releaseDate, version.mesaVersion)
                     } ?: context.getString(R.string.cf_launcher_system_vulkan)
                     DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(option.label)
-                                Text(optionLabel, fontSize = 10.sp, color = Color(0xFFAAA29A))
-                            }
-                        },
+                        text = { Column { Text(option.label); Text(detail, fontSize = 10.sp, color = Color(0xFFAAA29A)) } },
                         trailingIcon = { if (option == selected) Icon(Icons.Default.Check, contentDescription = null) },
                         onClick = { expanded = false; if (option != selected) onSelect(option) },
                     )

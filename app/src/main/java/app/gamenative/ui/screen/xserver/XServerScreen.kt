@@ -5164,17 +5164,16 @@ private suspend fun extractGraphicsDriverFiles(
             adrenotoolsManager.setDriverById(envVars, imageFs, adrenoToolsDriverId)
         }
 
-        var vulkanVersion = graphicsDriverConfig.get("vulkanVersion") ?: "1.0"
-        val vulkanVersionPatch = GPUHelper.vkVersionPatch()
-
-        vulkanVersion = "$vulkanVersion.$vulkanVersionPatch"
-        envVars.put("WRAPPER_VK_VERSION", vulkanVersion)
+        val vulkanVersion = graphicsDriverConfig.get("vulkanVersion")
+        if (!BuildConfig.VANILLA_CLIENT || !vulkanVersion.isNullOrBlank()) {
+            envVars.put("WRAPPER_VK_VERSION", "${vulkanVersion ?: "1.0"}.${GPUHelper.vkVersionPatch()}")
+        }
 
         val blacklistedExtensions: String? = graphicsDriverConfig.get("blacklistedExtensions")
         envVars.put("WRAPPER_EXTENSION_BLACKLIST", blacklistedExtensions)
 
         val gpuName = graphicsDriverConfig.get("gpuName")
-        if (gpuName != "Device") {
+        if (gpuName != "Device" && (!BuildConfig.VANILLA_CLIENT || !gpuName.isNullOrBlank())) {
             envVars.put("WRAPPER_DEVICE_NAME", gpuName)
             envVars.put("WRAPPER_DEVICE_ID", GPUInformation.getDeviceIdFromGPUName(context, gpuName))
             envVars.put("WRAPPER_VENDOR_ID", GPUInformation.getVendorIdFromGPUName(context, gpuName))

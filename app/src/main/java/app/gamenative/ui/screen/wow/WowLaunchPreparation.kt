@@ -187,6 +187,16 @@ internal fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsP
     }
 }
 
+internal fun profileWithDriver(detected: WowGraphicsProfile, adreno: Boolean, chosen: String): WowGraphicsProfile {
+    val family = if (adreno) "Adreno" else "Mali"
+    val tuDebug = if (adreno) when (chosen) {
+        WowGraphicsProfile.ADRENO_TEST_DRIVER -> "noconform"
+        WowGraphicsProfile.ADRENO_8XX_DRIVER -> "noconform,sysmem"
+        else -> ""
+    } else ""
+    return detected.copy(driver = chosen, tuDebug = tuDebug, label = family, edition = "$family / $chosen", mali = !adreno)
+}
+
 internal suspend fun prepareVanillaLaunch(
     context: Context,
     gamePath: String,
@@ -208,7 +218,9 @@ internal suspend fun prepareVanillaLaunch(
     val renderer = com.winlator.core.GPUInformation.getRenderer(context)
     val adreno = WowGraphicsProfile.isAdrenoRenderer(renderer)
     val detected = WowGraphicsProfile.detect(context)
-    val gpu = if (adreno) {
+    val gpu = if (diagnostics) {
+        profileWithDriver(detected, adreno, driver).copy(screenSize = effectiveScreenSize)
+    } else if (adreno) {
         detected.copy(screenSize = effectiveScreenSize)
     } else {
         detected.copy(
@@ -237,41 +249,7 @@ internal suspend fun prepareVanillaLaunch(
     onStatus("Configuring RealmDeck Vanilla container")
     val mesaCache = File(context.cacheDir, "vanilla-mesa/${gpu.driver}").apply { mkdirs() }
     val dxvkCache = File(gameRoot, ".dxvk-cache").apply { mkdirs() }
-    val systemVulkan = gpu.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER
-    val graphicsConfig = if (systemVulkan) {
-        val options = WowGraphicsProfile.MALI_GRAPHICS_OPTIONS
-            .replace("bcnEmulation=none", "bcnEmulation=full")
-            .replace("bcnEmulationCache=0", "bcnEmulationCache=1") + ",transcoder=gpu"
-        graphicsDriverConfig(gpu, options)
-    } else graphicsDriverConfig(gpu)
-    val config = JSONObject().apply {
-        put("id", VANILLA_CONTAINER_ID)
-        put("name", "RealmDeck Vanilla")
-        put("screenSize", effectiveScreenSize)
-        put("envVars", "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=mailbox WINEDLLOVERRIDES=d3d9,winmm=n,b DXVK_HUD=fps" +
-            (if (!gpu.mali && gpu.tuDebug.isNotEmpty()) " TU_DEBUG=${gpu.tuDebug}" else "") +
-            " MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB MESA_SHADER_CACHE_DIR=${mesaCache.path} " +
-            "DXVK_SHADER_CACHE=1 DXVK_SHADER_CACHE_PATH=G:/${dxvkCache.name}")
-        put("graphicsDriver", if (gpu.mali) "wrapper-gamenative" else "Wrapper")
-        put("graphicsDriverVersion", gpu.driver)
-        put("graphicsDriverConfig", "$graphicsConfig,presentMode=mailbox")
-        put("displayRendererMode", if (gpu.mali) "gl" else "vulkan")
-        put("dxwrapper", "dxvk-$DXVK_VERSION-1")
-        put("dxwrapperConfig", dxvkConfig(gpu))
-        put("wineVersion", "$PROTON_VERSION-$PROTON_VERSION_CODE")
-        put("containerVariant", "bionic")
-        put("fexcoreVersion", "2609-0")
-        put("emulator", "wowbox64")
-        put("box64Version", "0.4.2")
-        put("drives", "D:/storage/emulated/0/DownloadE:${File(context.filesDir.parentFile, "storage").path}G:${gameRoot.path}")
-        put("executablePath", "G:\\WoW.exe")
-        put("execArgs", "")
-        put("showFPS", true)
-        put("suspendPolicy", Container.SUSPEND_POLICY_NEVER)
-        put("startupSelection", Container.STARTUP_SELECTION_AGGRESSIVE.toInt())
-        put("wow64Mode", true)
-        put("wincomponents", "direct3d=0,directsound=0,directinput8=0,directinput=0,directmusic=0,directplay=0,opengl=0")
-    }
+    val config = vanillaContainerConfig(gpu, gameRoot, context.filesDir, mesaCache, dxvkCache)
     val manager = ContainerManager(context)
     if (diagnostics) app.gamenative.VanillaLaunchDiagnostics.breadcrumb("container_configuration")
     val existing = manager.getContainerById(VANILLA_CONTAINER_ID)
@@ -288,6 +266,51 @@ internal suspend fun prepareVanillaLaunch(
     )
     if (diagnostics) app.gamenative.VanillaLaunchDiagnostics.breadcrumb("addon_configuration_complete")
     return VANILLA_CONTAINER_ID
+}
+
+internal fun vanillaContainerConfig(
+    gpu: WowGraphicsProfile,
+    gameRoot: File,
+    filesDir: File,
+    mesaCache: File,
+    dxvkCache: File,
+): JSONObject {
+    val systemVulkan = gpu.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER
+    val vanillaClient = app.gamenative.BuildConfig.VANILLA_CLIENT
+    val graphicsConfig = if (systemVulkan && (gpu.mali || !vanillaClient)) {
+        val options = WowGraphicsProfile.MALI_GRAPHICS_OPTIONS
+            .replace("bcnEmulation=none", "bcnEmulation=full")
+            .replace("bcnEmulationCache=0", "bcnEmulationCache=1") + ",transcoder=gpu"
+        graphicsDriverConfig(gpu, options)
+    } else graphicsDriverConfig(gpu)
+    return JSONObject().apply {
+        put("id", VANILLA_CONTAINER_ID)
+        put("name", "RealmDeck Vanilla")
+        put("screenSize", gpu.screenSize)
+        put("envVars", "WRAPPER_MAX_IMAGE_COUNT=0 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact,deck_emu WINEESYNC=0 MESA_VK_WSI_PRESENT_MODE=mailbox WINEDLLOVERRIDES=d3d9,winmm=n,b DXVK_HUD=fps" +
+            (if (!gpu.mali && gpu.tuDebug.isNotEmpty()) " TU_DEBUG=${gpu.tuDebug}" else "") +
+            " MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB MESA_SHADER_CACHE_DIR=${mesaCache.path} " +
+            "DXVK_SHADER_CACHE=1 DXVK_SHADER_CACHE_PATH=G:/${dxvkCache.name}")
+        put("graphicsDriver", if (gpu.mali) "wrapper-gamenative" else "Wrapper")
+        put("graphicsDriverVersion", gpu.driver)
+        put("graphicsDriverConfig", "$graphicsConfig,presentMode=mailbox" + if (vanillaClient && !gpu.mali) ",gpuName=Device" else "")
+        put("displayRendererMode", if (gpu.mali) "gl" else "vulkan")
+        put("dxwrapper", "dxvk-$DXVK_VERSION-1")
+        put("dxwrapperConfig", dxvkConfig(gpu))
+        put("wineVersion", "$PROTON_VERSION-$PROTON_VERSION_CODE")
+        put("containerVariant", "bionic")
+        put("fexcoreVersion", "2609-0")
+        put("emulator", "wowbox64")
+        put("box64Version", "0.4.2")
+        put("drives", "D:/storage/emulated/0/DownloadE:${File(filesDir.parentFile, "storage").path}G:${gameRoot.path}")
+        put("executablePath", "G:\\WoW.exe")
+        put("execArgs", "")
+        put("showFPS", true)
+        put("suspendPolicy", Container.SUSPEND_POLICY_NEVER)
+        put("startupSelection", Container.STARTUP_SELECTION_AGGRESSIVE.toInt())
+        put("wow64Mode", true)
+        put("wincomponents", "direct3d=0,directsound=0,directinput8=0,directinput=0,directmusic=0,directplay=0,opengl=0")
+    }
 }
 
 internal fun installBundledQuestie(context: Context, gameRoot: File) {
