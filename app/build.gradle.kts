@@ -57,7 +57,7 @@ android {
                 .asText.map(String::trim).getOrElse("")
         }
 
-        versionCode = 251
+        versionCode = 252
         versionName = "0.4.0"
 
         buildConfigField("boolean", "GOLD", "false")
