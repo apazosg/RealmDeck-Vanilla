@@ -256,8 +256,9 @@ private fun calibrateVanillaHud(
             return error
         }
         data class CoarseCandidate(val score: Float, val grid: MobileHudGrid)
-        // Keep one seed per marker band so a single invalid band cannot hide the others.
-        val coarseCandidates = linkedMapOf<Int, CoarseCandidate>()
+        // Keep one seed per marker band and horizontal anchor. The first marker edge
+        // stays fixed as the origin and pitch vary around the same HUD.
+        val coarseCandidates = linkedMapOf<Pair<Int, Float>, CoarseCandidate>()
         for (rowY in 0 until height) {
             val transitions = ArrayList<Pair<Float, Boolean>>()
             var previousX = -1
@@ -274,6 +275,7 @@ private fun calibrateVanillaHud(
             for (first in transitions.indices) {
                 val (firstX, firstPolarity) = transitions[first]
                 if (!firstPolarity) continue
+                val anchor = rowY to firstX // Only the first row of each marker band is scored.
                 for (second in first + 1 until transitions.size) {
                     val (secondX, secondPolarity) = transitions[second]
                     if (secondX - firstX > 15f) break
@@ -314,11 +316,11 @@ private fun calibrateVanillaHud(
                                     val markerX = (candidateX + 6 * pitchX).roundToInt()
                                     val markerY = (bandCenterY + 4 * pitchY).roundToInt()
                                     if (whiteArea(markerX - 1, markerY - 1, markerX + 2, markerY + 2) == 0) continue
-                                    val previous = coarseCandidates[bandTop]
+                                    val previous = coarseCandidates[anchor]
                                     val limit = previous?.score ?: Float.POSITIVE_INFINITY
                                     val score = rasterError(candidateX, bandCenterY, pitchX, pitchY, limit)
                                     if (score < limit) {
-                                        coarseCandidates[bandTop] = CoarseCandidate(score, MobileHudGrid(candidateX, bandCenterY, pitchX, pitchY))
+                                        coarseCandidates[anchor] = CoarseCandidate(score, MobileHudGrid(candidateX, bandCenterY, pitchX, pitchY))
                                     }
                                 }
                             }

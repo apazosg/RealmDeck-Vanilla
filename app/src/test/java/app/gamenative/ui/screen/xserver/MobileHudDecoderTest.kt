@@ -54,6 +54,15 @@ class MobileHudDecoderTest {
     }
 
     @Test fun calibrationContinuesPastBetterScoringBandWithoutControls() {
+        assertCalibrationSkipsInvalidCandidate(23.65f, 190.7f)
+    }
+
+    @Test fun calibrationTriesOtherHorizontalOriginsInTheSameBand() {
+        // Both marker bands start on row 34, but at different horizontal origins.
+        assertCalibrationSkipsInvalidCandidate(99.65f, 35.7f)
+    }
+
+    private fun assertCalibrationSkipsInvalidCandidate(validX: Float, validY: Float) {
         val projection = checkNotNull(projectHudCapture(2004, 1034, 2208, 1138))
         fun markedCells(withControls: Boolean) = vanillaCells(profile = 4, withControls = withControls).also { cells ->
             cells[0][8] = true
@@ -65,9 +74,9 @@ class MobileHudDecoderTest {
 
         val cells = markedCells(true)
         setControl(cells, 7, 27, 202, 68)
-        val valid = filledFixture(cells, 156, 376, 23.65f, 190.7f, 3.16f, 3.54f)
+        val valid = filledFixture(cells, 156, 376, validX, validY, 3.16f, 3.54f)
         // A stray bright pixel at the corner of a dark cell lowers the valid band's raster score.
-        valid[189 * 156 + 29] = WHITE
+        valid[(validY.toInt() + 6) * 156 + validX.toInt() + 37] = WHITE
         val expected = checkNotNull(decodeMobileHudPixels(valid, 156, 376, true, 2004, 1034, projection).decoded)
         val combined = IntArray(valid.size) { i -> if (invalid[i] != BLACK) invalid[i] else valid[i] }
         val started = System.nanoTime()
@@ -76,7 +85,9 @@ class MobileHudDecoderTest {
         assertEquals(MobileHudDecodeFailure.none, result.failure)
         assertEquals(expected, result.decoded)
         assertEquals(27f / 255, checkNotNull(result.decoded).stickX, 0f)
-        assertEquals(190f, checkNotNull(result.grid).y, 1f)
+        val grid = checkNotNull(result.grid)
+        assertEquals(validX, grid.x, 1f)
+        assertEquals(validY, grid.y, 1f)
         assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 50)
     }
 
