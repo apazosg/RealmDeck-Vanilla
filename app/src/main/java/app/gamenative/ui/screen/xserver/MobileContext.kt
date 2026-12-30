@@ -255,11 +255,9 @@ private fun calibrateVanillaHud(
             }
             return error
         }
-        var bestScore = Float.POSITIVE_INFINITY
-        var bestX = 0f
-        var bestY = 0f
-        var bestPitchX = 0f
-        var bestPitchY = 0f
+        data class CoarseCandidate(val score: Float, val grid: MobileHudGrid)
+        // Keep one seed per marker band so a single invalid band cannot hide the others.
+        val coarseCandidates = linkedMapOf<Int, CoarseCandidate>()
         for (rowY in 0 until height) {
             val transitions = ArrayList<Pair<Float, Boolean>>()
             var previousX = -1
@@ -316,13 +314,11 @@ private fun calibrateVanillaHud(
                                     val markerX = (candidateX + 6 * pitchX).roundToInt()
                                     val markerY = (bandCenterY + 4 * pitchY).roundToInt()
                                     if (whiteArea(markerX - 1, markerY - 1, markerX + 2, markerY + 2) == 0) continue
-                                    val score = rasterError(candidateX, bandCenterY, pitchX, pitchY, bestScore)
-                                    if (score < bestScore) {
-                                        bestScore = score
-                                        bestX = candidateX
-                                        bestY = bandCenterY
-                                        bestPitchX = pitchX
-                                        bestPitchY = pitchY
+                                    val previous = coarseCandidates[bandTop]
+                                    val limit = previous?.score ?: Float.POSITIVE_INFINITY
+                                    val score = rasterError(candidateX, bandCenterY, pitchX, pitchY, limit)
+                                    if (score < limit) {
+                                        coarseCandidates[bandTop] = CoarseCandidate(score, MobileHudGrid(candidateX, bandCenterY, pitchX, pitchY))
                                     }
                                 }
                             }
@@ -331,12 +327,11 @@ private fun calibrateVanillaHud(
                 }
             }
         }
-        if (bestScore.isFinite()) {
+        var bestFailure = failure
+        for ((_, seed) in coarseCandidates.values.sortedBy { it.score }) {
+            val (bestX, bestY, bestPitchX, bestPitchY) = seed
+            var bestValid: MobileHudPixelResult? = null
             var refinedScore = Float.POSITIVE_INFINITY
-            var refinedX = bestX
-            var refinedY = bestY
-            var refinedPitchX = bestPitchX
-            var refinedPitchY = bestPitchY
             for (ix in -5..5) {
                 val pitchX = bestPitchX + ix * 0.01f
                 if (pitchX !in 2f..6.5f) continue
@@ -350,44 +345,53 @@ private fun calibrateVanillaHud(
                         val cy0 = bestY + dy
                         if (cx0.roundToInt() < 0 || cy0.roundToInt() < 0 ||
                             (cx0 + 12 * pitchX).roundToInt() >= width || (cy0 + 10 * pitchY).roundToInt() >= height) continue
+                        fun index(col: Int, row: Int): Int =
+                            (cy0 + row * pitchY).roundToInt() * width + (cx0 + col * pitchX).roundToInt()
+                        if (!on[index(6, 4)]) continue // Fixed bit 58.
+                        var bits = 0L
+                        var headerValid = true
+                        for (i in 0..64) {
+                            val pixel = index(i % 13, i / 13)
+                            val bit = on[pixel]
+                            if (invalid[pixel] || (i < 13 && i != 9 && i != 10 && bit != marker[i]) ||
+                                (i == 64 && bit != (bits.countOneBits() % 2 == 1))) {
+                                headerValid = false
+                                break
+                            }
+                            if (i < 64 && bit) bits = bits or (1L shl i)
+                        }
+                        if (!headerValid) continue
+                        val profile = (bits ushr 56 and 63L).toInt()
+                        if (profile != 4) {
+                            if (profile !in 1..2) bestFailure = maxOf(bestFailure, MobileHudDecodeFailure.profile)
+                            continue
+                        }
+                        // Presence bits of jump, stick and settings (bit 24 in each control).
+                        if (!on[index(11, 6)] || !on[index(11, 8)] || !on[index(11, 10)]) {
+                            bestFailure = maxOf(bestFailure, MobileHudDecodeFailure.missingControl)
+                            continue
+                        }
+                        // Only valid grids tighten the score cutoff. A lower-error grid with
+                        // bad controls must not prune a higher-error but decodable grid.
                         val score = rasterError(cx0, cy0, pitchX, pitchY, refinedScore)
-                        if (score < refinedScore) {
+                        if (score >= refinedScore) continue
+                        val result = MobileHudDecoder.decodeDetailed { col, row ->
+                            val x = (cx0 + col * pitchX).roundToInt()
+                            val y = (cy0 + row * pitchY).roundToInt()
+                            if (x in 0 until width && y in 0 until height) pixels[y * width + x] else 0
+                        }
+                        if (result.decoded != null) {
                             refinedScore = score
-                            refinedX = cx0
-                            refinedY = cy0
-                            refinedPitchX = pitchX
-                            refinedPitchY = pitchY
+                            bestValid = MobileHudPixelResult(result.decoded, result.failure, MobileHudGrid(cx0, cy0, pitchX, pitchY))
+                        } else {
+                            bestFailure = maxOf(bestFailure, result.failure)
                         }
                     }
                 }
             }
-            var bits = 0L
-            var signatureValid = true
-            for (i in 0..64) {
-                val x = (refinedX + (i % 13) * refinedPitchX).roundToInt()
-                val y = (refinedY + (i / 13) * refinedPitchY).roundToInt()
-                if (x !in 0 until width || y !in 0 until height) { signatureValid = false; break }
-                val index = y * width + x
-                if (invalid[index]) { signatureValid = false; break }
-                val bit = on[index]
-                if (i < 64 && bit) bits = bits or (1L shl i)
-                if (i == 58 && !bit || i == 64 && bit != (bits.countOneBits() % 2 == 1)) {
-                    signatureValid = false
-                    break
-                }
-            }
-            if (signatureValid) {
-                val result = MobileHudDecoder.decodeDetailed { col, row ->
-                    val x = (refinedX + col * refinedPitchX).roundToInt()
-                    val y = (refinedY + row * refinedPitchY).roundToInt()
-                    if (x in 0 until width && y in 0 until height) pixels[y * width + x] else 0
-                }
-                if (result.decoded?.profile == 4) return MobileHudPixelResult(result.decoded, result.failure,
-                    MobileHudGrid(refinedX, refinedY, refinedPitchX, refinedPitchY))
-                if (result.failure.ordinal > failure.ordinal) return MobileHudPixelResult(null, result.failure, null)
-            }
+            bestValid?.let { return it }
         }
-    return MobileHudPixelResult(null, failure, null)
+    return MobileHudPixelResult(null, bestFailure, null)
 }
 
 @Composable

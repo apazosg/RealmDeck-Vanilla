@@ -53,6 +53,33 @@ class MobileHudDecoderTest {
         assertNull(staleFrame.decoded)
     }
 
+    @Test fun calibrationContinuesPastBetterScoringBandWithoutControls() {
+        val projection = checkNotNull(projectHudCapture(2004, 1034, 2208, 1138))
+        fun markedCells(withControls: Boolean) = vanillaCells(profile = 4, withControls = withControls).also { cells ->
+            cells[0][8] = true
+            cells[0][12] = true
+        }
+        val invalid = filledFixture(markedCells(false), 156, 376, 24f, 36f, 4f, 4f)
+        assertEquals(MobileHudDecodeFailure.missingControl,
+            decodeMobileHudPixels(invalid, 156, 376, true, 2004, 1034, projection).failure)
+
+        val cells = markedCells(true)
+        setControl(cells, 7, 27, 202, 68)
+        val valid = filledFixture(cells, 156, 376, 23.65f, 190.7f, 3.16f, 3.54f)
+        // A stray bright pixel at the corner of a dark cell lowers the valid band's raster score.
+        valid[189 * 156 + 29] = WHITE
+        val expected = checkNotNull(decodeMobileHudPixels(valid, 156, 376, true, 2004, 1034, projection).decoded)
+        val combined = IntArray(valid.size) { i -> if (invalid[i] != BLACK) invalid[i] else valid[i] }
+        val started = System.nanoTime()
+        val result = decodeMobileHudPixels(combined, 156, 376, true, 2004, 1034, projection)
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertEquals(MobileHudDecodeFailure.none, result.failure)
+        assertEquals(expected, result.decoded)
+        assertEquals(27f / 255, checkNotNull(result.decoded).stickX, 0f)
+        assertEquals(190f, checkNotNull(result.grid).y, 1f)
+        assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 50)
+    }
+
     @Test fun genericFallbackFindsIndependentPitchesAndLivePanelFlags() {
         val projection = checkNotNull(projectHudCapture(2004, 1034, 2208, 1138))
         for ((index, grid) in listOf(
