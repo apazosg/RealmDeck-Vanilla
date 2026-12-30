@@ -256,9 +256,10 @@ private fun calibrateVanillaHud(
             return error
         }
         data class CoarseCandidate(val score: Float, val grid: MobileHudGrid)
-        // Keep one seed per marker band and horizontal anchor. The first marker edge
-        // stays fixed as the origin and pitch vary around the same HUD.
-        val coarseCandidates = linkedMapOf<Pair<Int, Float>, CoarseCandidate>()
+        data class CoarseKey(val top: Int, val firstEdge: Float, val pitchX: Int, val pitchY: Int)
+        // Nearby origins can share a seed, but distinct pitch bins have distinct
+        // ±0.05 px refinement windows even when they share the same marker edge.
+        val coarseCandidates = linkedMapOf<CoarseKey, CoarseCandidate>()
         for (rowY in 0 until height) {
             val transitions = ArrayList<Pair<Float, Boolean>>()
             var previousX = -1
@@ -275,7 +276,6 @@ private fun calibrateVanillaHud(
             for (first in transitions.indices) {
                 val (firstX, firstPolarity) = transitions[first]
                 if (!firstPolarity) continue
-                val anchor = rowY to firstX // Only the first row of each marker band is scored.
                 for (second in first + 1 until transitions.size) {
                     val (secondX, secondPolarity) = transitions[second]
                     if (secondX - firstX > 15f) break
@@ -316,11 +316,12 @@ private fun calibrateVanillaHud(
                                     val markerX = (candidateX + 6 * pitchX).roundToInt()
                                     val markerY = (bandCenterY + 4 * pitchY).roundToInt()
                                     if (whiteArea(markerX - 1, markerY - 1, markerX + 2, markerY + 2) == 0) continue
-                                    val previous = coarseCandidates[anchor]
+                                    val key = CoarseKey(bandTop, firstX, pitchTenths, pitchTenthsY)
+                                    val previous = coarseCandidates[key]
                                     val limit = previous?.score ?: Float.POSITIVE_INFINITY
                                     val score = rasterError(candidateX, bandCenterY, pitchX, pitchY, limit)
                                     if (score < limit) {
-                                        coarseCandidates[anchor] = CoarseCandidate(score, MobileHudGrid(candidateX, bandCenterY, pitchX, pitchY))
+                                        coarseCandidates[key] = CoarseCandidate(score, MobileHudGrid(candidateX, bandCenterY, pitchX, pitchY))
                                     }
                                 }
                             }
@@ -330,19 +331,40 @@ private fun calibrateVanillaHud(
             }
         }
         var bestFailure = failure
+        val pitchRadius = 5
+        val xRadius = 3
+        val yRadius = 5
+        val pitchStep = 0.01f
+        val originStep = 0.1f
         for ((_, seed) in coarseCandidates.values.sortedBy { it.score }) {
             val (bestX, bestY, bestPitchX, bestPitchY) = seed
+            // Once missing controls have been diagnosed, there is no need to
+            // refine windows where a mandatory presence bit cannot be white.
+            if (bestFailure >= MobileHudDecodeFailure.missingControl) {
+                val col = 11
+                val left = (bestX - xRadius * originStep + col * (bestPitchX - pitchRadius * pitchStep))
+                    .roundToInt().coerceIn(0, width - 1)
+                val right = (bestX + xRadius * originStep + col * (bestPitchX + pitchRadius * pitchStep))
+                    .roundToInt().coerceIn(0, width - 1) + 1
+                if ((6..10 step 2).any { row ->
+                    val top = (bestY - yRadius * originStep + row * (bestPitchY - pitchRadius * pitchStep))
+                        .roundToInt().coerceIn(0, height - 1)
+                    val bottom = (bestY + yRadius * originStep + row * (bestPitchY + pitchRadius * pitchStep))
+                        .roundToInt().coerceIn(0, height - 1) + 1
+                    whiteArea(left, top, right, bottom) == 0
+                }) continue
+            }
             var bestValid: MobileHudPixelResult? = null
             var refinedScore = Float.POSITIVE_INFINITY
-            for (ix in -5..5) {
-                val pitchX = bestPitchX + ix * 0.01f
+            refine@ for (ix in -pitchRadius..pitchRadius) {
+                val pitchX = bestPitchX + ix * pitchStep
                 if (pitchX !in 2f..6.5f) continue
-                for (iy in -5..5) {
-                    val pitchY = bestPitchY + iy * 0.01f
+                for (iy in -pitchRadius..pitchRadius) {
+                    val pitchY = bestPitchY + iy * pitchStep
                     if (pitchY !in 2f..6.5f) continue
-                    for (dxStep in -3..3) for (dyStep in -5..5) {
-                        val dx = dxStep * 0.1f
-                        val dy = dyStep * 0.1f
+                    for (dxStep in -xRadius..xRadius) for (dyStep in -yRadius..yRadius) {
+                        val dx = dxStep * originStep
+                        val dy = dyStep * originStep
                         val cx0 = bestX + dx
                         val cy0 = bestY + dy
                         if (cx0.roundToInt() < 0 || cy0.roundToInt() < 0 ||
@@ -350,6 +372,8 @@ private fun calibrateVanillaHud(
                         fun index(col: Int, row: Int): Int =
                             (cy0 + row * pitchY).roundToInt() * width + (cx0 + col * pitchX).roundToInt()
                         if (!on[index(6, 4)]) continue // Fixed bit 58.
+                        val hasControls = on[index(11, 6)] && on[index(11, 8)] && on[index(11, 10)]
+                        if (!hasControls && bestFailure >= MobileHudDecodeFailure.missingControl) continue
                         var bits = 0L
                         var headerValid = true
                         for (i in 0..64) {
@@ -369,7 +393,7 @@ private fun calibrateVanillaHud(
                             continue
                         }
                         // Presence bits of jump, stick and settings (bit 24 in each control).
-                        if (!on[index(11, 6)] || !on[index(11, 8)] || !on[index(11, 10)]) {
+                        if (!hasControls) {
                             bestFailure = maxOf(bestFailure, MobileHudDecodeFailure.missingControl)
                             continue
                         }
@@ -385,6 +409,7 @@ private fun calibrateVanillaHud(
                         if (result.decoded != null) {
                             refinedScore = score
                             bestValid = MobileHudPixelResult(result.decoded, result.failure, MobileHudGrid(cx0, cy0, pitchX, pitchY))
+                            if (score == 0f) break@refine
                         } else {
                             bestFailure = maxOf(bestFailure, result.failure)
                         }

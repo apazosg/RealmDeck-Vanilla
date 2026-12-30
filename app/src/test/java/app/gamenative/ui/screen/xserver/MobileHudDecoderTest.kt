@@ -62,6 +62,28 @@ class MobileHudDecoderTest {
         assertCalibrationSkipsInvalidCandidate(99.65f, 35.7f)
     }
 
+    @Test fun calibrationTriesDifferentPitchesAtTheSameMarkerEdge() {
+        val projection = checkNotNull(projectHudCapture(2004, 1034, 2208, 1138))
+        val cells = vanillaCells(profile = 4, withControls = true)
+        cells[0][8] = true
+        cells[0][12] = true
+        // These pixels also form the fixed profile bit and header parity at half pitch Y.
+        cells[2][6] = true
+        cells[2][12] = true
+        val pixels = filledFixture(cells, 156, 376, 24f, 36f, 4f, 4f)
+        fun atPitch(y: Int, pitchY: Int) = MobileHudDecoder.decodeDetailed { col, row ->
+            pixels[(y + row * pitchY) * 156 + 24 + col * 4]
+        }
+        assertEquals(MobileHudDecodeFailure.missingControl, atPitch(35, 2).failure)
+        val expected = checkNotNull(atPitch(36, 4).decoded)
+        val start = System.nanoTime()
+        val result = decodeMobileHudPixels(pixels, 156, 376, true, 2004, 1034, projection)
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000
+        assertEquals(expected, result.decoded)
+        assertEquals(4f, checkNotNull(result.grid).stepY, 0.1f)
+        assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 50)
+    }
+
     private fun assertCalibrationSkipsInvalidCandidate(validX: Float, validY: Float) {
         val projection = checkNotNull(projectHudCapture(2004, 1034, 2208, 1138))
         fun markedCells(withControls: Boolean) = vanillaCells(profile = 4, withControls = withControls).also { cells ->
