@@ -1,6 +1,6 @@
 package app.gamenative.ui.screen.wow
 
-import app.gamenative.VanillaLaunchDiagnostics
+import app.gamenative.ui.screen.xserver.mergeXServerContainerEnvironment
 import com.winlator.container.Container
 import com.winlator.core.envvars.EnvVars
 import org.junit.Assert.assertEquals
@@ -53,11 +53,19 @@ class VanillaGraphicsLaunchTest {
             val env = EnvVars(container.envVars)
             assertEquals(flags, env.get("TU_DEBUG"))
             if (driver == "System") assertFalse(env.has("TU_DEBUG"))
-            if (driver == v32) {
-                // XServer applies this correction after merging the container's environment on Adreno 710.
-                assertEquals("noconform,gmem", VanillaLaunchDiagnostics.turnipDebugForAdreno710720732(env.get("TU_DEBUG")))
-            }
         }
+    }
+
+    @Test
+    fun xServerAppliesGmemAfterMergingV32ContainerEnvironmentOnAdreno710() {
+        val container = Container("test")
+        container.loadData(configFor(profileWithDriver(adreno, true, v32)))
+        assertEquals("noconform,sysmem", EnvVars(container.envVars).get("TU_DEBUG"))
+
+        val envVars = EnvVars("TU_DEBUG=nolrz")
+        mergeXServerContainerEnvironment(envVars, container, usrGlibc = false) { true }
+
+        assertEquals("noconform,gmem", envVars.get("TU_DEBUG"))
     }
 
     @Test

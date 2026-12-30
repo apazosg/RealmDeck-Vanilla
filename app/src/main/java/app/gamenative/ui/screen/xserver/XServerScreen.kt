@@ -3907,6 +3907,20 @@ private fun assignTaskAffinity(
     }
 }
 
+internal fun mergeXServerContainerEnvironment(
+    envVars: EnvVars,
+    container: Container,
+    usrGlibc: Boolean,
+    isAdreno710720732: () -> Boolean,
+) {
+    envVars.putAll(container.envVars)
+    if (BuildConfig.VANILLA_CLIENT && !usrGlibc &&
+        KeyValueSet(container.graphicsDriverConfig).get("version", DefaultVersion.WRAPPER).contains("turnip", ignoreCase = true) &&
+        isAdreno710720732()) {
+        envVars.put("TU_DEBUG", app.gamenative.VanillaLaunchDiagnostics.turnipDebugForAdreno710720732(envVars.get("TU_DEBUG")))
+    }
+}
+
 private fun setupXEnvironment(
     context: Context,
     appId: String,
@@ -4016,12 +4030,7 @@ private fun setupXEnvironment(
         // Set steam type for selecting appropriate box64rc
         guestProgramLauncherComponent.setSteamType(container.getSteamType())
 
-        envVars.putAll(container.envVars)
-        if (BuildConfig.VANILLA_CLIENT && !usrGlibc &&
-            KeyValueSet(container.graphicsDriverConfig).get("version", DefaultVersion.WRAPPER).contains("turnip", ignoreCase = true) &&
-            GPUInformation.isAdreno710_720_732(context)) {
-            envVars.put("TU_DEBUG", app.gamenative.VanillaLaunchDiagnostics.turnipDebugForAdreno710720732(envVars.get("TU_DEBUG")))
-        }
+        mergeXServerContainerEnvironment(envVars, container, usrGlibc) { GPUInformation.isAdreno710_720_732(context) }
         envVars.remove("DXVK_FRAME_RATE")
         envVars.remove("VKD3D_FRAME_RATE")
         if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1")
