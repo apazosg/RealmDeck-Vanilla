@@ -28,8 +28,8 @@ private const val OVERRIDE_NAME = "addons-sources.override.json"
 private const val SNAPSHOT_KEY = "vanilla_manifest_snapshot:"
 private const val OVERRIDE_ETAG_KEY = "vanilla_override_etag:"
 
-private data class VanillaFile(val path: String, val size: Long, val sha1: String)
-private data class VanillaManifest(val build: String, val etag: String?, val files: List<VanillaFile>)
+internal data class VanillaFile(val path: String, val size: Long, val sha1: String)
+internal data class VanillaManifest(val build: String, val etag: String?, val files: List<VanillaFile>)
 private data class VanillaSnapshot(val build: String, val etag: String, val files: Map<String, VanillaFile>)
 
 @OptIn(InternalCoroutinesApi::class)
@@ -42,6 +42,9 @@ internal suspend fun downloadVanillaFile(
     onBytes: (Long) -> Unit,
     backoff: suspend (Long) -> Unit = { delay(it) },
     onMismatch: suspend () -> Pair<Long, String>? = { null },
+    onAttempt: (Int, Int) -> Unit = { _, _ -> },
+    onHttpStatus: (Int) -> Unit = {},
+    onVerify: () -> Unit = {},
 ): String? {
     val context = currentCoroutineContext()
     val maxAttempts = 5
@@ -52,6 +55,7 @@ internal suspend fun downloadVanillaFile(
     var lastFailure: IOException? = null
     var responseEtag: String? = null
     while (attempt < maxAttempts) {
+        onAttempt(attempt + 1, maxAttempts)
         context.ensureActive()
         var offset = if (forceFullRequest) 0L else temporary.length()
         if (offset > requiredSize) {
@@ -59,6 +63,7 @@ internal suspend fun downloadVanillaFile(
             offset = 0L
         }
         if (offset == requiredSize && temporary.isFile) {
+            onVerify()
             if (sha1(temporary, context) == requiredSha1) {
                 onBytes(requiredSize)
                 return responseEtag
@@ -85,6 +90,7 @@ internal suspend fun downloadVanillaFile(
         try {
             withContext(Dispatchers.IO) {
               call.execute().use { response ->
+                onHttpStatus(response.code)
                 if (response.code == 416) {
                     reset = true
                 } else if (response.code == 206) {
@@ -127,6 +133,7 @@ internal suspend fun downloadVanillaFile(
         } finally {
             cancellationHandle.dispose()
         }
+        if (!reset && !retry && !moreSegments) onVerify()
         if (reset) {
             if (temporary.exists() && !temporary.delete()) throw IOException("Couldn't reset ${temporary.name}")
             forceFullRequest = true
@@ -210,11 +217,17 @@ internal suspend fun vanillaUpdatePending(context: Context, gameRoot: File): Boo
     return manifestChanged || overrideChanged
 }
 
-internal suspend fun installVanillaClient(context: Context, gameRoot: File, onStatus: (String) -> Unit): List<String> {
+internal suspend fun installVanillaClient(
+    context: Context,
+    gameRoot: File,
+    onStatus: (String) -> Unit,
+    failureProgress: VanillaDownloadProgress? = null,
+): List<String> {
     val coroutineContext = currentCoroutineContext()
     val root = gameRoot.canonicalFile
     onStatus("Checking Vanilla client files...")
-    var effectiveManifest = fetchVanillaManifest()
+    failureProgress?.snapshot = VanillaDownloadFailureSnapshot(phase = "manifest")
+    var effectiveManifest = fetchVanillaManifest(Net.http, VANILLA_MANIFEST_URL, failureProgress = failureProgress)
     val files = effectiveManifest.files
     if (files.isEmpty() || files.none { it.path.equals("WoW.exe", ignoreCase = true) }) {
         throw IOException("The Vanilla manifest does not contain WoW.exe")
@@ -228,6 +241,7 @@ internal suspend fun installVanillaClient(context: Context, gameRoot: File, onSt
     val prefs = context.getSharedPreferences("vanilla", Context.MODE_PRIVATE)
     val snapshot = readSnapshot(prefs.getString(SNAPSHOT_KEY + root.path, null))
     val previousOverrideEtag = prefs.getString(OVERRIDE_ETAG_KEY + root.path, null)
+    failureProgress?.snapshot = VanillaDownloadFailureSnapshot(phase = "override")
     val overrideHeadEtag = runCatching { fetchOverrideEtag() }.getOrNull()
     val overrideChanged = overrideHeadEtag != null && overrideHeadEtag != previousOverrideEtag
     var overrideEtag: String? = null
@@ -240,6 +254,7 @@ internal suspend fun installVanillaClient(context: Context, gameRoot: File, onSt
             reportedPercent = percent
             onStatus("Downloading Vanilla client: $percent%")
         }
+        failureProgress?.snapshot = VanillaDownloadFailureSnapshot(phase = "finalize", percent = percent)
     }
     fun reportCurrentProgress(currentBytes: Long) {
         val percent = if (totalBytes == 0L) 0 else (((completedBytes + currentBytes) * 100L) / totalBytes).toInt().coerceIn(0, 99)
@@ -247,11 +262,16 @@ internal suspend fun installVanillaClient(context: Context, gameRoot: File, onSt
             reportedPercent = percent
             onStatus("Downloading Vanilla client: $percent%")
         }
+        failureProgress?.update { copy(percent = percent, bytesWritten = currentBytes) }
     }
     root.mkdirs()
     while (index < orderedFiles.size) {
         coroutineContext.ensureActive()
         var entry = orderedFiles[index]
+        val downloadPhase = if (entry.path == OVERRIDE_NAME) "override" else "file"
+        failureProgress?.snapshot = VanillaDownloadFailureSnapshot(
+            phase = "verify", percent = reportedPercent.coerceAtLeast(0), file = entry.path, expectedSize = entry.size,
+        )
         val destination = containedFile(root, entry.path)
         val temporary = containedFile(root, "${entry.path}.octowow.tmp")
         val forceDownload = entry.path == OVERRIDE_NAME && overrideChanged && entry.path !in downloadedOverrides
@@ -269,6 +289,7 @@ internal suspend fun installVanillaClient(context: Context, gameRoot: File, onSt
         }
         if (validTemporary) {
             coroutineContext.ensureActive()
+            failureProgress?.update { copy(phase = "publish", bytesWritten = entry.size) }
             publish(temporary, destination)
             completedBytes += entry.size
             index++
@@ -288,7 +309,13 @@ internal suspend fun installVanillaClient(context: Context, gameRoot: File, onSt
             onMismatch = {
                 if (manifestRefreshed) null else {
                     manifestRefreshed = true
-                    val fresh = runCatching { fetchVanillaManifest() }.getOrNull()
+                    val fresh = try {
+                        fetchVanillaManifest()
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        null
+                    }
                     val updated = fresh?.takeIf { manifest -> manifest.files.any { it.path.equals("WoW.exe", ignoreCase = true) } }
                         ?.files?.firstOrNull { it.path == entry.path }
                     if (fresh == null || updated == null) null else {
@@ -303,6 +330,15 @@ internal suspend fun installVanillaClient(context: Context, gameRoot: File, onSt
                     }
                 }
             },
+            onAttempt = { attempt, attempts ->
+                failureProgress?.snapshot = VanillaDownloadFailureSnapshot(
+                    phase = downloadPhase,
+                    percent = reportedPercent.coerceAtLeast(0), file = entry.path,
+                    bytesWritten = temporary.length(), expectedSize = entry.size, attempt = attempt, attempts = attempts,
+                )
+            },
+            onHttpStatus = { status -> failureProgress?.update { copy(phase = downloadPhase, httpStatus = status) } },
+            onVerify = { failureProgress?.update { copy(phase = "verify", bytesWritten = temporary.length()) } },
         )
         if (entry.path == OVERRIDE_NAME) {
             downloadedOverrides += entry.path
@@ -310,6 +346,7 @@ internal suspend fun installVanillaClient(context: Context, gameRoot: File, onSt
         }
         if (refreshRestart) continue
         coroutineContext.ensureActive()
+        failureProgress?.update { copy(phase = "publish", bytesWritten = entry.size, expectedSize = entry.size) }
         publish(temporary, destination)
         completedBytes += entry.size
         index++
@@ -325,41 +362,88 @@ internal suspend fun installVanillaClient(context: Context, gameRoot: File, onSt
 }
 
 private suspend fun fetchVanillaManifest(): VanillaManifest {
+    return fetchVanillaManifest(Net.http, VANILLA_MANIFEST_URL)
+}
+
+@OptIn(InternalCoroutinesApi::class)
+internal suspend fun fetchVanillaManifest(
+    client: OkHttpClient,
+    url: String,
+    failureProgress: VanillaDownloadProgress? = null,
+    backoff: suspend (Long) -> Unit = { delay(it) },
+): VanillaManifest {
     val context = currentCoroutineContext()
-    val manifestRequest = Request.Builder().url(VANILLA_MANIFEST_URL).header("Cache-Control", "no-cache").build()
-    val manifestCall = Net.http.newCall(manifestRequest)
-    context.job.invokeOnCompletion { if (it != null) manifestCall.cancel() }
-    var etag: String? = null
-    val manifest = manifestCall.execute().use { response ->
-        if (!response.isSuccessful) throw IOException("Couldn't retrieve the Vanilla manifest (${response.code})")
-        etag = response.header("ETag")
-        JSONObject(response.body?.string() ?: throw IOException("Empty Vanilla manifest"))
-    }
-    val files = mutableListOf<VanillaFile>()
-    fun collect(node: JSONObject, parent: String) {
-        when (node.optString("type")) {
-            "dir" -> {
-                val name = node.optString("name")
-                if (name.isNotEmpty()) requireSafeSegment(name)
-                val path = if (name.isEmpty()) parent else listOf(parent, name).filter(String::isNotEmpty).joinToString("/")
-                val children = node.optJSONArray("files") ?: throw IOException("Invalid directory in Vanilla manifest: $path")
-                for (i in 0 until children.length()) collect(children.getJSONObject(i), path)
+    val maxAttempts = 3
+    val request = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
+    val manifestClient = client.newBuilder()
+        .retryOnConnectionFailure(false)
+        .addNetworkInterceptor { chain ->
+            val response = chain.proceed(chain.request())
+            // OkHttp otherwise repeats a 503 with Retry-After: 0 before our backoff.
+            if (response.code == 503 && response.header("Retry-After") == "0") {
+                response.newBuilder().removeHeader("Retry-After").build()
+            } else {
+                response
             }
-            "file" -> {
-                val name = node.optString("name")
-                requireSafeSegment(name)
-                val path = listOf(parent, name).filter(String::isNotEmpty).joinToString("/")
-                val size = node.optLong("size", -1)
-                val sha1 = node.optString("hash").lowercase(Locale.ROOT)
-                if (size < 0 || !sha1.matches(Regex("[0-9a-f]{40}"))) throw IOException("Invalid metadata for $path")
-                files += VanillaFile(path, size, sha1)
-            }
-            "del" -> Unit
-            else -> throw IOException("Unknown entry type in Vanilla manifest")
         }
+        .build()
+    for (attempt in 1..maxAttempts) {
+        context.ensureActive()
+        failureProgress?.snapshot = VanillaDownloadFailureSnapshot(
+            phase = "manifest", attempt = attempt, attempts = maxAttempts,
+        )
+        val call = manifestClient.newCall(request)
+        val cancellationHandle = context.job.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { if (it != null) call.cancel() }
+        val payload = try {
+            call.execute().use { response ->
+                failureProgress?.update { copy(httpStatus = response.code) }
+                if (!response.isSuccessful) throw ManifestHttpException(response.code)
+                response.header("ETag") to response.body?.string()
+            }
+        } catch (error: IOException) {
+            context.ensureActive()
+            if (attempt == maxAttempts || (error is ManifestHttpException && !error.retryable)) throw error
+            null
+        } finally {
+            cancellationHandle.dispose()
+        }
+        context.ensureActive()
+        if (payload != null) {
+            val (etag, text) = payload
+            val manifest = JSONObject(text ?: throw IOException("Empty Vanilla manifest"))
+            val files = mutableListOf<VanillaFile>()
+            fun collect(node: JSONObject, parent: String) {
+                when (node.optString("type")) {
+                    "dir" -> {
+                        val name = node.optString("name")
+                        if (name.isNotEmpty()) requireSafeSegment(name)
+                        val path = if (name.isEmpty()) parent else listOf(parent, name).filter(String::isNotEmpty).joinToString("/")
+                        val children = node.optJSONArray("files") ?: throw IOException("Invalid directory in Vanilla manifest: $path")
+                        for (i in 0 until children.length()) collect(children.getJSONObject(i), path)
+                    }
+                    "file" -> {
+                        val name = node.optString("name")
+                        requireSafeSegment(name)
+                        val path = listOf(parent, name).filter(String::isNotEmpty).joinToString("/")
+                        val size = node.optLong("size", -1)
+                        val sha1 = node.optString("hash").lowercase(Locale.ROOT)
+                        if (size < 0 || !sha1.matches(Regex("[0-9a-f]{40}"))) throw IOException("Invalid metadata for $path")
+                        files += VanillaFile(path, size, sha1)
+                    }
+                    "del" -> Unit
+                    else -> throw IOException("Unknown entry type in Vanilla manifest")
+                }
+            }
+            collect(manifest.getJSONObject("root"), "")
+            return VanillaManifest(manifest.optString("build"), etag, files)
+        }
+        backoff(1000L shl (attempt - 1))
     }
-    collect(manifest.getJSONObject("root"), "")
-    return VanillaManifest(manifest.optString("build"), etag, files)
+    error("Unreachable manifest retry state")
+}
+
+private class ManifestHttpException(code: Int) : IOException("Couldn't retrieve the Vanilla manifest ($code)") {
+    val retryable = code == 408 || code == 429 || code in 500..599
 }
 
 private fun readSnapshot(json: String?): VanillaSnapshot? = runCatching {

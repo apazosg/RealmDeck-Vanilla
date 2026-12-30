@@ -113,6 +113,110 @@ class VanillaClientDownloaderTest {
         assertEquals(3, server.requestCount)
     }
 
+    @Test fun manifestRetriesTransportAndTransientHttpThenReturnsOriginalFailureOnExhaustion() = runBlocking {
+        val body = """{"build":"test","root":{"type":"dir","name":"","files":[]}}"""
+        val delays = mutableListOf<Long>()
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.enqueue(MockResponse().setBody(body))
+        val manifest = fetchVanillaManifest(OkHttpClient(), server.url("/manifest").toString()) { delays += it }
+        assertEquals("test", manifest.build)
+        assertEquals(3, server.requestCount)
+        assertEquals(listOf(1000L, 2000L), delays)
+
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setResponseCode(503))
+        val failureProgress = VanillaDownloadProgress()
+        var exhausted: java.io.IOException? = null
+        try {
+            fetchVanillaManifest(OkHttpClient(), server.url("/manifest").toString(), failureProgress = failureProgress) { }
+        } catch (error: java.io.IOException) { exhausted = error }
+        assertEquals("Couldn't retrieve the Vanilla manifest (503)", exhausted?.message)
+        assertEquals("manifest", failureProgress.snapshot.phase)
+        assertEquals(3, failureProgress.snapshot.attempt)
+        assertEquals(3, failureProgress.snapshot.attempts)
+        assertEquals(503, failureProgress.snapshot.httpStatus)
+        assertEquals(6, server.requestCount)
+        val reports = mutableListOf<Map<String, Any>>()
+        reportVanillaDownloadFailure(exhausted, failureProgress.snapshot) { error, data ->
+            org.junit.Assert.assertSame(exhausted, error)
+            reports += data
+        }
+        assertEquals(1, reports.size)
+        assertEquals(503, reports.single()["http_status"])
+    }
+
+    @Test fun manifestDoesNotRetryNotFoundAndFailureReportRedactsMessage() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(404))
+        val delays = mutableListOf<Long>()
+        try {
+            fetchVanillaManifest(OkHttpClient(), server.url("/manifest").toString()) { delays += it }
+            throw AssertionError("Expected manifest 404")
+        } catch (error: java.io.IOException) {
+            assertEquals("Couldn't retrieve the Vanilla manifest (404)", error.message)
+        }
+        assertEquals(1, server.requestCount)
+        assertEquals(emptyList<Long>(), delays)
+
+        var captured: Map<String, Any>? = null
+        reportVanillaDownloadFailure(
+            java.io.IOException("alice@example.org: failed /storage/My Games/Private User/WoW.exe (Permission denied)"),
+            VanillaDownloadFailureSnapshot(phase = "file", percent = 41, file = "/home/user/game/WoW.exe", bytesWritten = 12, expectedSize = 40),
+            VanillaDownloadFailureReporter { _, data -> captured = data },
+        )
+        assertEquals("file", captured?.get("phase"))
+        assertEquals(41, captured?.get("percent"))
+        assertEquals(12L, captured?.get("bytes_written"))
+        assertEquals(40L, captured?.get("expected_size"))
+        assertEquals("WoW.exe", captured?.get("file"))
+        assertEquals("[email]: failed [path]", captured?.get("message"))
+        assertEquals("Could not open [path]", redactDownloadMessage("Could not open /storage/emulated/0/Games (Alice Smith)/WoW.exe"))
+    }
+
+    @Test fun manifestIgnoresRetryAfterZeroAndUsesConfiguredBackoff() = runBlocking {
+        val body = """{"build":"test","root":{"type":"dir","name":"","files":[]}}"""
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0")) }
+        server.enqueue(MockResponse().setBody(body))
+        val delays = mutableListOf<Long>()
+
+        assertEquals("test", fetchVanillaManifest(OkHttpClient(), server.url("/manifest").toString()) { delays += it }.build)
+        assertEquals(3, server.requestCount)
+        assertEquals(listOf(1000L, 2000L), delays)
+    }
+
+    @Test fun manifestRecoversOnSecondAttemptAndCancellationStopsBackoff() = runBlocking {
+        val url = server.url("/manifest").toString()
+        server.enqueue(MockResponse().setResponseCode(429))
+        server.enqueue(MockResponse().setBody("""{"build":"second","root":{"type":"dir","files":[]}}"""))
+        val delays = mutableListOf<Long>()
+        assertEquals("second", fetchVanillaManifest(OkHttpClient(), url) { delays += it }.build)
+        assertEquals(listOf(1000L), delays)
+        assertEquals(2, server.requestCount)
+
+        server.enqueue(MockResponse().setResponseCode(408))
+        try {
+            fetchVanillaManifest(OkHttpClient(), url) { throw kotlinx.coroutines.CancellationException("cancelled") }
+            throw AssertionError("Expected cancellation")
+        } catch (_: kotlinx.coroutines.CancellationException) { }
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test fun manifestRetriesReadTimeoutAndRecoversOnThirdAttempt() = runBlocking {
+        val body = """{"build":"recovered","root":{"type":"dir","name":"","files":[]}}"""
+        server.enqueue(MockResponse().setBody(body).throttleBody(1, 200, java.util.concurrent.TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.enqueue(MockResponse().setBody(body))
+        val delays = mutableListOf<Long>()
+        val manifest = fetchVanillaManifest(
+            OkHttpClient.Builder().readTimeout(50, java.util.concurrent.TimeUnit.MILLISECONDS).build(),
+            server.url("/manifest").toString(),
+        ) { delays += it }
+        assertEquals("recovered", manifest.build)
+        assertEquals(3, server.requestCount)
+        assertEquals(listOf(1000L, 2000L), delays)
+    }
+
     @Test fun resumesAfterSocketCutAtActualPartialLength() = runBlocking {
         val content = "abcdefghij".toByteArray()
         server.enqueue(MockResponse().setBody(String(content)).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))

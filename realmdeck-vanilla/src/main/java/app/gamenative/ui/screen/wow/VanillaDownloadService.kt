@@ -14,12 +14,15 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import app.gamenative.MainActivity
 import app.gamenative.R
+import app.gamenative.BuildConfig
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,12 +50,13 @@ class VanillaDownloadService : Service() {
 
         startForegroundCompat(notification("Preparing Vanilla download...", ongoing = true))
         downloadJob = serviceScope.launch {
+            val failureProgress = VanillaDownloadProgress()
             try {
                 val unverified = withContext(Dispatchers.IO) {
-                    installVanillaClient(this@VanillaDownloadService, File(path)) { message ->
+                    installVanillaClient(this@VanillaDownloadService, File(path), { message ->
                         updateState(message = message)
                         updateNotification(message, ongoing = true)
-                    }
+                    }, failureProgress)
                 }
                 val message = if (unverified.isEmpty()) {
                     "Vanilla client installed successfully."
@@ -67,7 +71,11 @@ class VanillaDownloadService : Service() {
                 updateNotification(message, ongoing = false)
                 throw error
             } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
                 val message = error.message?.takeIf(String::isNotBlank) ?: "Vanilla download failed."
+                if (BuildConfig.VANILLA_CLIENT) {
+                    runCatching { reportVanillaDownloadFailure(error, failureProgress.snapshot, VanillaDownloadSentryReporter) }
+                }
                 updateState(running = false, message = message, completed = false)
                 updateNotification("Download failed: $message", ongoing = false)
             } finally {

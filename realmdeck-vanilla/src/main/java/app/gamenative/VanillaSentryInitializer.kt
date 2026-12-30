@@ -12,6 +12,7 @@ import io.sentry.SentryLevel
 import io.sentry.SentryOptions
 import io.sentry.android.core.SentryAndroid
 import io.sentry.android.timber.SentryTimberIntegration
+import app.gamenative.ui.screen.wow.redactDownloadMessage
 
 /** Vanilla-only startup hook; keeps references to the SDK out of the shared Application. */
 class VanillaSentryInitializer : ContentProvider() {
@@ -38,10 +39,22 @@ class VanillaSentryInitializer : ContentProvider() {
             options.beforeBreadcrumb = SentryOptions.BeforeBreadcrumbCallback { breadcrumb, _ ->
                 breadcrumb.takeIf { it.category == LAUNCH_CATEGORY }
             }
-            options.beforeSend = SentryOptions.BeforeSendCallback { event, _ ->
+            options.beforeSend = SentryOptions.BeforeSendCallback { event, hint ->
                 event.user = null
+                val isDownloadFailure = event.getTag("download.failure") == "download_failed"
                 event.exceptions?.forEach { exception ->
-                    exception.value = exception.value?.let(VanillaLaunchDiagnostics::redact)
+                    exception.value = exception.value?.let {
+                        if (isDownloadFailure) redactDownloadMessage(it) else VanillaLaunchDiagnostics.redact(it)
+                    }
+                }
+                if (isDownloadFailure) {
+                    hint.clearAttachments()
+                    event.request = null
+                    event.breadcrumbs = emptyList()
+                    event.extras = emptyMap()
+                    val downloadContext = event.contexts["download"]
+                    event.contexts.clear()
+                    if (downloadContext != null) event.contexts["download"] = downloadContext
                 }
                 event
             }
