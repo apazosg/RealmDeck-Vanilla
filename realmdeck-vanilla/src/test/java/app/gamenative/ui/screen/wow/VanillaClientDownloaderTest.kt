@@ -176,7 +176,8 @@ class VanillaClientDownloaderTest {
 
     @Test fun manifestIgnoresRetryAfterZeroAndUsesConfiguredBackoff() = runBlocking {
         val body = """{"build":"test","root":{"type":"dir","name":"","files":[]}}"""
-        repeat(2) { server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0")) }
+        server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "00"))
+        server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0"))
         server.enqueue(MockResponse().setBody(body))
         val delays = mutableListOf<Long>()
 

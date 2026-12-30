@@ -379,8 +379,8 @@ internal suspend fun fetchVanillaManifest(
         .retryOnConnectionFailure(false)
         .addNetworkInterceptor { chain ->
             val response = chain.proceed(chain.request())
-            // OkHttp otherwise repeats a 503 with Retry-After: 0 before our backoff.
-            if (response.code == 503 && response.header("Retry-After") == "0") {
+            // Keep all 503 retries in our backoff loop rather than OkHttp's follow-up logic.
+            if (response.code == 503) {
                 response.newBuilder().removeHeader("Retry-After").build()
             } else {
                 response
