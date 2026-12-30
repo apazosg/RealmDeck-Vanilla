@@ -166,6 +166,11 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
     var launchAfterDownload by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { launchAfterDownload = false }
     var downloadAfterPick by rememberSaveable { mutableStateOf(false) }
+    fun fittedSize() = if (resolution.fitWindow) {
+        fitScreenSizeToWindow(context, resolution.size, minAspect = if (BuildConfig.VANILLA_CLIENT) 4f / 3f else 0f)
+    } else {
+        resolution.size
+    }
     fun play() {
         if (VanillaDownloadService.state.value.running) return
         val selectedPath = gamePath
@@ -182,7 +187,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
         }
         scope.launch {
             try {
-                val screenSize = if (resolution.fitWindow) fitScreenSizeToWindow(context, resolution.size) else resolution.size
+                val screenSize = fittedSize()
                 if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.breadcrumb("display_configuration_ready")
                 val id = withContext(Dispatchers.IO) {
                     prepareVanillaLaunch(context, selectedPath, if (gpuDriver.automatic) WowGraphicsProfile.savedGpuDriver(context) else gpuDriver.driver, screenSize, renderScalePercent) {
@@ -414,7 +419,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                     context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE)
                         .edit().putInt(RENDER_SCALE_PERCENT, percent).apply()
                 }
-                val baseSize = if (resolution.fitWindow) fitScreenSizeToWindow(context, resolution.size) else resolution.size
+                val baseSize = fittedSize()
                 Text("Effective: ${scaledRenderResolution(baseSize, renderScalePercent)} · also scales the UI", color = Color.White, fontSize = 11.sp)
                 val family = if (adrenoDevice) "Adreno" else "Mali"
                 WowGpuDriverControl(family, gpuDriverOptions, gpuDriver, recommendedDriver, !launching) {

@@ -122,24 +122,32 @@ object GamePath {
 /**
  * Reshapes the GPU's 16:9 render budget to the current window's aspect ratio so the game fills
  * non-16:9 screens (e.g. a foldable's near-square inner display) instead of being letterboxed.
- * The pixel count stays the same as [baseSize], so GPU cost matches the 16:9 default.
+ * The pixel budget stays the same as [baseSize], even when [minAspect] limits the fit.
  */
-internal fun fitScreenSizeToWindow(context: Context, baseSize: String): String {
+internal fun fitScreenSizeToWindow(context: Context, baseSize: String, minAspect: Float = 0f): String {
     val (windowWidth, windowHeight) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         context.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.let { it.width() to it.height() }
     } else {
         context.resources.displayMetrics.let { it.widthPixels to it.heightPixels }
     }
-    return fitScreenSize(baseSize, windowWidth, windowHeight)
+    return fitScreenSize(baseSize, windowWidth, windowHeight, minAspect)
 }
 
-internal fun fitScreenSize(baseSize: String, windowWidth: Int, windowHeight: Int): String {
+internal fun fitScreenSize(baseSize: String, windowWidth: Int, windowHeight: Int, minAspect: Float = 0f): String {
     if (windowWidth <= 0 || windowHeight <= 0) return baseSize
     val (baseWidth, baseHeight) = baseSize.split("x").map { it.toInt() }
-    val aspect = maxOf(windowWidth, windowHeight).toFloat() / minOf(windowWidth, windowHeight)
+    val windowAspect = maxOf(windowWidth, windowHeight).toFloat() / minOf(windowWidth, windowHeight)
+    val aspect = maxOf(windowAspect, minAspect)
     val height = sqrt(baseWidth * baseHeight / aspect)
     val width = height * aspect
-    return "${(width / 2).roundToInt() * 2}x${(height / 2).roundToInt() * 2}"
+    val evenHeight = (height / 2).roundToInt() * 2
+    val evenWidth = if (windowAspect < minAspect) {
+        // Round up against the actual even height so rounding cannot undo the aspect floor.
+        kotlin.math.ceil(evenHeight * minAspect / 2).toInt() * 2
+    } else {
+        (width / 2).roundToInt() * 2
+    }
+    return "${evenWidth}x$evenHeight"
 }
 
 internal fun classicForeverMayApply(inspectionStatus: String, sessionActive: Boolean, processAlive: Boolean) =
