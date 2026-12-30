@@ -289,7 +289,7 @@ private fun calibrateVanillaHud(
                         for (originStep in -2..2) {
                             val originAdjust = originStep * 0.25f
                             val candidateX = centerX + originAdjust
-                            if (candidateX < 0f || candidateX + 12 * pitchX >= width) continue
+                            if (candidateX.roundToInt() < 0 || (candidateX + 12 * pitchX).roundToInt() >= width) continue
                             var rowMatches = true
                             for (col in 0..12) {
                                 val index = rowY * width + (candidateX + col * pitchX).roundToInt()
@@ -312,7 +312,7 @@ private fun calibrateVanillaHud(
                             for (pitchTenthsY in 20..65) {
                                 val pitchY = pitchTenthsY / 10f
                                 val bandCenterY = minOf((bandTop + bandBottom) / 2f, bandTop + (pitchY - 1) / 2)
-                                if (bandCenterY + 10 * pitchY < height) {
+                                if ((bandCenterY + 10 * pitchY).roundToInt() < height) {
                                     val markerX = (candidateX + 6 * pitchX).roundToInt()
                                     val markerY = (bandCenterY + 4 * pitchY).roundToInt()
                                     if (whiteArea(markerX - 1, markerY - 1, markerX + 2, markerY + 2) == 0) continue
@@ -348,7 +348,8 @@ private fun calibrateVanillaHud(
                         val dy = dyStep * 0.1f
                         val cx0 = bestX + dx
                         val cy0 = bestY + dy
-                        if (cx0 < 0f || cy0 < 0f || cx0 + 12 * pitchX >= width || cy0 + 10 * pitchY >= height) continue
+                        if (cx0.roundToInt() < 0 || cy0.roundToInt() < 0 ||
+                            (cx0 + 12 * pitchX).roundToInt() >= width || (cy0 + 10 * pitchY).roundToInt() >= height) continue
                         val score = rasterError(cx0, cy0, pitchX, pitchY, refinedScore)
                         if (score < refinedScore) {
                             refinedScore = score
@@ -398,7 +399,8 @@ internal fun rememberMobileContext(server: XServer?, diagnostics: VanillaTouchDi
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val reader = MobileReader()
             val handler = Handler(Looper.getMainLooper())
-            var seen = 0L
+            // Calibration can hide the overlay before diagnostics observe a decoded frame or expiry.
+            var previousHud: MobileContext? = null
             try {
                 while (true) {
                     val view = PluviaApp.xServerView?.takeIf { it.getxServer() === server } as? SurfaceView
@@ -410,12 +412,13 @@ internal fun rememberMobileContext(server: XServer?, diagnostics: VanillaTouchDi
                     val now = SystemClock.uptimeMillis()
                     diagnostics?.observe(VanillaTouchDiagnostics.Sample(surface, server.screenInfo.width.toInt(),
                         server.screenInfo.height.toInt(), reader.projection, reader.pixelCopyResult,
-                        if (sample != null) MobileHudDecodeFailure.none else reader.lastDecodeFailure), sample, context, now)
+                        if (sample != null) MobileHudDecodeFailure.none else reader.lastDecodeFailure), sample, previousHud, now)
                     if (sample != null) {
                         AssistantWorldState.observeMobileHud(server)
-                        seen = now
-                        context = sample.copy(pointerSampleTimeMs = now)
-                    } else if (now - seen > HUD_EXPIRY_MS) {
+                        previousHud = sample.copy(pointerSampleTimeMs = now)
+                        context = previousHud
+                    } else if (now - (previousHud?.pointerSampleTimeMs ?: 0L) > HUD_EXPIRY_MS) {
+                        previousHud = null
                         context = null
                     }
                     val vanillaActive = sample != null && sample.profile == 4 && sample.enabled &&

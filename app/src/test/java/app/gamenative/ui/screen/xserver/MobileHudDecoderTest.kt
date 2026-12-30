@@ -104,6 +104,14 @@ class MobileHudDecoderTest {
         }
     }
 
+    @Test fun rejectsMarkerWhoseLastRoundedSampleFallsOutsideTheBuffer() {
+        val projection = checkNotNull(projectHudCapture(2004, 1034, 2208, 1138))
+        val cells = vanillaCells(profile = 4, withControls = false)
+        for (col in 0..12) cells[0][col] = (0x11D3 and (1 shl col)) != 0
+        val pixels = filledFixture(cells, 156, 376, 129f, 375.6f, 2.2f, 2f)
+        assertNull(decodeMobileHudPixels(pixels, 156, 376, true, 2004, 1034, projection).decoded)
+    }
+
     @Test fun decodesShiftedGridsAtReaderSearchScales() {
         val cells = vanillaCells(profile = 4, withControls = true)
         for (step in listOf(2f, 3.5f, 4f, 5.5f, 6f)) {
