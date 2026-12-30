@@ -46,6 +46,27 @@ class VanillaClientDownloaderTest {
         assertArrayEquals(content, temporary.readBytes())
     }
 
+    @Test fun keepsConsecutive206SegmentsAndResumesFromEachNewOffset() = runBlocking {
+        val content = "abcdefghij".toByteArray()
+        val temporary = File(directory, "segmented.tmp").apply { writeBytes("ab".toByteArray()) }
+        server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 2-3/10").setBody("cd"))
+        server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 4-6/10").setBody("efg"))
+        server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 7-9/10").setBody("hij"))
+        val progress = mutableListOf<Long>()
+        downloadVanillaFile(
+            OkHttpClient(), server.url("/file").toString(), temporary, content.size.toLong(), sha1(content),
+            onBytes = { progress += it },
+            backoff = { throw AssertionError("A complete range segment is not a failed transfer") },
+            onMismatch = { throw AssertionError("A complete range segment is not a manifest mismatch") },
+        )
+        assertEquals(3, server.requestCount)
+        assertEquals(listOf("bytes=2-", "bytes=4-", "bytes=7-"), List(3) { server.takeRequest().getHeader("Range") })
+        assertEquals(2L, progress.first())
+        assertEquals(10L, progress.last())
+        assertEquals(progress.sorted(), progress)
+        assertArrayEquals(content, temporary.readBytes())
+    }
+
     @Test fun serverIgnoringRangeRestartsRatherThanAppending() = runBlocking {
         val content = "complete-content".toByteArray()
         val temporary = File(directory, "file.tmp").apply { writeBytes("bad".toByteArray()) }

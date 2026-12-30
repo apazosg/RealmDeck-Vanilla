@@ -81,6 +81,7 @@ internal suspend fun downloadVanillaFile(
         val cancellationHandle = context.job.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { if (it != null) call.cancel() }
         var retry = false
         var reset = false
+        var moreSegments = false
         try {
             withContext(Dispatchers.IO) {
               call.execute().use { response ->
@@ -91,12 +92,17 @@ internal suspend fun downloadVanillaFile(
                     val start = range?.groupValues?.get(1)?.toLongOrNull()
                     val end = range?.groupValues?.get(2)?.toLongOrNull()
                     val total = range?.groupValues?.get(3)?.toLongOrNull()
-                    if (offset == 0L || start != offset || end == null || end < start || total != requiredSize || end != requiredSize - 1) {
+                    if (offset == 0L || start != offset || end == null || end < offset || total != requiredSize || end >= requiredSize) {
                         reset = true
                     } else {
                         val body = response.body ?: throw IOException("Empty response while downloading $url")
                         responseEtag = response.header("ETag") ?: responseEtag
-                        transfer(body.byteStream(), temporary, append = true, offset, requiredSize, context, onBytes)
+                        val segmentLimit = end + 1
+                        transfer(body.byteStream(), temporary, append = true, offset, segmentLimit, context, onBytes)
+                        val actualSize = temporary.length()
+                        reset = actualSize > segmentLimit
+                        retry = actualSize < segmentLimit
+                        moreSegments = actualSize == segmentLimit && segmentLimit < requiredSize
                     }
                 } else if (response.code == 200) {
                     val body = response.body ?: throw IOException("Empty response while downloading $url")
@@ -128,7 +134,7 @@ internal suspend fun downloadVanillaFile(
         } else if (!retry && temporary.length() == requiredSize && sha1(temporary, context) == requiredSha1) {
             onBytes(requiredSize)
             return responseEtag
-        } else if (!retry) {
+        } else if (!retry && !moreSegments) {
             val overlong = temporary.length() > requiredSize
             val refreshed = onMismatch()
             if (refreshed != null) {
