@@ -19,7 +19,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.gamenative.PluviaApp
 import app.gamenative.ui.screen.wow.assistant.AssistantWorldState
 import app.realmdeck.core.xserver.MobileHudDecoder
+import app.realmdeck.core.xserver.DecodedMobileHud
+import app.realmdeck.core.xserver.MobileHudDecodeFailure
 import com.winlator.xserver.XServer
+import com.winlator.widget.XServerViewGL
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -53,8 +56,7 @@ internal data class MobileContext(
     }
 }
 
-private fun decodeMobile(pixel: (Int, Int) -> Int): MobileContext? =
-    MobileHudDecoder.decode(pixel)?.let { decoded ->
+private fun DecodedMobileHud.toMobileContext(): MobileContext = let { decoded ->
         MobileContext(
             enabled = decoded.enabled, panel = decoded.panel, bags = decoded.bags, typing = decoded.typing,
             interact = decoded.interact, editing = decoded.editing, dragging = decoded.dragging, pad = decoded.pad,
@@ -69,24 +71,44 @@ private fun decodeMobile(pixel: (Int, Int) -> Int): MobileContext? =
         )
     }
 
+private const val HUD_WIDTH = 156
+private const val HUD_HEIGHT = 376
+internal const val HUD_EXPIRY_MS = 250L
+
 private class MobileReader {
-    private val width = 156
-    private val height = 376
+    private val width = HUD_WIDTH
+    private val height = HUD_HEIGHT
     val buffer = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     private val pixels = IntArray(width * height)
     private val steps = intArrayOf(8, 7, 9, 6, 10, 5, 11, 4, 12)
     private var lastX = 0
     private var lastY = 0
     private var lastStep = 0f
+    var lastDecodeFailure = MobileHudDecodeFailure.none
+        private set
+    var pixelCopyResult: Int? = null
+    var projection: HudCaptureRegion? = null
 
-    private fun sample(x: Int, y: Int, step: Float) = decodeMobile { cx, cy ->
+    private fun sample(x: Int, y: Int, step: Float) = decodeCandidate { cx, cy ->
         val row = (y + 2 + cy * step).roundToInt()
         if (row < height) pixels[row * width + (x + 2 + cx * step).roundToInt()] else 0
     }
 
+    private fun decodeCandidate(pixel: (Int, Int) -> Int): MobileContext? {
+        val result = MobileHudDecoder.decodeDetailed(pixel)
+        if (result.failure.ordinal > lastDecodeFailure.ordinal) lastDecodeFailure = result.failure
+        return result.decoded?.toMobileContext()
+    }
+
+    fun resetCapture() {
+        lastDecodeFailure = MobileHudDecodeFailure.none
+        pixelCopyResult = null
+        projection = null
+    }
+
     fun read(): MobileContext? {
         buffer.getPixels(pixels, 0, width, 0, 0, width, height)
-        decodeMobile { x, y -> pixels[(2 + 4 * y) * width + 2 + 4 * x] }?.let { return it }
+        decodeCandidate { x, y -> pixels[(2 + 4 * y) * width + 2 + 4 * x] }?.let { return it }
         // Revalidate the last grid against fresh pixels, never reuse the HUD state.
         if (lastStep != 0f) sample(lastX, lastY, lastStep)?.let { return it }
         // Search the overscanned capture for the HUD cells when SurfaceView scaling or
@@ -110,10 +132,10 @@ private class MobileReader {
 }
 
 @Composable
-internal fun rememberMobileContext(server: XServer?): MobileContext? {
+internal fun rememberMobileContext(server: XServer?, diagnostics: VanillaTouchDiagnostics? = null): MobileContext? {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var context by remember(server) { mutableStateOf<MobileContext?>(null) }
-    LaunchedEffect(server, lifecycle) {
+    LaunchedEffect(server, lifecycle, diagnostics) {
         if (server == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val reader = MobileReader()
@@ -121,15 +143,21 @@ internal fun rememberMobileContext(server: XServer?): MobileContext? {
             var seen = 0L
             try {
                 while (true) {
-                    val view = PluviaApp.xServerView
-                    val sample = if (view?.getxServer() !== server) null else
-                        (view as? SurfaceView)?.readMobile(server, reader, handler)
+                    val view = PluviaApp.xServerView?.takeIf { it.getxServer() === server } as? SurfaceView
+                    reader.resetCapture()
+                    val surface = view?.captureSize()
+                    val sample = if (view != null && surface != null) view.readMobile(server, reader, handler, surface, diagnostics != null) else null
                     val now = SystemClock.uptimeMillis()
+                    diagnostics?.observe(VanillaTouchDiagnostics.Sample(surface, server.screenInfo.width.toInt(),
+                        server.screenInfo.height.toInt(), reader.projection, reader.pixelCopyResult,
+                        if (sample != null) MobileHudDecodeFailure.none else reader.lastDecodeFailure), sample, context, now)
                     if (sample != null) {
                         AssistantWorldState.observeMobileHud(server)
                         seen = now
-                        context = sample?.copy(pointerSampleTimeMs = now)
-                    } else if (now - seen > 250) context = null
+                        context = sample.copy(pointerSampleTimeMs = now)
+                    } else if (now - seen > HUD_EXPIRY_MS) {
+                        context = null
+                    }
                     val vanillaActive = sample != null && sample.profile == 4 && sample.enabled &&
                         !sample.editing && !sample.dragging
                     delay(when {
@@ -146,31 +174,60 @@ internal fun rememberMobileContext(server: XServer?): MobileContext? {
     return context
 }
 
-private suspend fun SurfaceView.readMobile(server: XServer, reader: MobileReader, handler: Handler): MobileContext? {
-    if (!isAttachedToWindow || !holder.surface.isValid) return null
-    val w = width
-    val h = height
-    val sw = server.screenInfo.width.toInt()
-    val sh = server.screenInfo.height.toInt()
+private fun SurfaceView.captureSize(): VanillaTouchDiagnostics.SurfaceSize {
+    val frame = holder.surfaceFrame
+    return VanillaTouchDiagnostics.SurfaceSize(width, height, frame.width(), frame.height())
+}
+
+internal data class HudCaptureRegion(
+    val scaleX: Double, val scaleY: Double, val top: Double, val edge: Double,
+    val left: Int, val regionTop: Int, val right: Int, val bottom: Int, val rendererViewport: Boolean,
+)
+
+internal fun projectHudCapture(
+    sw: Int, sh: Int, w: Int, h: Int, viewport: StickGeometry.Viewport? = null,
+): HudCaptureRegion? {
     if (sw < 68 || sh < 29 || w <= 0 || h <= 0) return null
     val scale = minOf(w.toDouble() / sw, h.toDouble() / sh)
-    val edge = (w + sw * scale) / 2
-    val top = (h - sh * scale) / 2
-    val regionWidth = (156 * scale).roundToInt()
-    val regionHeight = (376 * scale).roundToInt()
-    if (regionWidth > w || regionHeight > h) return null
-    val left = ((edge - 120 * scale).roundToInt()).coerceIn(0, w - regionWidth)
-    val regionTop = ((top - 19 * scale).roundToInt()).coerceIn(0, h - regionHeight)
-    val region = Rect(left, regionTop, left + regionWidth, regionTop + regionHeight)
+    val sx = viewport?.let { it.width.toDouble() / sw } ?: scale
+    val sy = viewport?.let { it.height.toDouble() / sh } ?: scale
+    val edge = viewport?.let { it.left.toDouble() + it.width } ?: (w + sw * scale) / 2
+    val top = viewport?.top?.toDouble() ?: (h - sh * scale) / 2
+    val regionWidth = (HUD_WIDTH * sx).roundToInt()
+    val regionHeight = (HUD_HEIGHT * sy).roundToInt()
+    if (regionWidth !in 1..w || regionHeight !in 1..h) return null
+    val left = ((edge - 120 * sx).roundToInt()).coerceIn(0, w - regionWidth)
+    val regionTop = ((top - 19 * sy).roundToInt()).coerceIn(0, h - regionHeight)
+    return HudCaptureRegion(sx, sy, top, edge, left, regionTop, left + regionWidth, regionTop + regionHeight, viewport != null)
+}
+
+private suspend fun SurfaceView.readMobile(
+    server: XServer, reader: MobileReader, handler: Handler, size: VanillaTouchDiagnostics.SurfaceSize, vanilla: Boolean,
+): MobileContext? {
+    val useFrame = vanilla && size.frameW > 0 && size.frameH > 0
+    val w = if (useFrame) size.frameW else size.viewW
+    val h = if (useFrame) size.frameH else size.viewH
+    val sw = server.screenInfo.width.toInt()
+    val sh = server.screenInfo.height.toInt()
+    val viewport = if (vanilla) (this as? XServerViewGL)?.renderer?.getHudCaptureViewport(w, h)?.let {
+        StickGeometry.Viewport(it.left, it.top, it.width(), it.height())
+    } else null
+    val projection = (projectHudCapture(sw, sh, w, h, viewport) ?: projectHudCapture(sw, sh, w, h)) ?: return null
+    reader.projection = projection
+    if (!isAttachedToWindow || !holder.surface.isValid) return null
+    val region = Rect(projection.left, projection.regionTop, projection.right, projection.bottom)
     return suspendCancellableCoroutine { continuation ->
         try {
             PixelCopy.request(this, region, reader.buffer, { result ->
                 if (!continuation.isActive) return@request
-                continuation.resume(if (result == PixelCopy.SUCCESS && w == width && h == height &&
+                reader.pixelCopyResult = result
+                continuation.resume(if (result == PixelCopy.SUCCESS && size.viewW == width && size.viewH == height &&
+                    (!vanilla || (size == captureSize() && holder.surface.isValid)) &&
                     PluviaApp.xServerView === this && PluviaApp.xServerView?.getxServer() === server
                 ) reader.read() else null)
             }, handler)
         } catch (_: IllegalArgumentException) {
+            reader.pixelCopyResult = PixelCopy.ERROR_SOURCE_INVALID
             continuation.resume(null)
         }
     }

@@ -3,9 +3,12 @@ package com.winlator.renderer;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.RectF;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.view.View;
+import androidx.annotation.Nullable;
+import app.gamenative.BuildConfig;
 
 // import com.winlator.R;
 // import com.winlator.XrActivity;
@@ -56,12 +59,31 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private boolean magnifierEnabled = true;
     private int surfaceWidth;
     private int surfaceHeight;
+    private volatile HudCaptureViewport hudCaptureViewport;
     private int renderTargetWidthOverride = 0;
     private int renderTargetHeightOverride = 0;
     private boolean sceneInitialized = false;
     private final EffectComposer effectComposer;
     private FrameRating frameRating;
     private volatile boolean flatPresentationEnabled = true;
+
+    private static final class HudCaptureViewport {
+        final int surfaceWidth;
+        final int surfaceHeight;
+        final float left;
+        final float top;
+        final float right;
+        final float bottom;
+
+        HudCaptureViewport(int surfaceWidth, int surfaceHeight, float left, float top, float right, float bottom) {
+            this.surfaceWidth = surfaceWidth;
+            this.surfaceHeight = surfaceHeight;
+            this.left = left;
+            this.top = top;
+            this.right = right;
+            this.bottom = bottom;
+        }
+    }
 
     public void setFlatPresentationEnabled(boolean enabled) {
         if (flatPresentationEnabled == enabled) return;
@@ -91,6 +113,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+        hudCaptureViewport = null;
         GPUImage.checkIsSupported();
 
         GLES20.glFrontFace(GLES20.GL_CCW);
@@ -130,6 +153,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
         surfaceWidth = width;
         surfaceHeight = height;
+        hudCaptureViewport = null;
         viewTransformation.update(width, height, xServer.screenInfo.width, xServer.screenInfo.height);
         viewportNeedsUpdate = true;
     }
@@ -156,6 +180,48 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         if (onFrameRenderedListener != null) {
             onFrameRenderedListener.run();
         }
+        if (BuildConfig.VANILLA_CLIENT) publishHudCaptureViewport();
+    }
+
+    private void publishHudCaptureViewport() {
+        int width = surfaceWidth;
+        int height = surfaceHeight;
+        HudCaptureViewport current = hudCaptureViewport;
+        if (width <= 0 || height <= 0 || effectComposer.hasEffects() || screenOffsetYRelativeToCursor ||
+                (magnifierEnabled && magnifierZoom != 1.0f)) {
+            if (current != null) hudCaptureViewport = null;
+            return;
+        }
+
+        float left;
+        float top;
+        float right;
+        float bottom;
+        if (fullscreen) {
+            left = 0;
+            top = 0;
+            right = width;
+            bottom = height;
+        }
+        else {
+            left = viewTransformation.viewOffsetX;
+            bottom = height - viewTransformation.viewOffsetY;
+            top = bottom - viewTransformation.viewHeight;
+            right = left + viewTransformation.viewWidth;
+        }
+
+        if (current == null || current.surfaceWidth != width || current.surfaceHeight != height ||
+                current.left != left || current.top != top || current.right != right || current.bottom != bottom) {
+            hudCaptureViewport = new HudCaptureViewport(width, height, left, top, right, bottom);
+        }
+    }
+
+    /** Last presented HUD viewport in top-left surface coordinates, if known for this size. */
+    @Nullable
+    public RectF getHudCaptureViewport(int surfaceWidth, int surfaceHeight) {
+        HudCaptureViewport viewport = hudCaptureViewport;
+        if (!flatPresentationEnabled || viewport == null || viewport.surfaceWidth != surfaceWidth || viewport.surfaceHeight != surfaceHeight) return null;
+        return new RectF(viewport.left, viewport.top, viewport.right, viewport.bottom);
     }
 
     void drawScene() {

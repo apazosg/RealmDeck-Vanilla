@@ -1791,7 +1791,10 @@ fun XServerScreen(
     val mobileContext = if (appId == WOW_CONTAINER_ID) {
         rememberMobileContext(xServerView?.getxServer())
     } else null
-    val vanillaHud = if (appId == VANILLA_CONTAINER_ID) rememberMobileContext(xServerView?.getxServer()) else null
+    val touchDiagnostics = remember(activity, appId, xServerView?.getxServer()) {
+        if (BuildConfig.VANILLA_CLIENT && appId == VANILLA_CONTAINER_ID) VanillaTouchDiagnostics(activity?.window) else null
+    }
+    val vanillaHud = if (appId == VANILLA_CONTAINER_ID) rememberMobileContext(xServerView?.getxServer(), touchDiagnostics) else null
     val classicTouchActive = vanillaHud?.enabled == true
     val classicHud = vanillaHud?.takeIf { it.enabled }
         ?: mobileContext?.takeIf { !BuildConfig.VANILLA_CLIENT && it.enabled && it.profile == 4 }
@@ -1871,6 +1874,7 @@ fun XServerScreen(
     }
     val mobileTouchActive = (appId == WOW_CONTAINER_ID && mobileContext?.enabled == true &&
         !mobileContext.pad && !hasPhysicalController) || classicTouchActive
+    SideEffect { touchDiagnostics?.mobileTouchActive = mobileTouchActive }
     val vanillaEnteredWorld = remember(appId, xServerView) { mutableStateOf(false) }
     val vanillaLoginRetry = remember(xServerView) { mutableStateOf(0) }
     val vanillaLoginTimedOut = remember(xServerView) { mutableStateOf(false) }
@@ -2097,6 +2101,10 @@ fun XServerScreen(
                 if (appId == VANILLA_CONTAINER_ID && !classicTouchActive && vanillaLoginTimedOut.value &&
                     event.actionMasked == MotionEvent.ACTION_UP) {
                     vanillaLoginRetry.value++
+                }
+                if (vanillaHud == null &&
+                    (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN)) {
+                    touchDiagnostics?.firstTouchWithoutHud()
                 }
                 val inputContext = if (appId == VANILLA_CONTAINER_ID && !classicTouchActive) directTouch
                     else if (mobileTouchActive) touchContext else null

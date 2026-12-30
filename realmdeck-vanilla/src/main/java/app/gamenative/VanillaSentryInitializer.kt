@@ -13,6 +13,9 @@ import io.sentry.SentryOptions
 import io.sentry.android.core.SentryAndroid
 import io.sentry.android.timber.SentryTimberIntegration
 import app.gamenative.ui.screen.wow.redactDownloadMessage
+import app.gamenative.ui.screen.xserver.VanillaTouchDiagnostics
+import io.sentry.SentryEvent
+import io.sentry.protocol.Message
 
 /** Vanilla-only startup hook; keeps references to the SDK out of the shared Application. */
 class VanillaSentryInitializer : ContentProvider() {
@@ -42,6 +45,7 @@ class VanillaSentryInitializer : ContentProvider() {
             options.beforeSend = SentryOptions.BeforeSendCallback { event, hint ->
                 event.user = null
                 val isDownloadFailure = event.getTag("download.failure") == "download_failed"
+                if (event.contexts.containsKey("vanilla_touch")) hint.clearAttachments()
                 event.exceptions?.forEach { exception ->
                     exception.value = exception.value?.let {
                         if (isDownloadFailure) redactDownloadMessage(it) else VanillaLaunchDiagnostics.redact(it)
@@ -62,7 +66,18 @@ class VanillaSentryInitializer : ContentProvider() {
                 transaction.apply { user = null }
             }
         }
-        if (Sentry.isEnabled()) VanillaLaunchDiagnostics.reporter = LaunchReporter
+        if (Sentry.isEnabled()) {
+            VanillaLaunchDiagnostics.reporter = LaunchReporter
+            VanillaTouchDiagnostics.reporter = { type, data ->
+                val name = "vanilla_touch_${type.id}"
+                Sentry.captureEvent(SentryEvent().apply {
+                    message = Message().apply { setMessage(name) }
+                    level = if (type.warning) SentryLevel.WARNING else SentryLevel.INFO
+                    fingerprints = listOf(name)
+                    contexts["vanilla_touch"] = data
+                })
+            }
+        }
         return true
     }
 

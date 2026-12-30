@@ -30,34 +30,52 @@ data class DecodedMobileHud(
     val pointerSequence: Int = -1,
 )
 
+enum class MobileHudDecodeFailure { none, signature, profile, missingControl, other }
+
+class MobileHudDecodeResult internal constructor(
+    val decoded: DecodedMobileHud?,
+    val failure: MobileHudDecodeFailure,
+)
+
 object MobileHudDecoder {
+    private val signatureFailure = MobileHudDecodeResult(null, MobileHudDecodeFailure.signature)
+    private val profileFailure = MobileHudDecodeResult(null, MobileHudDecodeFailure.profile)
+    private val missingControlFailure = MobileHudDecodeResult(null, MobileHudDecodeFailure.missingControl)
+
     // 13 x 7 monochrome cells (13 x 11 for Vanilla), 4 source pixels per side, LSB first.
     fun decode(pixel: (Int, Int) -> Int): DecodedMobileHud? {
+        return decodeCore(pixel).decoded
+    }
+
+    /** Decodes once and reports why a rejected HUD candidate failed. Rejections reuse singleton results. */
+    fun decodeDetailed(pixel: (Int, Int) -> Int): MobileHudDecodeResult = decodeCore(pixel)
+
+    private fun decodeCore(pixel: (Int, Int) -> Int): MobileHudDecodeResult {
         var bits = 0L
         for (i in 0..64) {
             val rgb = pixel(i % 13, i / 13)
             val sum = (rgb and 255) + (rgb shr 8 and 255) + (rgb shr 16 and 255)
-            if (sum in 180..585) return null
+            if (sum in 180..585) return signatureFailure
             val on = sum > 585
             if (i == 64) {
-                if (on != (bits.countOneBits() % 2 == 1)) return null
+                if (on != (bits.countOneBits() % 2 == 1)) return signatureFailure
             } else if (on) bits = bits or (1L shl i)
-            if (i == 7 && bits != 0xD3L) return null
+            if (i == 7 && bits != 0xD3L) return signatureFailure
         }
         val profile = (bits ushr 56 and 63L).toInt()
-        if (profile !in 1..2 && profile != 4) return null
+        if (profile !in 1..2 && profile != 4) return profileFailure
         val jump = decodeControl(5, pixel)
         val base = mobileValues(bits, profile, jump).copy(autoLoot = bits and (1L shl 62) != 0L)
-        if (profile != 4) return base
+        if (profile != 4) return MobileHudDecodeResult(base, MobileHudDecodeFailure.none)
         val stick = decodeControl(7, pixel)
         val settings = decodeControl(9, pixel)
-        if (jump == 0 || stick == 0 || settings == 0) return null
+        if (jump == 0 || stick == 0 || settings == 0) return missingControlFailure
         val x = controlFraction(settings, 0)
         val y = controlFraction(settings, 8)
         val radius = controlFraction(settings, 16) / 2f
         // Touch.lua reports a percentage of the wheel's base scale, not its absolute scale.
         val scale = 1.86f * base.stickSize * 255f / 100f
-        return base.copy(
+        val decoded = base.copy(
             wheelBounds = MobileHudBounds(
                 base.stickX - (162f * scale + 3f) / 1440f, base.stickY - (162f * scale + 2f) / 664f,
                 base.stickX + (75f * scale + 3f) / 1440f, base.stickY + (73f * scale + 2f) / 664f,
@@ -72,6 +90,7 @@ object MobileHudDecoder {
             pointerY = decodePointer(pixel)?.let { (it ushr 9 and 255) / 255f } ?: 0f,
             pointerSequence = decodePointer(pixel)?.let { (it ushr 17 and 63) } ?: -1,
         )
+        return MobileHudDecodeResult(decoded, MobileHudDecodeFailure.none)
     }
 
     private fun controlFraction(value: Int, shift: Int) = (value ushr shift and 255) / 255f
