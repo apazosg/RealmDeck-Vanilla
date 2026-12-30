@@ -202,7 +202,13 @@ class VanillaLaunchDiagnosticsTest {
         VanillaLaunchDiagnostics.reporter = object : VanillaLaunchDiagnostics.Reporter {
             override fun breadcrumb(phase: String) = Unit
             override fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>) = Unit
-            override fun captureGraphics(event: String, signature: String, data: Map<String, Any>) { graphics += event; graphicsLatch.countDown() }
+            override fun captureGraphics(event: String, signature: String, data: Map<String, Any>) {
+                assertEquals("window", data["frames_source"])
+                assertEquals(1L, data["window_updates"])
+                assertEquals(0L, data["renderer_frames"])
+                graphics += event
+                graphicsLatch.countDown()
+            }
         }
         var clock = 10_000L
         VanillaLaunchDiagnostics.clockMillis = { clock }
@@ -213,6 +219,93 @@ class VanillaLaunchDiagnosticsTest {
         VanillaLaunchDiagnostics.watchdogTick()
         assertTrue(graphicsLatch.await(5, TimeUnit.SECONDS))
         assertEquals(listOf("graphics_stall"), graphics)
+    }
+
+    @Test
+    fun glFramesMeasureFpsAndPreventFirstFrameTimeoutWithoutWindowUpdates() = checkRendererFrames(false)
+
+    @Test
+    fun windowCallbacksDoNotDoubleCountBeforeOrAfterRendererTakesOver() = checkRendererFrames(true)
+
+    private fun checkRendererFrames(withWindowUpdates: Boolean) {
+        val graphics = mutableListOf<Map<String, Any>>()
+        val delivered = CountDownLatch(1)
+        VanillaLaunchDiagnostics.reporter = object : VanillaLaunchDiagnostics.Reporter {
+            override fun breadcrumb(phase: String) = Unit
+            override fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>) = Unit
+            override fun captureGraphics(event: String, signature: String, data: Map<String, Any>) {
+                synchronized(graphics) { graphics += data }
+                delivered.countDown()
+            }
+        }
+        var clock = 1_000L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        val guest = VanillaLaunchDiagnostics.prepareGuest(EnvVars(), createTempDir())!!
+        VanillaLaunchDiagnostics.rendererFrameUpdate() // No game window yet.
+        VanillaLaunchDiagnostics.gameWindowMapped(17)
+        VanillaLaunchDiagnostics.setForeground(false)
+        VanillaLaunchDiagnostics.rendererFrameUpdate()
+        VanillaLaunchDiagnostics.setForeground(true)
+        VanillaLaunchDiagnostics.setSuspended(true)
+        VanillaLaunchDiagnostics.rendererFrameUpdate()
+        VanillaLaunchDiagnostics.setSuspended(false)
+        if (withWindowUpdates) VanillaLaunchDiagnostics.frameUpdate()
+        val intervals = if (withWindowUpdates) 1 else 30
+        repeat(intervals) {
+            val intervalStart = clock
+            repeat(120) { i ->
+                clock = intervalStart + (i + 1) * 2_000L / 120
+                VanillaLaunchDiagnostics.rendererFrameUpdate()
+                if (withWindowUpdates) VanillaLaunchDiagnostics.frameUpdate()
+            }
+            VanillaLaunchDiagnostics.watchdogTick()
+        }
+        assertFalse(VanillaLaunchDiagnostics.isPending())
+        guest.line("VK_ERROR_DEVICE_LOST")
+        assertTrue(delivered.await(5, TimeUnit.SECONDS))
+        val data = synchronized(graphics) { graphics.single() }
+        assertEquals("renderer", data["frames_source"])
+        assertEquals(intervals * 120L, data["renderer_frames"])
+        assertEquals(if (withWindowUpdates) 121L else 0L, data["window_updates"])
+        assertEquals(60.0, data["fps_recent"])
+        assertEquals(List(minOf(intervals, 10)) { 60.0 }, data["fps_samples"])
+        assertEquals("graphics_driver_error", data["graphics.event"])
+    }
+
+    @Test
+    fun liveHudAtFirstFrameDeadlineCompletesLaunchWithoutFabricatingFrame() {
+        val graphics = mutableListOf<Map<String, Any>>()
+        val delivered = CountDownLatch(1)
+        VanillaLaunchDiagnostics.reporter = object : VanillaLaunchDiagnostics.Reporter {
+            override fun breadcrumb(phase: String) { phases += phase }
+            override fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>) = Unit
+            override fun captureGraphics(event: String, signature: String, data: Map<String, Any>) {
+                synchronized(graphics) { graphics += data }
+                if (event == "graphics_driver_error") delivered.countDown()
+            }
+        }
+        var clock = 100L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        val guest = VanillaLaunchDiagnostics.prepareGuest(EnvVars(), createTempDir())!!
+        VanillaLaunchDiagnostics.gameWindowMapped(21)
+        clock = 55_100L
+        VanillaLaunchDiagnostics.noteValidHudSample()
+        clock += 5_000L
+        VanillaLaunchDiagnostics.watchdogTick()
+        assertFalse(VanillaLaunchDiagnostics.isPending())
+        assertEquals(listOf("launch_requested", "first_frame/hud_alive"), phases)
+        clock = 75_100L
+        VanillaLaunchDiagnostics.noteValidHudSample()
+        VanillaLaunchDiagnostics.watchdogTick()
+        guest.line("VK_ERROR_DEVICE_LOST")
+        assertTrue(delivered.await(5, TimeUnit.SECONDS))
+        val data = synchronized(graphics) { graphics.single() }
+        assertEquals("graphics_driver_error", data["graphics.event"])
+        assertEquals("hud", data["frames_source"])
+        assertEquals(0.0, data["fps_recent"])
+        assertEquals(-1L, data["last_frame_age_ms"])
     }
 
     @Test

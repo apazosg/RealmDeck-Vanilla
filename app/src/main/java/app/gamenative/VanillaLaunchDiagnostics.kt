@@ -48,6 +48,10 @@ internal object VanillaLaunchDiagnostics {
     private val mappedWindowIds = mutableSetOf<Int>()
     private var lastFrameAt = 0L
     private var frameCount = 0L
+    private var rendererFrames = 0L
+    private var windowUpdates = 0L
+    private var framesSource = "window"
+    private var lastValidHudSampleAt: Long? = null
     private var sampledFrameCount = 0L
     private var lowFpsSince = -1L
     private var recentFps = 0.0
@@ -81,6 +85,10 @@ internal object VanillaLaunchDiagnostics {
         mappedWindowIds.clear()
         lastFrameAt = 0L
         frameCount = 0L
+        rendererFrames = 0L
+        windowUpdates = 0L
+        framesSource = "window"
+        lastValidHudSampleAt = null
         sampledFrameCount = 0L
         lowFpsSince = -1L
         recentFps = 0.0
@@ -199,13 +207,39 @@ internal object VanillaLaunchDiagnostics {
     internal fun frameUpdate() = synchronized(lock) {
         if (!active || exiting) return@synchronized
         val at = now()
+        if (foreground && !suspended) windowUpdates++
+        if (framesSource == "renderer") return@synchronized
+        if (framesSource == "hud") framesSource = "window"
+        recordFrameLocked(at, foreground && !suspended)
+    }
+
+    internal fun rendererFrameUpdate() = synchronized(lock) {
+        if (!active || exiting || !foreground || suspended || mappedWindowIds.isEmpty()) return@synchronized
+        val at = now()
+        rendererFrames++
+        if (framesSource != "renderer") {
+            // Discard any window samples from this watchdog interval when changing sources.
+            sampledFrameCount = frameCount
+            framesSource = "renderer"
+        }
+        recordFrameLocked(at, countForFps = true)
+    }
+
+    internal fun noteValidHudSample() = synchronized(lock) {
+        if (!active || exiting || !foreground || suspended || mappedWindowIds.isEmpty()) return@synchronized
+        lastValidHudSampleAt = now()
+    }
+
+    private fun hudAliveLocked(at: Long): Boolean = lastValidHudSampleAt?.let { at - it in 0L..10_000L } == true
+
+    private fun recordFrameLocked(at: Long, countForFps: Boolean) {
         if (!firstFrameSeen) {
             val launchWasPending = launchPendingLocked()
             firstFrameAt = at
             if (launchWasPending) reporter?.breadcrumb("first_frame")
         }
         lastFrameAt = at
-        if (foreground && !suspended) frameCount++
+        if (countForFps) frameCount++
     }
 
     internal fun setForeground(value: Boolean) = synchronized(lock) {
@@ -247,14 +281,15 @@ internal object VanillaLaunchDiagnostics {
         if (fpsSamples.size == 10) fpsSamples.removeFirst()
         fpsSamples.addLast(recentFps)
         val firstFrame = firstFrameAt
+        val hudAlive = hudAliveLocked(at)
         if (firstFrame != null) {
             val age = at - maxOf(lastFrameAt, eligibleSince)
-            if (age >= 15_000L) {
+            if (!hudAlive && age >= 15_000L) {
                 pendingDegradation = false
                 reportGraphicsLocked("graphics_stall", "last_frame_age", "$age ms without updates", "graphics_stall")
                 return
             }
-            if (recentFps < 5.0) {
+            if (!hudAlive && recentFps < 5.0) {
                 if (lowFpsSince < 0L) lowFpsSince = maxOf(firstFrame, eligibleSince, at - elapsed)
                 lowFpsHadFrames = lowFpsHadFrames || delta > 0
                 val key = "graphics_severe_degradation|low_fps|${extras["game"] ?: extras["app_id"] ?: "wow"}"
@@ -265,7 +300,11 @@ internal object VanillaLaunchDiagnostics {
             } else { lowFpsSince = -1L; lowFpsHadFrames = false; pendingDegradation = false }
         }
         val mappedAge = at - maxOf(gameWindowMappedAt, eligibleSince)
-        if (!firstFrameSeen && mappedWindowIds.isNotEmpty() && mappedAge >= 60_000L)
+        if (!firstFrameSeen && mappedWindowIds.isNotEmpty() && mappedAge >= 60_000L && hudAlive) {
+            firstFrameAt = at
+            framesSource = "hud"
+            reporter?.breadcrumb("first_frame/hud_alive")
+        } else if (!firstFrameSeen && mappedWindowIds.isNotEmpty() && mappedAge >= 60_000L)
             reportGraphicsLocked("graphics_first_frame_timeout", "mapped_window_age", "$mappedAge ms mapped without updates", "graphics_first_frame_timeout")
     }
 
@@ -319,6 +358,9 @@ internal object VanillaLaunchDiagnostics {
         val data = LinkedHashMap(extras)
         data["signature"] = signature
         data["graphics.event"] = event
+        data["frames_source"] = framesSource
+        data["renderer_frames"] = rendererFrames
+        data["window_updates"] = windowUpdates
         data["trigger_source"] = source
         data["trigger_line"] = redactGuestLine(trigger)
         data["last_frame_age_ms"] = if (lastFrameAt == 0L) -1L else now() - lastFrameAt
@@ -367,6 +409,10 @@ internal object VanillaLaunchDiagnostics {
 
     private fun emitPendingDegradationLocked() {
         if (!pendingDegradation) return
+        if (hudAliveLocked(now())) {
+            pendingDegradation = false
+            return
+        }
         reportGraphicsLocked("graphics_degraded_exit", "watchdog", "degraded graphics before exit", "graphics_degraded_exit")
     }
 

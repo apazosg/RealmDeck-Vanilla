@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Window
 import app.gamenative.BuildConfig
+import app.gamenative.VanillaLaunchDiagnostics
 import app.realmdeck.core.xserver.MobileHudDecodeFailure
 
 internal class VanillaTouchDiagnostics(private val window: Window?) {
@@ -31,6 +32,7 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
         if (hud == null) consecutiveMisses++ else {
             consecutiveMisses = 0
             lastSampleAt = now
+            if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.noteValidHudSample()
         }
         sample.surface?.let { surface ->
             if (previousSurface != null && previousSurface != surface) emit(Type.SURFACE_CHANGED, now, hud ?: previousHud)

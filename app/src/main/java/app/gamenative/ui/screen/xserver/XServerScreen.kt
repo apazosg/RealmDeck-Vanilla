@@ -2201,7 +2201,9 @@ fun XServerScreen(
                     renderer.setSfCompatMode(container.sfCompatMode)
                 }
                 applyMouseCursorVisibility()
+                val trackVanillaGlFrames = BuildConfig.VANILLA_CLIENT && appId == VANILLA_CONTAINER_ID && renderer is GLRenderer
                 renderer.setOnFrameRenderedListener {
+                    if (trackVanillaGlFrames) app.gamenative.VanillaLaunchDiagnostics.rendererFrameUpdate()
                     if (shouldTrackDisplayedFrames.get()) {
                         val frameTime = SystemClock.elapsedRealtime()
                         (context as? Activity)?.runOnUiThread {
