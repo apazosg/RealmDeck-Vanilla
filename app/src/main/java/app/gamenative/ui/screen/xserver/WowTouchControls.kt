@@ -35,21 +35,26 @@ import com.winlator.xserver.XKeycode
 import com.winlator.xserver.XServer
 
 @Composable
-internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRouter: WowTouchRouter) {
+internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRouter: WowTouchRouter, editingVisualOnly: Boolean = false) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val view = LocalView.current
         val opacity = context.opacity.coerceIn(0f, 1f)
         val viewport = xServer?.let {
-            WowTouchRouter.centeredViewport(
+            StickGeometry.centeredViewport(
                 constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(),
                 it.screenInfo.width.toFloat(), it.screenInfo.height.toFloat(),
             )
         }
-        val knobDiameter = viewport?.let { context.stickSize * it.height * 0.4f } ?: 0f
-        val panelCoversStick = context.panel && viewport != null &&
-            (context.stickX - context.panelRight) * viewport.width < context.stickSize * viewport.height / 2f
-        if (viewport != null && knobDiameter > 0f && (!panelCoversStick || touchRouter.stickActive.value)) {
-            val stickDiameter = context.stickSize * viewport.height
+        val geometryProfile = if (app.gamenative.BuildConfig.VANILLA_CLIENT && context.profile == 4) 4 else -1
+        val stick = viewport?.let { StickGeometry.stickGeometry(it, context.stickX, context.stickY, context.stickSize, geometryProfile) }
+        val panelCoversStick = viewport != null && stick != null &&
+            StickGeometry.panelCoversStick(context.panel, context.panelRight, geometryProfile, context.stickX, viewport, stick)
+        val drawStick = stick != null && StickGeometry.shouldDrawStick(
+            panelCoversStick, editingVisualOnly, touchRouter.stickActive.value, stick.radius,
+        )
+        val knobDiameter = stick?.radius?.times(0.8f) ?: 0f
+        if (viewport != null && stick != null && drawStick && !editingVisualOnly) {
+            val stickDiameter = stick.diameter
             val animDuration = if (touchRouter.stickActive.value) 0 else 160
             val originX = animateFloatAsState(
                 if (touchRouter.stickActive.value) touchRouter.stickOriginOffset.value.x else 0f,
@@ -71,8 +76,8 @@ internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRo
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            (viewport.left + context.stickX * viewport.width + originX - stickDiameter / 2f).roundToInt(),
-                            (viewport.top + context.stickY * viewport.height + originY - stickDiameter / 2f).roundToInt(),
+                            (stick.centerX + originX - stickDiameter / 2f).roundToInt(),
+                            (stick.centerY + originY - stickDiameter / 2f).roundToInt(),
                         )
                     }
                     .size(with(androidx.compose.ui.platform.LocalDensity.current) { stickDiameter.toDp() })
@@ -84,8 +89,8 @@ internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRo
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            (viewport.left + context.stickX * viewport.width + originX + knobX - knobDiameter / 2f).roundToInt(),
-                            (viewport.top + context.stickY * viewport.height + originY + knobY - knobDiameter / 2f).roundToInt(),
+                            (stick.centerX + originX + knobX - knobDiameter / 2f).roundToInt(),
+                            (stick.centerY + originY + knobY - knobDiameter / 2f).roundToInt(),
                         )
                     }
                     .size(with(androidx.compose.ui.platform.LocalDensity.current) { knobDiameter.toDp() })
@@ -100,7 +105,16 @@ internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRo
                     .alpha(opacity * if (touchRouter.stickActive.value) 0.9f else 0.55f),
             )
         }
-        if (viewport != null && context.jumpSize > 0f) {
+        if (viewport != null && stick != null && drawStick && editingVisualOnly) {
+            Box(
+                Modifier
+                    .offset { IntOffset((stick.centerX - stick.radius).roundToInt(), (stick.centerY - stick.radius).roundToInt()) }
+                    .size(with(androidx.compose.ui.platform.LocalDensity.current) { stick.diameter.toDp() })
+                    .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                    .alpha(opacity),
+            )
+        }
+        if (!editingVisualOnly && viewport != null && context.jumpSize > 0f) {
             val jumpDiameter = context.jumpSize * viewport.height
             Box(
                 modifier = Modifier
@@ -134,7 +148,7 @@ internal fun WowTouchControls(context: MobileContext, xServer: XServer?, touchRo
                 }
             }
         }
-        if (context.interact) {
+        if (!editingVisualOnly && context.interact) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

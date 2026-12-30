@@ -2891,11 +2891,13 @@ fun XServerScreen(
             app.gamenative.ui.screen.wow.VanillaChat(xServer = xServerView?.getxServer())
         }
 
-        if (mobileTouchActive && touchContext != null && !touchContext.editing) {
+        if (mobileTouchActive && touchContext != null &&
+            (!touchContext.editing || (BuildConfig.VANILLA_CLIENT && touchContext.profile == 4))) {
             WowTouchControls(
                 context = touchContext,
                 xServer = xServerView?.getxServer(),
                 touchRouter = wowTouchRouter,
+                editingVisualOnly = touchContext.editing,
             )
         }
 

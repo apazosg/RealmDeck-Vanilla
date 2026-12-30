@@ -7,21 +7,13 @@ import androidx.compose.ui.geometry.Offset
 import com.winlator.xserver.Pointer
 import com.winlator.xserver.XKeycode
 import com.winlator.xserver.XServer
+import app.gamenative.BuildConfig
 import kotlin.math.hypot
 
 /** Routes each WoW touch from its initial down event until it ends. */
 internal class WowTouchRouter {
-    internal data class Viewport(val left: Float, val top: Float, val width: Float, val height: Float)
-
     internal companion object {
         private const val TAP_DURATION_MS = 250L
-
-        fun centeredViewport(width: Float, height: Float, screenWidth: Float, screenHeight: Float): Viewport {
-            val scale = minOf(width / screenWidth, height / screenHeight)
-            val viewportWidth = screenWidth * scale
-            val viewportHeight = screenHeight * scale
-            return Viewport((width - viewportWidth) / 2f, (height - viewportHeight) / 2f, viewportWidth, viewportHeight)
-        }
     }
 
     private enum class Owner { STICK, JUMP, PANEL, WORLD, PENDING }
@@ -87,9 +79,13 @@ internal class WowTouchRouter {
                 val inWheel = if (context.rightClickInteract) {
                     onActionWheel || context.settingsBounds?.contains(Offset(u, v)) == true
                 } else u >= 0.72f && v >= 0.72f
-                val stickX = viewport.left + context.stickX * viewport.width
-                val stickY = viewport.top + context.stickY * viewport.height
-                val radius = context.stickSize * viewport.height / 2f
+                val stick = StickGeometry.stickGeometry(
+                    viewport, context.stickX, context.stickY, context.stickSize,
+                    if (BuildConfig.VANILLA_CLIENT && context.profile == 4) 4 else -1,
+                )
+                val stickX = stick.centerX
+                val stickY = stick.centerY
+                val radius = stick.radius
                 val inStick = !editing && !stickActive.value && !inWheel && radius > 0f &&
                     fingers.values.none { it.owner == Owner.PENDING && it.pendingStick } &&
                     (hypot(x - stickX, y - stickY) <= radius ||
@@ -338,10 +334,11 @@ internal class WowTouchRouter {
         if (finger.pendingStick && !panel) {
             finger.owner = Owner.STICK
             stickActive.value = true
-            stickOriginOffset.value = Offset(
-                finger.downX - (viewport.left + context.stickX * viewport.width),
-                finger.downY - (viewport.top + context.stickY * viewport.height),
+            val stick = StickGeometry.stickGeometry(
+                viewport, context.stickX, context.stickY, context.stickSize,
+                if (BuildConfig.VANILLA_CLIENT && context.profile == 4) 4 else -1,
             )
+            stickOriginOffset.value = Offset(finger.downX - stick.centerX, finger.downY - stick.centerY)
             stickKnobOffset.value = Offset.Zero
             return
         }
@@ -383,14 +380,18 @@ internal class WowTouchRouter {
     ) {
         val viewport = viewport(xServer, width, height)
         val stickSize = context.stickSize
-        val radius = (stickSize * viewport.height / 2f).coerceAtLeast(1f)
+        val geometry = StickGeometry.stickGeometry(
+            viewport, context.stickX, context.stickY, stickSize,
+            if (BuildConfig.VANILLA_CLIENT && context.profile == 4) 4 else -1,
+        )
+        val radius = geometry.radius
         val offsetX = x - finger.downX
         val offsetY = y - finger.downY
         val distance = hypot(offsetX, offsetY)
         val visualRadius = (radius - radius * 0.4f).coerceAtLeast(0f)
         val visualScale = if (distance > visualRadius && distance > 0f) visualRadius / distance else 1f
         stickKnobOffset.value = Offset(offsetX * visualScale, offsetY * visualScale)
-        val axisScale = maxOf(radius, distance)
+        val axisScale = maxOf(radius, distance, 1f)
         val dx = offsetX / axisScale
         val dy = offsetY / axisScale
         fun axisKey(value: Float, negative: XKeycode, positive: XKeycode, existing: Set<XKeycode>): XKeycode? = when {
@@ -436,7 +437,7 @@ internal class WowTouchRouter {
         xServer.injectPointerMove(px, py)
     }
 
-    private fun viewport(xServer: XServer, width: Float, height: Float) = centeredViewport(
+    private fun viewport(xServer: XServer, width: Float, height: Float) = StickGeometry.centeredViewport(
         width, height, xServer.screenInfo.width.toFloat(), xServer.screenInfo.height.toFloat(),
     )
 
