@@ -42,6 +42,7 @@ internal suspend fun downloadVanillaFile(
     onBytes: (Long) -> Unit,
     backoff: suspend (Long) -> Unit = { delay(it) },
     onMismatch: suspend () -> Pair<Long, String>? = { null },
+    onAcceptMismatch: ((written: Long, actualSha1: String) -> Boolean)? = null,
     onAttempt: (Int, Int) -> Unit = { _, _ -> },
     onHttpStatus: (Int) -> Unit = {},
     onVerify: () -> Unit = {},
@@ -149,6 +150,13 @@ internal suspend fun downloadVanillaFile(
                 requiredSha1 = refreshed.second
                 if (!overlong && temporary.length() == requiredSize && sha1(temporary, context) == requiredSha1) return responseEtag
             }
+            // A fully transferred body that still doesn't match the manifest can be kept with a
+            // warning (0.3.1 behaviour): OctoWoW sometimes serves files ahead of its manifest.
+            val actualSha1 = sha1(temporary, context)
+            if (onAcceptMismatch?.invoke(temporary.length(), actualSha1) == true) {
+                onBytes(requiredSize)
+                return responseEtag
+            }
             retry = true
             if (temporary.length() >= requiredSize && !temporary.delete()) throw IOException("Couldn't reset ${temporary.name}")
         }
@@ -238,6 +246,8 @@ internal suspend fun installVanillaClient(
     var completedBytes = 0L
     var reportedPercent = -1
     var manifestRefreshed = false
+    val unverified = mutableListOf<String>()
+    val acceptedMismatches = mutableSetOf<String>()
     val prefs = context.getSharedPreferences("vanilla", Context.MODE_PRIVATE)
     val snapshot = readSnapshot(prefs.getString(SNAPSHOT_KEY + root.path, null))
     val previousOverrideEtag = prefs.getString(OVERRIDE_ETAG_KEY + root.path, null)
@@ -277,7 +287,7 @@ internal suspend fun installVanillaClient(
         val forceDownload = entry.path == OVERRIDE_NAME && overrideChanged && entry.path !in downloadedOverrides
         destination.parentFile?.mkdirs()
         if (forceDownload && temporary.exists() && !temporary.delete()) throw IOException("Couldn't reset ${temporary.name}")
-        val unchanged = !manifestRefreshed && snapshot?.files?.get(entry.path) == entry && destination.isFile && destination.length() == entry.size
+        val unchanged = !manifestRefreshed && snapshot?.files?.get(entry.path) == entry && destination.isFile
         val validDestination = !forceDownload && (unchanged || matches(destination, entry, coroutineContext))
         val validTemporary = !forceDownload && matches(temporary, entry, coroutineContext)
         if (validDestination) {
@@ -330,6 +340,14 @@ internal suspend fun installVanillaClient(
                     }
                 }
             },
+            onAcceptMismatch = { written, _ ->
+                if (entry.path in acceptedMismatches) true else {
+                    acceptedMismatches += entry.path
+                    unverified += entry.path
+                    onStatus("Kept ${entry.path} even though it doesn't match the OctoWoW manifest (${entry.size} -> $written bytes)")
+                    true
+                }
+            },
             onAttempt = { attempt, attempts ->
                 failureProgress?.snapshot = VanillaDownloadFailureSnapshot(
                     phase = downloadPhase,
@@ -357,8 +375,11 @@ internal suspend fun installVanillaClient(
         putString(SNAPSHOT_KEY + root.path, serializeSnapshot(effectiveManifest))
         if (overrideEtag != null) putString(OVERRIDE_ETAG_KEY + root.path, overrideEtag)
     }.apply()
-    onStatus("Vanilla client installed successfully.")
-    return emptyList()
+    onStatus(
+        if (unverified.isEmpty()) "Vanilla client installed successfully."
+        else "Vanilla client installed with ${unverified.size} file(s) that didn't match the OctoWoW manifest: ${unverified.joinToString(", ")}"
+    )
+    return unverified
 }
 
 private suspend fun fetchVanillaManifest(): VanillaManifest {

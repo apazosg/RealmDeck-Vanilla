@@ -56,7 +56,7 @@ internal fun redactDownloadMessage(message: String): String = message
 internal object VanillaDownloadSentryReporter : VanillaDownloadFailureReporter {
     override fun capture(error: Throwable?, data: Map<String, Any>) {
         val scope = ScopeCallback { current ->
-            current.clear()
+            current.clearBreadcrumbs()
             current.setTag("download.failure", "download_failed")
             current.fingerprint = listOf("download_failed")
             current.setContexts("download", data)

@@ -299,6 +299,42 @@ class VanillaClientDownloaderTest {
         assertArrayEquals(actual, temporary.readBytes())
     }
 
+    @Test fun acceptsCompleteBodyAheadOfManifestWhenCallerKeepsItAsUnverified() = runBlocking {
+        // Reproduces REALMDECK-VANILLA-7: OctoWoW served 15356 bytes while the manifest said 15355.
+        val manifest = ByteArray(15355) { 'a'.code.toByte() }
+        val served = manifest + byteArrayOf('b'.code.toByte())
+        server.enqueue(MockResponse().setBody(String(served, Charsets.US_ASCII)).setHeader("ETag", "\"override\""))
+        val temporary = File(directory, "override.tmp")
+        var accepted: Pair<Long, String>? = null
+        val etag = downloadVanillaFile(
+            OkHttpClient(), server.url("/file").toString(), temporary, manifest.size.toLong(), sha1(manifest),
+            onBytes = {}, backoff = { throw AssertionError("Expected acceptance without retry") },
+            onMismatch = { null },
+            onAcceptMismatch = { written, actual -> accepted = written to actual; true },
+        )
+        assertEquals("\"override\"", etag)
+        assertEquals(1, server.requestCount)
+        assertEquals(15356L to sha1(served), accepted)
+        assertArrayEquals(served, temporary.readBytes())
+    }
+
+    @Test fun stillRejectsMismatchWhenCallerDoesNotKeepIt() = runBlocking {
+        val expected = ByteArray(10) { 'a'.code.toByte() }
+        val served = ByteArray(10) { 'b'.code.toByte() }
+        repeat(5) { server.enqueue(MockResponse().setBody(String(served, Charsets.US_ASCII))) }
+        val temporary = File(directory, "strict.tmp")
+        try {
+            downloadVanillaFile(
+                OkHttpClient(), server.url("/file").toString(), temporary, expected.size.toLong(), sha1(expected),
+                onBytes = {}, backoff = { },
+                onMismatch = { null },
+                onAcceptMismatch = { _, _ -> false },
+            )
+            throw AssertionError("Expected the mismatch to be rejected")
+        } catch (_: java.io.IOException) { }
+        assertEquals(5, server.requestCount)
+    }
+
     private suspend fun download(file: File, content: ByteArray, onBytes: (Long) -> Unit = {}) {
         downloadVanillaFile(
             client = OkHttpClient(), url = server.url("/file").toString(), temporary = file,
