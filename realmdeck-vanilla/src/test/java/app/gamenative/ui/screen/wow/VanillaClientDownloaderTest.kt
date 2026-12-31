@@ -230,17 +230,47 @@ class VanillaClientDownloaderTest {
         assertArrayEquals(content, temporary.readBytes())
     }
 
-    @Test fun fiveCutsPreservePartialAndUseBoundedBackoff() = runBlocking {
+    @Test fun noProgressExhaustsConsecutiveAttemptsWithJitteredBackoff() = runBlocking {
         val content = ByteArray(100) { it.toByte() }
-        repeat(5) { server.enqueue(MockResponse().setBody(String(content)).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)) }
+        repeat(5) { server.enqueue(MockResponse().setResponseCode(503)) }
         val temporary = File(directory, "cut-limit.tmp")
         val delays = mutableListOf<Long>()
         try {
             downloadVanillaFile(OkHttpClient(), server.url("/file").toString(), temporary, content.size.toLong(), sha1(content), {}, { delays += it })
             throw AssertionError("Expected exhausted retries")
-        } catch (_: java.io.IOException) { }
-        assertEquals(listOf(1000L, 2000L, 4000L, 8000L), delays)
-        assertTrue(temporary.length() in 1 until content.size.toLong())
+        } catch (error: java.io.IOException) {
+            assertEquals("Couldn't download or verify ${server.url("/file")} after 5 attempts", error.message)
+        }
+        assertEquals(5, server.requestCount)
+        assertEquals(4, delays.size)
+        delays.forEachIndexed { index, delay -> assertTrue(delay in (1000L shl index)..(1000L shl index) + 250L) }
+    }
+
+    @Test fun retainedProgressResetsConsecutiveFailuresButKeepsTotalCap() = runBlocking {
+        val expectedSize = 100L
+        val temporary = File(directory, "progress-limit.tmp").apply { writeBytes(byteArrayOf(0)) }
+        repeat(20) { index ->
+            val start = index + 1
+            server.enqueue(
+                MockResponse().setResponseCode(206)
+                    .setHeader("Content-Range", "bytes $start-99/100")
+                    .setBody(byteArrayOf(index.toByte()).toString(Charsets.ISO_8859_1)),
+            )
+        }
+        val delays = mutableListOf<Long>()
+        try {
+            downloadVanillaFile(
+                OkHttpClient(), server.url("/file").toString(), temporary, expectedSize,
+                sha1(ByteArray(expectedSize.toInt())), {}, { delays += it },
+            )
+            throw AssertionError("Expected total retry cap")
+        } catch (error: java.io.IOException) {
+            assertEquals("Couldn't download or verify ${server.url("/file")} after 20 attempts", error.message)
+        }
+        assertEquals(20, server.requestCount)
+        assertEquals(21L, temporary.length())
+        assertEquals(19, delays.size)
+        assertTrue(delays.all { it in 1000L..1250L })
     }
 
     @Test fun cancellationDuringStalledReadPreservesPartialAndStopsCall() = runBlocking {
@@ -260,7 +290,7 @@ class VanillaClientDownloaderTest {
 
     @Test fun rejectsWrongSizeAndSha1WithoutTreatingItAsPublished() = runBlocking {
         val actual = "wrong".toByteArray()
-        repeat(5) { server.enqueue(MockResponse().setBody(String(actual))) }
+        repeat(6) { server.enqueue(MockResponse().setBody(String(actual))) }
         val temporary = File(directory, "invalid.tmp")
         try {
             downloadVanillaFile(
@@ -269,7 +299,7 @@ class VanillaClientDownloaderTest {
             )
             throw AssertionError("Expected invalid content failure")
         } catch (_: java.io.IOException) { }
-        assertEquals(5, server.requestCount)
+        assertEquals(6, server.requestCount)
     }
 
     @Test fun rejectsFullWrongHashAndOverlongBodyWithValidPrefix() = runBlocking {

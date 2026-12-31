@@ -19,6 +19,7 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
+import kotlin.random.Random
 import java.util.concurrent.TimeUnit
 
 private const val VANILLA_MANIFEST_URL = "https://octowow.st/api/file/latest/manifest.json"
@@ -49,14 +50,20 @@ internal suspend fun downloadVanillaFile(
 ): String? {
     val context = currentCoroutineContext()
     val maxAttempts = 5
-    var attempt = 0
+    val maxTotalAttempts = maxAttempts * 4
+    var attempt = 1
+    var totalAttempts = 0
+    val progressThreshold = minOf(1024L * 1024L, maxOf(1L, (expectedSize + 99L) / 100L))
+    var progressBaseline = temporary.length()
+    var highWater = progressBaseline
     var forceFullRequest = false
     var requiredSize = expectedSize
     var requiredSha1 = expectedSha1
     var lastFailure: IOException? = null
     var responseEtag: String? = null
-    while (attempt < maxAttempts) {
-        onAttempt(attempt + 1, maxAttempts)
+    while (totalAttempts < maxTotalAttempts) {
+        totalAttempts++
+        onAttempt(attempt, maxAttempts)
         context.ensureActive()
         var offset = if (forceFullRequest) 0L else temporary.length()
         if (offset > requiredSize) {
@@ -160,9 +167,26 @@ internal suspend fun downloadVanillaFile(
             retry = true
             if (temporary.length() >= requiredSize && !temporary.delete()) throw IOException("Couldn't reset ${temporary.name}")
         }
-        attempt++
-        if (attempt >= maxAttempts) throw IOException("Couldn't download or verify $url after $maxAttempts attempts", lastFailure)
-        if (retry) backoff(1000L shl (attempt - 1))
+        highWater = maxOf(highWater, temporary.length())
+        val madeProgress = highWater - progressBaseline >= progressThreshold
+        if (madeProgress) {
+            progressBaseline = highWater
+            attempt = 1
+        }
+        if (retry) {
+            val failureAttempt = attempt
+            if (!madeProgress) attempt++
+            if (!madeProgress && failureAttempt >= maxAttempts) {
+                throw IOException("Couldn't download or verify $url after $maxAttempts attempts", lastFailure)
+            }
+            if (totalAttempts >= maxTotalAttempts) {
+                throw IOException("Couldn't download or verify $url after $maxTotalAttempts attempts", lastFailure)
+            }
+            val exponent = (if (madeProgress) 0 else failureAttempt - 1).coerceIn(0, 3)
+            backoff((1000L shl exponent) + Random.nextLong(251L))
+        } else if (moreSegments && totalAttempts >= maxTotalAttempts) {
+            throw IOException("Couldn't download or verify $url after $maxTotalAttempts attempts", lastFailure)
+        }
     }
     error("Unreachable download retry state")
 }
