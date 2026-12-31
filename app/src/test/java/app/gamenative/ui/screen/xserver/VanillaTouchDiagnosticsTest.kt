@@ -39,6 +39,8 @@ class VanillaTouchDiagnosticsTest {
             "surfaceViewW" to 2004, "surfaceViewH" to 1034, "surfaceFrameW" to 2208, "surfaceFrameH" to 1840,
             "xServerW" to 2004, "xServerH" to 1034, "consecutiveMisses" to 9, "lastSampleAgeMs" to 251L,
             "pixelCopyResult" to PixelCopy.SUCCESS, "decodeFailure" to "missingControl",
+            "pixelCopyMs" to 0L, "decodeMs" to 0L, "calibrateMs" to 0L, "sampleIntervalMs" to 0L,
+            "pixelCopyExecuted" to false, "decodeExecuted" to false, "calibrationExecuted" to false,
             "scale" to projection.scaleX, "scaleY" to projection.scaleY, "viewportTop" to projection.top, "edge" to projection.edge,
             "viewportSource" to "centered_surface", "regionL" to 2036, "regionT" to 329,
             "regionR" to 2208, "regionB" to 743, "mobileTouchActive" to true,
@@ -58,5 +60,28 @@ class VanillaTouchDiagnosticsTest {
         assertTrue(vanilla.allow(lost, 10_000))
         val forever = VanillaTouchDiagnostics.RateLimiter(false)
         for (type in VanillaTouchDiagnostics.Type.entries) assertFalse(forever.allow(type, 10_000))
+    }
+
+    @Test fun acquireUsesThirtySecondQuotaWhileOtherEventsUseTenSeconds() {
+        val limiter = VanillaTouchDiagnostics.RateLimiter(true)
+        val acquired = VanillaTouchDiagnostics.Type.HUD_ACQUIRED
+        val lost = VanillaTouchDiagnostics.Type.HUD_LOST
+        assertTrue(limiter.allow(acquired, 0, "launch-a"))
+        assertTrue(limiter.allow(lost, 1_000, "launch-a"))
+        assertTrue(limiter.allow(acquired, 1_001, "launch-a"))
+        assertFalse(limiter.allow(lost, 7_000, "launch-a"))
+        assertFalse(limiter.allow(acquired, 7_001, "launch-a"))
+        assertFalse(limiter.allow(acquired, 31_001, "launch-a"))
+        assertTrue(limiter.allow(acquired, 31_002, "launch-a"))
+        assertTrue(limiter.allow(acquired, 31_003, "launch-b"))
+    }
+
+    @Test fun hudGraceSurvivesTwoSlowMissesAndUsesTheLatestSuccessfulCapture() {
+        assertTrue(vanillaHudExpired(null, 100L))
+        assertFalse(vanillaHudExpired(100L, 350L))
+        assertFalse(vanillaHudExpired(100L, 600L))
+        assertFalse(vanillaHudExpired(100L, 650L))
+        assertTrue(vanillaHudExpired(100L, 651L))
+        assertFalse(vanillaHudExpired(640L, 651L))
     }
 }

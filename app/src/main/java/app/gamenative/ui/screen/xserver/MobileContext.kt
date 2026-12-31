@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.gamenative.BuildConfig
 import app.gamenative.PluviaApp
+import app.gamenative.VanillaLaunchDiagnostics
 import app.gamenative.ui.screen.wow.assistant.AssistantWorldState
 import app.realmdeck.core.xserver.MobileHudDecoder
 import app.realmdeck.core.xserver.DecodedMobileHud
@@ -78,7 +79,9 @@ private fun DecodedMobileHud.toMobileContext(): MobileContext = let { decoded ->
 
 private const val HUD_WIDTH = 156
 private const val HUD_HEIGHT = 376
-internal const val HUD_EXPIRY_MS = 250L
+internal const val HUD_EXPIRY_MS = 550L
+internal fun vanillaHudExpired(lastValidAt: Long?, now: Long): Boolean =
+    lastValidAt == null || now - lastValidAt > HUD_EXPIRY_MS
 
 private class MobileReader {
     private val width = HUD_WIDTH
@@ -91,11 +94,20 @@ private class MobileReader {
         private set
     var pixelCopyResult: Int? = null
     var projection: HudCaptureRegion? = null
+    var pixelCopyMs = 0L
+    var decodeMs = 0L
+    var calibrateMs = 0L
+    var pixelCopyExecuted = false
+    var decodeExecuted = false
+    var calibrationExecuted = false
 
     fun resetCapture() {
         lastDecodeFailure = MobileHudDecodeFailure.none
         pixelCopyResult = null
         projection = null
+        pixelCopyExecuted = false
+        decodeExecuted = false
+        calibrationExecuted = false
     }
 
     fun invalidateCalibration() { lastCalibration = null }
@@ -461,25 +473,50 @@ internal fun rememberMobileContext(server: XServer?, diagnostics: VanillaTouchDi
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val reader = MobileReader()
             val handler = Handler(Looper.getMainLooper())
-            // Calibration can hide the overlay before diagnostics observe a decoded frame or expiry.
             var previousHud: MobileContext? = null
+            var previousSampleAt: Long? = null
+            var lastValidAt: Long? = null
+            var lastPointerTime = 0L
+            var lastPointerSequence: Int? = null
             try {
                 while (true) {
                     val view = PluviaApp.xServerView?.takeIf { it.getxServer() === server } as? SurfaceView
                     reader.resetCapture()
                     val surface = view?.captureSize()
                     val sample = if (view != null && surface != null) {
-                        view.readMobile(server, reader, handler, surface, BuildConfig.VANILLA_CLIENT) { context = null }
+                        view.readMobile(server, reader, handler, surface, BuildConfig.VANILLA_CLIENT)
                     } else null
                     val now = SystemClock.uptimeMillis()
+                    val advanced = sample != null && sample.pointerSequence >= 0 && sample.pointerSequence != lastPointerSequence
+                    if (BuildConfig.VANILLA_CLIENT && sample != null) {
+                        VanillaLaunchDiagnostics.noteValidHudSample(advanced)
+                        if (advanced) {
+                            lastPointerSequence = sample.pointerSequence
+                            lastPointerTime = now
+                        }
+                    }
                     diagnostics?.observe(VanillaTouchDiagnostics.Sample(surface, server.screenInfo.width.toInt(),
                         server.screenInfo.height.toInt(), reader.projection, reader.pixelCopyResult,
-                        if (sample != null) MobileHudDecodeFailure.none else reader.lastDecodeFailure), sample, previousHud, now)
+                        if (sample != null) MobileHudDecodeFailure.none else reader.lastDecodeFailure,
+                        reader.pixelCopyMs, reader.decodeMs, reader.calibrateMs,
+                        previousSampleAt?.let { now - it },
+                        if (sample != null) null else when {
+                            view == null || surface == null -> "surface_missing"
+                            reader.projection == null -> "projection_unavailable"
+                            !view.isAttachedToWindow || !view.holder.surface.isValid -> "surface_invalid"
+                            reader.pixelCopyResult != PixelCopy.SUCCESS -> "pixel_copy_failed"
+                            reader.lastDecodeFailure != MobileHudDecodeFailure.none -> "decode_${reader.lastDecodeFailure.name}"
+                            else -> "decode_unclassified"
+                        }, reader.pixelCopyExecuted, reader.decodeExecuted, reader.calibrationExecuted), sample, previousHud, now)
+                    previousSampleAt = now
                     if (sample != null) {
                         AssistantWorldState.observeMobileHud(server)
-                        previousHud = sample.copy(pointerSampleTimeMs = now)
+                        lastValidAt = now
+                        previousHud = sample.copy(pointerSampleTimeMs = if (BuildConfig.VANILLA_CLIENT) lastPointerTime else now)
                         context = previousHud
-                    } else if (now - (previousHud?.pointerSampleTimeMs ?: 0L) > HUD_EXPIRY_MS) {
+                    } else if (if (BuildConfig.VANILLA_CLIENT) vanillaHudExpired(lastValidAt, now)
+                        else now - (previousHud?.pointerSampleTimeMs ?: 0L) > 250L) {
+                        if (previousHud != null && BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.noteHudFreed()
                         previousHud = null
                         context = null
                     }
@@ -492,6 +529,7 @@ internal fun rememberMobileContext(server: XServer?, diagnostics: VanillaTouchDi
                     })
                 }
             } finally {
+                if (context != null && BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.noteHudFreed()
                 context = null
             }
         }
@@ -534,7 +572,6 @@ internal fun projectHudCapture(
 
 private suspend fun SurfaceView.readMobile(
     server: XServer, reader: MobileReader, handler: Handler, size: VanillaTouchDiagnostics.SurfaceSize, vanilla: Boolean,
-    onCalibrating: () -> Unit,
 ): MobileContext? {
     val useFrame = vanilla && size.frameW > 0 && size.frameH > 0
     val w = if (useFrame) size.frameW else size.viewW
@@ -549,6 +586,8 @@ private suspend fun SurfaceView.readMobile(
     }
     val surface = holder.surface
     val region = Rect(projection.left, projection.regionTop, projection.right, projection.bottom)
+    val copyStartedAt = SystemClock.uptimeMillis()
+    reader.pixelCopyExecuted = true
     val copied = suspendCancellableCoroutine { continuation ->
         try {
             PixelCopy.request(this, region, reader.buffer, { result ->
@@ -564,17 +603,25 @@ private suspend fun SurfaceView.readMobile(
             continuation.resume(false)
         }
     }
+    reader.pixelCopyMs = SystemClock.uptimeMillis() - copyStartedAt
     if (!copied) {
         reader.invalidateCalibration()
         return null
     }
     val key = MobileHudCaptureKey(this, surface, size, sw, sh, projection)
+    val decodeStartedAt = SystemClock.uptimeMillis()
+    reader.decodeExecuted = true
     var decoded = withContext(Dispatchers.Default) { reader.read(vanilla, sw, sh, projection, key) }
+    reader.decodeMs = SystemClock.uptimeMillis() - decodeStartedAt
     if (decoded == null && vanilla) {
-        // Keep the frame loop suspended and the overlay absent while this capture is calibrated.
+        // Keep the last HUD visible while this capture is calibrated.
         // The worker is awaited before any further PixelCopy can reuse the reader's pixels.
-        onCalibrating()
+        reader.calibrationExecuted = true
+        val calibrationStartedAt = SystemClock.uptimeMillis()
         decoded = withContext(Dispatchers.Default) { reader.calibrate() }
+        reader.calibrateMs = SystemClock.uptimeMillis() - calibrationStartedAt
+    } else {
+        reader.calibrateMs = 0L
     }
     val currentSize = captureSize()
     val currentProjection = hudProjection(server.screenInfo.width.toInt(), server.screenInfo.height.toInt(),

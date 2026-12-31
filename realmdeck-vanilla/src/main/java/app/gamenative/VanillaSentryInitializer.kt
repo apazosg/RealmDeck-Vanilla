@@ -65,6 +65,7 @@ class VanillaSentryInitializer : ContentProvider() {
                     level = if (type.warning) SentryLevel.WARNING else SentryLevel.INFO
                     fingerprints = listOf(name)
                     contexts["vanilla_touch"] = data
+                    data["launch_id"]?.let { setExtra("launch_id", it) }
                 })
             }
         }
@@ -89,10 +90,15 @@ class VanillaSentryInitializer : ContentProvider() {
         }
 
         override fun breadcrumb(phase: String) {
+            breadcrumb(phase, VanillaLaunchDiagnostics.currentLaunchId())
+        }
+
+        override fun breadcrumb(phase: String, launchId: String?) {
             Sentry.addBreadcrumb(Breadcrumb().apply {
                 category = LAUNCH_CATEGORY
                 message = phase
                 level = SentryLevel.INFO
+                if (launchId != null) data["launch_id"] = launchId
             })
         }
 
@@ -143,7 +149,12 @@ internal fun IScope.captureVanillaPerf(data: Map<String, Any>) {
 private val perfFields = setOf(
     "fps_avg", "fps_p10", "fps_min", "sample_count", "active_duration_ms", "frames_source",
     "container_driver", "gpu_renderer", "display_renderer", "container_resolution", "screen_size",
-    "render_scale_percent", "model", "release", "build", "hud_acquired", "hud_active_ms", "hud_missing_ms",
+    "render_scale_percent", "model", "release", "build", "launch_id", "hud_acquired", "hud_active_ms", "hud_missing_ms",
+    "hud_last_sample_age_ms", "hud_advance", "hud_frozen_ms", "hud_frees", "hud_recalibrations",
+    "renderer_delta", "window_delta", "pixelCopy_avg_ms", "pixelCopy_max_ms", "decode_avg_ms", "decode_max_ms",
+    "calibrate_avg_ms", "calibrate_max_ms", "sampleInterval_avg_ms", "sampleInterval_max_ms", "calibration_count",
+    "touch_failure_dist", "renderer_delta_samples", "window_delta_samples", "fps_samples",
+    "pixelCopy_count", "decode_count", "calibrate_count", "sampleInterval_count",
 )
 
 internal class VanillaPerfQuota(

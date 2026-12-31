@@ -17,6 +17,12 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
     data class Sample(
         val surface: SurfaceSize?, val xServerW: Int, val xServerH: Int,
         val projection: HudCaptureRegion?, val pixelCopyResult: Int?, val decodeFailure: MobileHudDecodeFailure,
+        val pixelCopyMs: Long = 0L, val decodeMs: Long = 0L, val calibrateMs: Long = 0L,
+        val sampleIntervalMs: Long? = null,
+        val failureReason: String? = null,
+        val pixelCopyExecuted: Boolean = false,
+        val decodeExecuted: Boolean = false,
+        val calibrationExecuted: Boolean = false,
     )
     data class Display(val windowW: Int, val windowH: Int, val screenW: Int, val screenH: Int, val orientation: Int)
 
@@ -29,10 +35,15 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
 
     fun observe(sample: Sample, hud: MobileContext?, previousHud: MobileContext?, now: Long) {
         latest = sample
+        if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.touchSample(
+            sample.failureReason ?: sample.decodeFailure.name,
+            sample.pixelCopyMs.takeIf { sample.pixelCopyExecuted },
+            sample.decodeMs.takeIf { sample.decodeExecuted },
+            sample.calibrateMs.takeIf { sample.calibrationExecuted },
+            sample.sampleIntervalMs)
         if (hud == null) consecutiveMisses++ else {
             consecutiveMisses = 0
             lastSampleAt = now
-            if (BuildConfig.VANILLA_CLIENT) VanillaLaunchDiagnostics.noteValidHudSample()
         }
         sample.surface?.let { surface ->
             if (previousSurface != null && previousSurface != surface) emit(Type.SURFACE_CHANGED, now, hud ?: previousHud)
@@ -41,7 +52,7 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
         if (hud != null && previousHud == null) {
             firstTouchReported = false
             emit(Type.HUD_ACQUIRED, now, hud, active = hud.enabled)
-        } else if (hud == null && previousHud != null && now - previousHud.pointerSampleTimeMs > HUD_EXPIRY_MS) {
+        } else if (hud == null && previousHud != null && vanillaHudExpired(lastSampleAt, now)) {
             emit(Type.HUD_LOST, now, previousHud, active = mobileTouchActive)
         }
     }
@@ -54,22 +65,42 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
 
     @Suppress("DEPRECATION") // Real display dimensions, including system decorations.
     private fun emit(type: Type, now: Long, hud: MobileContext? = null, active: Boolean = mobileTouchActive) {
+        if (!BuildConfig.VANILLA_CLIENT) return
         val send = reporter ?: return
-        if (!limiter.allow(type, now)) return
+        val launchId = VanillaLaunchDiagnostics.currentLaunchId() ?: return
+        if (!limiter.allow(type, now, launchId)) return
         val decor = window?.decorView
         val metrics = DisplayMetrics().also { window?.windowManager?.defaultDisplay?.getRealMetrics(it) }
         val display = Display(decor?.width ?: 0, decor?.height ?: 0, metrics.widthPixels, metrics.heightPixels,
             decor?.resources?.configuration?.orientation ?: 0)
-        send(type, snapshot(display, latest, consecutiveMisses, lastSampleAt?.let { now - it }, hud, active))
+        val data = snapshot(display, latest, consecutiveMisses, lastSampleAt?.let { now - it }, hud, active)
+        send(type, data + ("launch_id" to launchId))
     }
 
     class RateLimiter(private val vanillaClient: Boolean) {
         private val lastReported = mutableMapOf<Type, Long>()
+        private var currentLaunch: String? = null
+        private var acquireAt: Long? = null
+        private var lostReported = false
 
         @Synchronized
-        fun allow(type: Type, now: Long): Boolean {
-            if (!vanillaClient || lastReported[type]?.let { now - it < 10_000L } == true) return false
+        fun allow(type: Type, now: Long, launchId: String? = null): Boolean {
+            if (!vanillaClient) return false
+            if (currentLaunch != launchId) {
+                currentLaunch = launchId
+                acquireAt = null
+                lostReported = false
+            }
+            if (type == Type.HUD_ACQUIRED) {
+                val previous = acquireAt
+                if (previous != null && !lostReported && now - previous <= 30_000L) return false
+                acquireAt = now
+                lostReported = false
+                return true
+            }
+            if (lastReported[type]?.let { now - it < 10_000L } == true) return false
             lastReported[type] = now
+            if (type == Type.HUD_LOST) lostReported = true
             return true
         }
     }
@@ -88,6 +119,12 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
             ageMs?.let { put("lastSampleAgeMs", it) }
             sample?.pixelCopyResult?.let { put("pixelCopyResult", it) }
             put("decodeFailure", (sample?.decodeFailure ?: MobileHudDecodeFailure.none).name)
+            sample?.failureReason?.let { put("failureReason", it) }
+            put("pixelCopyMs", sample?.pixelCopyMs ?: 0L); put("decodeMs", sample?.decodeMs ?: 0L)
+            put("calibrateMs", sample?.calibrateMs ?: 0L); put("sampleIntervalMs", sample?.sampleIntervalMs ?: 0L)
+            put("pixelCopyExecuted", sample?.pixelCopyExecuted ?: false)
+            put("decodeExecuted", sample?.decodeExecuted ?: false)
+            put("calibrationExecuted", sample?.calibrationExecuted ?: false)
             sample?.projection?.let {
                 put("scale", it.scaleX); put("scaleY", it.scaleY); put("viewportTop", it.top); put("edge", it.edge)
                 put("viewportSource", if (it.rendererViewport) "renderer_gl" else "centered_surface")

@@ -62,7 +62,7 @@ class VanillaSentryInitializerTest {
             breadcrumbs = listOf(Breadcrumb())
             extras = mapOf("log" to "excluded")
             contexts["device"] = mapOf("id" to "device-id")
-            contexts["vanilla_perf"] = mapOf("fps_avg" to 53.0, "path" to "excluded")
+            contexts["vanilla_perf"] = mapOf("fps_avg" to 53.0, "touch_failure_dist" to mapOf("copy" to 2), "path" to "excluded")
         }
         val attachment = Attachment(byteArrayOf(1), "excluded")
         val hint = Hint.withAttachment(attachment).apply { screenshot = attachment }
@@ -75,7 +75,7 @@ class VanillaSentryInitializerTest {
         assertTrue(event.breadcrumbs.isNullOrEmpty())
         assertTrue(event.extras.isNullOrEmpty())
         assertEquals(1, event.contexts.size())
-        assertEquals(mapOf("fps_avg" to 53.0), event.contexts["vanilla_perf"])
+        assertEquals(mapOf("fps_avg" to 53.0, "touch_failure_dist" to mapOf("copy" to 2)), event.contexts["vanilla_perf"])
         assertEquals(SentryLevel.INFO, event.level)
         assertEquals(listOf("vanilla_perf"), event.fingerprints)
         assertTrue(hint.attachments.isEmpty())

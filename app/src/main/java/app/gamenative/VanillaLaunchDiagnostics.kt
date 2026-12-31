@@ -3,6 +3,7 @@ package app.gamenative
 import com.winlator.core.envvars.EnvVars
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ScheduledFuture
@@ -12,6 +13,7 @@ import org.json.JSONObject
 internal object VanillaLaunchDiagnostics {
     interface Reporter {
         fun breadcrumb(phase: String)
+        fun breadcrumb(phase: String, launchId: String?) = breadcrumb(phase)
         fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>)
         fun captureGraphics(event: String, signature: String, data: Map<String, Any>) = Unit
         fun capturePerf(data: Map<String, Any>) = Unit
@@ -24,6 +26,7 @@ internal object VanillaLaunchDiagnostics {
     private var active = false
     private var launchFailureReported = false
     private var startedAt = 0L
+    private var launchId = ""
     private var phase = "idle"
     private var status = ""
     private val extras = linkedMapOf<String, Any>()
@@ -48,12 +51,18 @@ internal object VanillaLaunchDiagnostics {
     private var gameWindowMappedAt = 0L
     private val mappedWindowIds = mutableSetOf<Int>()
     private var lastFrameAt = 0L
-    private var frameCount = 0L
     private var rendererFrames = 0L
     private var windowUpdates = 0L
     private var framesSource = "window"
     private var lastValidHudSampleAt: Long? = null
-    private var sampledFrameCount = 0L
+    private var lastHudAdvanceAt: Long? = null
+    private var hudAdvance = 0L
+    private var hudFrees = 0L
+    private var hudRecalibrations = 0L
+    private var sampledRendererFrames = 0L
+    private var sampledWindowUpdates = 0L
+    private var rendererDelta = 0L
+    private var windowDelta = 0L
     private var lowFpsSince = -1L
     private var recentFps = 0.0
     private var lastWatchdogAt = 0L
@@ -61,21 +70,33 @@ internal object VanillaLaunchDiagnostics {
     private var suspended = false
     private var lowFpsHadFrames = false
     private val fpsSamples = ArrayDeque<Double>()
+    private val rendererDeltaSamples = ArrayDeque<Long>()
+    private val windowDeltaSamples = ArrayDeque<Long>()
     @Volatile private var foreground = true
     internal var clockMillis: () -> Long = { System.nanoTime() / 1_000_000L }
     private val graphicsWatchdog = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "vanilla-graphics-watchdog").apply { isDaemon = true } }
     private var watchdogTask: ScheduledFuture<*>? = null
+    private const val HUD_GRACE_MS = 10_000L
     private const val PERF_HUD_FRESH_MS = 250L
     private var perfStartedAt: Long? = null
     private var perfLastAt = 0L
-    private var perfLastFrameCount = 0L
+    private var perfLastRendererFrames = 0L
+    private var perfLastWindowUpdates = 0L
+    private val perfRendererSamples = ArrayDeque<Long>()
+    private val perfWindowSamples = ArrayDeque<Long>()
+    private val perfFpsSamples = ArrayDeque<Double>()
+    private var perfRendererStart = 0L
+    private var perfWindowStart = 0L
     private var perfTotalFrames = 0L
     private var perfActiveDuration = 0L
     private var perfSampleCount = 0
     private val perfHistogram = sortedMapOf<Double, Int>()
+    private val touchFailures = sortedMapOf<String, Int>()
+    private val touchTimingTotals = LongArray(4)
+    private val touchTimingMax = LongArray(4)
+    private val touchTimingCounts = LongArray(4)
+    private var calibrationCount = 0L
     private var perfMin = Double.POSITIVE_INFINITY
-    private var perfRenderer = false
-    private var perfWindow = false
     private var perfHudAcquired = false
     private var perfHudActiveMs = 0L
     private var perfHudMissingMs = 0L
@@ -95,6 +116,7 @@ internal object VanillaLaunchDiagnostics {
         active = true
         launchFailureReported = false
         startedAt = now()
+        launchId = UUID.randomUUID().toString().take(8)
         generation++
         watchdogTask?.cancel(false)
         stopGraphicsReaderLocked()
@@ -104,12 +126,18 @@ internal object VanillaLaunchDiagnostics {
         gameWindowMappedAt = 0L
         mappedWindowIds.clear()
         lastFrameAt = 0L
-        frameCount = 0L
         rendererFrames = 0L
         windowUpdates = 0L
         framesSource = "window"
         lastValidHudSampleAt = null
-        sampledFrameCount = 0L
+        lastHudAdvanceAt = null
+        hudAdvance = 0L
+        hudFrees = 0L
+        hudRecalibrations = 0L
+        sampledRendererFrames = 0L
+        sampledWindowUpdates = 0L
+        rendererDelta = 0L
+        windowDelta = 0L
         lowFpsSince = -1L
         recentFps = 0.0
         lastWatchdogAt = 0L
@@ -117,16 +145,27 @@ internal object VanillaLaunchDiagnostics {
         suspended = false
         lowFpsHadFrames = false
         fpsSamples.clear()
+        rendererDeltaSamples.clear()
+        windowDeltaSamples.clear()
         perfStartedAt = null
         perfLastAt = 0L
-        perfLastFrameCount = 0L
+        perfLastRendererFrames = 0L
+        perfLastWindowUpdates = 0L
+        perfRendererSamples.clear()
+        perfWindowSamples.clear()
+        perfFpsSamples.clear()
+        perfRendererStart = 0L
+        perfWindowStart = 0L
         perfTotalFrames = 0L
         perfActiveDuration = 0L
         perfSampleCount = 0
         perfHistogram.clear()
+        touchFailures.clear()
+        touchTimingTotals.fill(0L)
+        touchTimingMax.fill(0L)
+        touchTimingCounts.fill(0L)
+        calibrationCount = 0L
         perfMin = Double.POSITIVE_INFINITY
-        perfRenderer = false
-        perfWindow = false
         perfHudAcquired = false
         perfHudActiveMs = 0L
         perfHudMissingMs = 0L
@@ -145,14 +184,14 @@ internal object VanillaLaunchDiagnostics {
         extras.clear()
         extras.putAll(data)
         launchLog = LogTail(MAX_FAILURE_SOURCES_BYTES)
-        reporter?.breadcrumb(phase)
+        reporter?.breadcrumb(phase, launchId)
     }
 
     internal fun breadcrumb(nextPhase: String, currentStatus: String? = null) = synchronized(lock) {
         if (!launchPendingLocked()) return@synchronized
         phase = nextPhase
         if (currentStatus != null) status = currentStatus
-        reporter?.breadcrumb(nextPhase)
+        reporter?.breadcrumb(nextPhase, launchId)
     }
 
     internal fun update(data: Map<String, Any>) = synchronized(lock) {
@@ -202,10 +241,10 @@ internal object VanillaLaunchDiagnostics {
                     if (!active || session != generation || captureId != guestCaptureId) return@synchronized
                     finishPerfLocked()
                     emitPendingDegradationLocked()
-                    if (launchPendingLocked()) {
-                        val event = if (status == -1) "launch_failed" else "launch_returned_to_launcher"
-                        capture(if (status == -1) IllegalStateException("guest exec failed") else null, event, status)
-                    }
+                    if (launchPendingLocked() && status == -1)
+                        capture(IllegalStateException("guest exec failed"), "launch_failed", status)
+                    else if (active && !exiting && !launchFailureReported && status != -1)
+                        capture(null, "launch_returned_to_launcher", status)
                     if (pendingDegradation) {
                         pendingDegradation = false
                         capture(null, "graphics_degraded_exit", status)
@@ -253,29 +292,26 @@ internal object VanillaLaunchDiagnostics {
     internal fun frameUpdate() = synchronized(lock) {
         if (!active || exiting) return@synchronized
         val at = now()
-        if (foreground && !suspended) windowUpdates++
-        if (framesSource == "renderer") return@synchronized
-        if (framesSource == "hud") framesSource = "window"
-        recordFrameLocked(at, foreground && !suspended)
+        if (foreground && !suspended) {
+            windowUpdates++
+            framesSource = "window"
+            recordFrameLocked(at)
+        }
     }
 
     internal fun rendererFrameUpdate() = synchronized(lock) {
         if (!active || exiting || !foreground || suspended || mappedWindowIds.isEmpty()) return@synchronized
-        val at = now()
         rendererFrames++
-        if (framesSource != "renderer") {
-            // Discard any window samples from this watchdog interval when changing sources.
-            sampledFrameCount = frameCount
-            framesSource = "renderer"
-            resetPerfIntervalLocked()
-        }
-        recordFrameLocked(at, countForFps = true)
     }
 
-    internal fun noteValidHudSample() = synchronized(lock) {
+    @JvmStatic
+    fun currentLaunchId(): String? = synchronized(lock) { launchId.takeIf { active && BuildConfig.VANILLA_CLIENT } }
+
+    internal fun noteValidHudSample(advanced: Boolean) = synchronized(lock) {
         if (!active || exiting || !foreground || suspended || mappedWindowIds.isEmpty()) return@synchronized
         val at = now()
         lastValidHudSampleAt = at
+        if (advanced) { hudAdvance++; lastHudAdvanceAt = at }
         if (perfStartedAt != null && perfFinishedGeneration != generation) {
             advancePerfHudLocked(at)
             perfHudAcquired = true
@@ -283,17 +319,32 @@ internal object VanillaLaunchDiagnostics {
         }
     }
 
-    private fun hudAliveLocked(at: Long): Boolean = lastValidHudSampleAt?.let { at - it in 0L..10_000L } == true
+    internal fun touchSample(failure: String, pixelCopyMs: Long?, decodeMs: Long?, calibrateMs: Long?, sampleIntervalMs: Long?) = synchronized(lock) {
+        if (!BuildConfig.VANILLA_CLIENT || !active) return@synchronized
+        if (failure != "none") touchFailures[failure] = (touchFailures[failure] ?: 0) + 1
+        val values = arrayOf(pixelCopyMs, decodeMs, calibrateMs, sampleIntervalMs)
+        values.forEachIndexed { index, value ->
+            if (value != null) {
+                touchTimingTotals[index] += value
+                touchTimingMax[index] = maxOf(touchTimingMax[index], value)
+                touchTimingCounts[index]++
+            }
+        }
+        if (calibrateMs != null) { calibrationCount++; hudRecalibrations++ }
+    }
 
-    private fun recordFrameLocked(at: Long, countForFps: Boolean) {
+    private fun hudAliveLocked(at: Long): Boolean = lastHudAdvanceAt?.let { at - it in 0L..HUD_GRACE_MS } == true
+
+    internal fun noteHudFreed() = synchronized(lock) { if (BuildConfig.VANILLA_CLIENT && active) hudFrees++ }
+
+    private fun recordFrameLocked(at: Long) {
         if (!firstFrameSeen) {
             val launchWasPending = launchPendingLocked()
             firstFrameAt = at
-            if (launchWasPending) reporter?.breadcrumb("first_frame")
+            if (launchWasPending) reporter?.breadcrumb("first_frame", launchId)
         }
         lastFrameAt = at
-        if (countForFps) frameCount++
-        if (BuildConfig.VANILLA_CLIENT && countForFps && perfStartedAt == null &&
+        if (BuildConfig.VANILLA_CLIENT && perfStartedAt == null &&
             perfFinishedGeneration != generation && mappedWindowIds.isNotEmpty()
         ) startPerfLocked(at)
     }
@@ -330,7 +381,10 @@ internal object VanillaLaunchDiagnostics {
     private fun startPerfLocked(at: Long) {
         perfStartedAt = at
         perfLastAt = at
-        perfLastFrameCount = frameCount
+        perfLastRendererFrames = rendererFrames
+        perfLastWindowUpdates = windowUpdates
+        perfRendererStart = rendererFrames
+        perfWindowStart = windowUpdates
         perfHudCursor = at
         perfHudValidUntil = lastValidHudSampleAt?.plus(PERF_HUD_FRESH_MS) ?: at
         perfHudAcquired = perfHudValidUntil > at
@@ -343,9 +397,17 @@ internal object VanillaLaunchDiagnostics {
         val elapsed = at - perfLastAt
         if (elapsed <= 0L) return
         advancePerfHudLocked(at)
-        val delta = frameCount - perfLastFrameCount
+        val rendererDelta = (rendererFrames - perfLastRendererFrames).coerceAtLeast(0L)
+        val windowDelta = (windowUpdates - perfLastWindowUpdates).coerceAtLeast(0L)
+        val delta = windowDelta
         perfTotalFrames += delta
         val fps = delta * 1_000.0 / elapsed
+        if (perfRendererSamples.size == 30) perfRendererSamples.removeFirst()
+        if (perfWindowSamples.size == 30) perfWindowSamples.removeFirst()
+        if (perfFpsSamples.size == 30) perfFpsSamples.removeFirst()
+        perfRendererSamples.addLast(rendererDelta)
+        perfWindowSamples.addLast(windowDelta)
+        perfFpsSamples.addLast(fps)
         perfSampleCount++
         perfMin = minOf(perfMin, fps)
         perfHistogram[fps] = (perfHistogram[fps] ?: 0) + 1
@@ -354,13 +416,9 @@ internal object VanillaLaunchDiagnostics {
         perfHudMissingMs += perfHudPendingMissingMs
         perfHudPendingActiveMs = 0L
         perfHudPendingMissingMs = 0L
-        when (framesSource) {
-            "renderer" -> perfRenderer = true
-            "window" -> perfWindow = true
-            "mixed" -> { perfRenderer = true; perfWindow = true }
-        }
         perfLastAt = at
-        perfLastFrameCount = frameCount
+        perfLastRendererFrames = rendererFrames
+        perfLastWindowUpdates = windowUpdates
     }
 
     private fun finishPerfLocked() {
@@ -381,18 +439,33 @@ internal object VanillaLaunchDiagnostics {
         for (key in contextKeys) extras[key]?.let { data[key] = it }
         extras["renderer"]?.let { data["gpu_renderer"] = it }
         data["active_duration_ms"] = perfActiveDuration
+        data["launch_id"] = launchId
         data["sample_count"] = count
         data["fps_avg"] = perfTotalFrames * 1_000.0 / perfActiveDuration
         data["fps_p10"] = p10
         data["fps_min"] = perfMin
-        data["frames_source"] = when {
-            perfRenderer && perfWindow -> "mixed"
-            perfRenderer -> "renderer"
-            else -> "window"
-        }
+        data["frames_source"] = "window"
         data["hud_acquired"] = perfHudAcquired
         data["hud_active_ms"] = perfHudActiveMs
         data["hud_missing_ms"] = perfHudMissingMs
+        data["renderer_delta"] = (rendererFrames - perfRendererStart).coerceAtLeast(0L)
+        data["window_delta"] = (windowUpdates - perfWindowStart).coerceAtLeast(0L)
+        data["hud_last_sample_age_ms"] = lastValidHudSampleAt?.let { (now() - it).coerceAtLeast(0L) } ?: -1L
+        data["hud_advance"] = hudAdvance
+        data["hud_frozen_ms"] = lastHudAdvanceAt?.let { (now() - it).coerceAtLeast(0L) } ?: -1L
+        data["hud_frees"] = hudFrees
+        data["hud_recalibrations"] = hudRecalibrations
+        val timingNames = listOf("pixelCopy", "decode", "calibrate", "sampleInterval")
+        timingNames.forEachIndexed { index, name ->
+            data["${name}_avg_ms"] = if (touchTimingCounts[index] == 0L) -1.0 else touchTimingTotals[index].toDouble() / touchTimingCounts[index]
+            data["${name}_max_ms"] = if (touchTimingCounts[index] == 0L) -1L else touchTimingMax[index]
+            data["${name}_count"] = touchTimingCounts[index]
+        }
+        data["calibration_count"] = calibrationCount
+        data["touch_failure_dist"] = touchFailures.toMap()
+        data["renderer_delta_samples"] = perfRendererSamples.toList()
+        data["window_delta_samples"] = perfWindowSamples.toList()
+        data["fps_samples"] = perfFpsSamples.toList()
         data["release"] = "${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
         data["build"] = BuildConfig.VERSION_CODE
         io.execute { reporterSnapshot.capturePerf(data) }
@@ -405,7 +478,8 @@ internal object VanillaLaunchDiagnostics {
         perfHudPendingMissingMs = 0L
         perfHudCursor = at
         perfLastAt = at
-        perfLastFrameCount = frameCount
+        perfLastRendererFrames = rendererFrames
+        perfLastWindowUpdates = windowUpdates
     }
 
     private fun advancePerfHudLocked(at: Long) {
@@ -422,15 +496,21 @@ internal object VanillaLaunchDiagnostics {
         val elapsed = if (lastWatchdogAt == 0L) 2_000L else (at - lastWatchdogAt).coerceAtLeast(0L)
         if (elapsed == 0L) return
         lastWatchdogAt = at
-        val delta = frameCount - sampledFrameCount
-        sampledFrameCount = frameCount
-        recentFps = delta * 1_000.0 / elapsed
+        rendererDelta = rendererFrames - sampledRendererFrames
+        windowDelta = windowUpdates - sampledWindowUpdates
+        sampledRendererFrames = rendererFrames
+        sampledWindowUpdates = windowUpdates
+        recentFps = windowDelta * 1_000.0 / elapsed
         if (fpsSamples.size == 10) fpsSamples.removeFirst()
+        if (rendererDeltaSamples.size == 10) rendererDeltaSamples.removeFirst()
+        if (windowDeltaSamples.size == 10) windowDeltaSamples.removeFirst()
         fpsSamples.addLast(recentFps)
+        rendererDeltaSamples.addLast(rendererDelta)
+        windowDeltaSamples.addLast(windowDelta)
         val firstFrame = firstFrameAt
         val hudAlive = hudAliveLocked(at)
         if (firstFrame != null) {
-            val age = at - maxOf(lastFrameAt, eligibleSince)
+            val age = at - maxOf(lastFrameAt, firstFrame, eligibleSince)
             if (!hudAlive && age >= 15_000L) {
                 pendingDegradation = false
                 reportGraphicsLocked("graphics_stall", "last_frame_age", "$age ms without updates", "graphics_stall")
@@ -438,7 +518,7 @@ internal object VanillaLaunchDiagnostics {
             }
             if (!hudAlive && recentFps < 5.0) {
                 if (lowFpsSince < 0L) lowFpsSince = maxOf(firstFrame, eligibleSince, at - elapsed)
-                lowFpsHadFrames = lowFpsHadFrames || delta > 0
+                lowFpsHadFrames = lowFpsHadFrames || windowDelta > 0 || rendererDelta > 0
                 val key = "graphics_severe_degradation|low_fps|${extras["game"] ?: extras["app_id"] ?: "wow"}"
                 if (lowFpsHadFrames && key !in graphicsDedup) {
                     pendingDegradation = true
@@ -449,8 +529,7 @@ internal object VanillaLaunchDiagnostics {
         val mappedAge = at - maxOf(gameWindowMappedAt, eligibleSince)
         if (!firstFrameSeen && mappedWindowIds.isNotEmpty() && mappedAge >= 60_000L && hudAlive) {
             firstFrameAt = at
-            framesSource = "hud"
-            reporter?.breadcrumb("first_frame/hud_alive")
+            reporter?.breadcrumb("first_frame/hud_alive", launchId)
         } else if (!firstFrameSeen && mappedWindowIds.isNotEmpty() && mappedAge >= 60_000L)
             reportGraphicsLocked("graphics_first_frame_timeout", "mapped_window_age", "$mappedAge ms mapped without updates", "graphics_first_frame_timeout")
     }
@@ -504,6 +583,7 @@ internal object VanillaLaunchDiagnostics {
         if (!graphicsDedup.add(key)) return
         val data = LinkedHashMap(extras)
         data["signature"] = signature
+        data["launch_id"] = launchId
         data["graphics.event"] = event
         data["frames_source"] = framesSource
         data["renderer_frames"] = rendererFrames
@@ -514,6 +594,18 @@ internal object VanillaLaunchDiagnostics {
         data["session_duration_ms"] = now() - startedAt
         data["fps_recent"] = recentFpsLocked()
         data["fps_samples"] = fpsSamples.toList()
+        data["renderer_delta_samples"] = rendererDeltaSamples.toList()
+        data["window_delta_samples"] = windowDeltaSamples.toList()
+        data["perf_sample_count"] = perfSampleCount
+        data["perf_active_duration_ms"] = perfActiveDuration
+        data["perf_frames_source"] = "window"
+        data["renderer_delta"] = rendererDelta
+        data["window_delta"] = windowDelta
+        data["hud_last_sample_age_ms"] = lastValidHudSampleAt?.let { (now() - it).coerceAtLeast(0L) } ?: -1L
+        data["hud_advance"] = hudAdvance
+        data["hud_frozen_ms"] = lastHudAdvanceAt?.let { (now() - it).coerceAtLeast(0L) } ?: -1L
+        data["hud_frees"] = hudFrees
+        data["hud_recalibrations"] = hudRecalibrations
         val currentReporter = reporter ?: return
         val driver = guestDriver
         val mapped = mappedDriver
@@ -546,7 +638,8 @@ internal object VanillaLaunchDiagnostics {
     }
 
     private fun resetWatchdogBaselineLocked() {
-        sampledFrameCount = frameCount
+        sampledRendererFrames = rendererFrames
+        sampledWindowUpdates = windowUpdates
         lowFpsSince = -1L
         lowFpsHadFrames = false
         // Pausing resets the sampling interval, not evidence of unreported degradation.
@@ -578,7 +671,8 @@ internal object VanillaLaunchDiagnostics {
 
     internal fun returned(exitStatus: Int? = null) = synchronized(lock) {
         finishPerfLocked()
-        if (!launchPendingLocked()) return@synchronized
+        if (exiting || launchFailureReported || !active) return@synchronized
+        if (!firstFrameSeen && !launchPendingLocked()) return@synchronized
         launchFailureReported = true
         capture(null, "launch_returned_to_launcher", exitStatus)
     }
@@ -588,7 +682,21 @@ internal object VanillaLaunchDiagnostics {
         data["elapsed_ms"] = (now() - startedAt).coerceAtLeast(0L)
         data["session_duration_ms"] = (now() - startedAt).coerceAtLeast(0L)
         data["last_frame_age_ms"] = if (lastFrameAt == 0L) -1L else now() - lastFrameAt
+        data["hud_last_sample_age_ms"] = lastValidHudSampleAt?.let { (now() - it).coerceAtLeast(0L) } ?: -1L
         data["fps_recent"] = recentFpsLocked()
+        data["launch_id"] = launchId
+        data["frames_source"] = framesSource
+        data["renderer_frames"] = rendererFrames
+        data["window_updates"] = windowUpdates
+        data["fps_samples"] = fpsSamples.toList()
+        data["renderer_delta_samples"] = rendererDeltaSamples.toList()
+        data["window_delta_samples"] = windowDeltaSamples.toList()
+        data["hud_advance"] = hudAdvance
+        data["hud_frozen_ms"] = lastHudAdvanceAt?.let { (now() - it).coerceAtLeast(0L) } ?: -1L
+        data["hud_frees"] = hudFrees
+        data["hud_recalibrations"] = hudRecalibrations
+        data["perf_sample_count"] = perfSampleCount
+        data["perf_active_duration_ms"] = perfActiveDuration
         data["last_phase"] = phase
         if (status.isNotBlank()) data["last_status"] = status
         if (exitStatus != null) data["guest_exit_status"] = exitStatus
