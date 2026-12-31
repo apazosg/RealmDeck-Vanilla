@@ -205,7 +205,7 @@ local function updateTotems()
 	local emblem = row[7] or makeButton(row, 7, function()
 		if open then closeTotems() else open, dirty = true, true end
 	end, 72)
-	appearance(emblem, "Interface\\AddOns\\" .. addonPath .. "\\AuxTotemEmblem", open, true)
+	appearance(emblem, "Interface\\AddOns\\" .. addonPath .. "\\AuxTotemEmblem", true, true)
 	local list = {}
 	totemGroupCounts = { 0, 0, 0, 0, 0 }
 	local group, j
@@ -283,7 +283,11 @@ local function layout(width, height)
 	local sx, sy = width / 1440, height / 664
 	local centerX, centerY
 	if shaman then
-		centerX, centerY = 720, 168
+		local wheelX, wheelY = RealmDeckWheelX or 1294, RealmDeckWheelY or 507
+		local wheelScale = 1.86 * (RealmDeckWheelPercent or 100) / 100
+		local ringRadius = 104 + 42
+		centerX = math.max(ringRadius + 12, wheelX - 162 * wheelScale - ringRadius - 12)
+		centerY = math.max(ringRadius + 12, math.min(664 - ringRadius - 12, wheelY - 70))
 	else
 		local wheelX, wheelY = RealmDeckWheelX or 1294, RealmDeckWheelY or 507
 		local wheelScale = 1.86 * (RealmDeckWheelPercent or 100) / 100
@@ -330,44 +334,39 @@ local function layout(width, height)
 		if open then
 			local maxItems = 1
 			for i = 1, 5 do if totemGroupCounts[i] > maxItems then maxItems = totemGroupCounts[i] end end
-			-- Fit the picker against the actual, possibly moved and scaled, wheel.
-			local extent = boundsRadius * scale + 8
-			local belowTop, aboveBottom = math.max(8, y + extent), math.min(656, y - extent)
-			local below, above = 656 - belowTop, aboveBottom - 8
-			local headerHeight = 24
-			local useBelow = below >= headerHeight + maxItems * math.min(44 * scale, 32) or below >= above
-			local available = useBelow and below or above
-			local left, right = 8, 1432
-			local beside = available < headerHeight + maxItems * 24
-			if beside then
-				if x - extent - left >= right - x - extent then right = x - extent else left = x + extent end
-				available = 648
+			local groupsVisible = 0
+			for i = 1, 5 do if totemGroupCounts[i] > 0 then groupsVisible = groupsVisible + 1 end end
+			local itemPitch, rowHeight, labelWidth = 54, 54, 62
+			local panelWidth = labelWidth + maxItems * itemPitch + 6
+			local panelHeight = groupsVisible * rowHeight + 8
+			local extent = boundsRadius * scale + 10
+			local leftEdge, rightEdge, topEdge, bottomEdge = 8, 1432, 8, 656
+			local panelLeft = x - extent - panelWidth
+			if panelLeft < leftEdge then
+				panelLeft = x + extent
+				if panelLeft + panelWidth > rightEdge then panelLeft = math.max(leftEdge, math.min(rightEdge - panelWidth, x - panelWidth / 2)) end
 			end
-			local listPitch = math.min(44 * scale, (available - headerHeight) / maxItems)
-			local listHeight = headerHeight + maxItems * listPitch
-			local listTop = useBelow and belowTop or aboveBottom - listHeight
-			if beside then listTop = math.max(8, math.min(656 - listHeight, y - listHeight / 2)) end
-			local columnPitch = math.min(88 * math.max(1, scale), (right - left) / 5)
-			local halfWidth = 2.5 * columnPitch
-			local listX = math.max(left + halfWidth, math.min(right - halfWidth, x))
+			local panelTop = math.max(topEdge, math.min(bottomEdge - panelHeight, y - panelHeight / 2))
+			local rowY = panelTop + 4 + rowHeight / 2
 			local group, index = 0, 0
 			for group = 1, 5 do
-				local header = choiceHeaders[group]
 				if totemGroupCounts[group] > 0 then
+					local header = choiceHeaders[group]
 					if not header then header = controller:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); choiceHeaders[group] = header end
 					header:SetText(groupName(group)); header:ClearAllPoints()
-					local columnX = listX + (group - 3) * columnPitch
-					header:SetPoint("CENTER", UIParent, "BOTTOMLEFT", columnX * sx, height - (listTop + headerHeight / 2) * sy)
+					header:SetPoint("RIGHT", UIParent, "BOTTOMLEFT", (panelLeft + labelWidth - 8) * sx, height - rowY * sy)
+					header:SetJustifyH("RIGHT")
 					header:Show()
 					local j
 					for j = 1, totemGroupCounts[group] do
 						index = index + 1
 						local button = choices[index]
-						button.hitSize = math.min(columnPitch, listPitch) * 0.9
-						button.iconSize = button.hitSize * 0.85
-						place(button, columnX, listTop + headerHeight + (j - 0.5) * listPitch, width, height, 1)
+						button.hitSize = 50
+						button.iconSize = 44
+						place(button, panelLeft + labelWidth + (j - 0.5) * itemPitch, rowY, width, height, 1)
 					end
-				else if header then header:Hide() end end
+					rowY = rowY + rowHeight
+				elseif choiceHeaders[group] then choiceHeaders[group]:Hide() end
 			end
 		else
 			local group

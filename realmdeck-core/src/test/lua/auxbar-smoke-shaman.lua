@@ -68,17 +68,17 @@ local function labels(radius, above, forgottenEarth)
   for _, t in ipairs(h.fonts) do
     if t:IsVisible() and t.text then headers[string.upper(t.text)]=t end
   end
-  local _,cy=center():GetCenter()
+  local cx,cy=center():GetCenter()
   for i, icon in ipairs({fire,earth,water,air,other}) do
     if not (forgottenEarth and icon==earth) then
       local choice=choices(icon)
       local x,y=choice:GetCenter()
       local headerX,headerY=assert(headers[expected[i]], 'missing group: '..expected[i]):GetCenter()
-      assert(h.near(x,headerX) and headerY<=664 and headerY>=0, 'group header must align on-screen')
+      assert(h.near(y,headerY) and headerX<x, 'group label must sit beside its row')
+      assert(headerX>=0 and headerX<=1440 and headerY>=0 and headerY<=664, 'group label must be on-screen')
       assert(y-choice.h/2>=0 and y+choice.h/2<=664 and x-choice.w/2>=0 and x+choice.w/2<=1440,
         'selector choice is off-screen: '..icon)
-      assert((above and y-choice.h/2>=cy+radius) or (not above and y+choice.h/2<=cy-radius),
-        'selector choice overlaps the wheel or uses the wrong side')
+      assert(math.sqrt((x-cx)^2+(y-cy)^2)<430, 'selector must sit next to the wheel')
     end
   end
 end
@@ -86,6 +86,7 @@ end
 h.load(); h.tick(); assert(scans==0, 'spellbook must not be scanned before a scan event')
 h.signal('PLAYER_ENTERING_WORLD')
 local c=assert(center(),'initial emblem is missing')
+do local cx0,cy0=c:GetCenter(); assert(h.near(cx0,834.68) and h.near(cy0,664-437), 'default wheel sits left of the action wheel') end
 assert(table.getn(h.buttons())==1 and not (RealmDeckTouchLayout and RealmDeckTouchLayout.totems))
 assert((c.visual or c).w==72)
 RealmDeckTouchEditing=true; h.tick(); h.editor(292,292)
