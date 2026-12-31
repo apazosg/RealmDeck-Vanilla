@@ -8,7 +8,7 @@ controls designed for a touchscreen. No root access is required.
 [Website](https://realmdeck.fyi) · [GitHub Issues](https://github.com/apazosg/RealmDeck-Vanilla/issues) ·
 [Support on Ko-fi](https://ko-fi.com/realmdeck)
 
-**0.4.1** · 31 December 2026 · `app.realmdeck.vanilla` · version code `260`
+**0.4.1** · 31 December 2026 · `app.realmdeck.vanilla` · version code `261`
 
 ## Install and play
 
@@ -45,6 +45,10 @@ The updater checks the latest GitHub release and only offers `.apk` assets with
   cast bar, and auxiliary controls. Each character keeps its own layout.
 - **Inventory:** long-press a bag item to use it. Bags, loot, and the spellbook
   have larger touch targets. The XP bar at the top also shows rested status.
+- **Shortcuts:** tap the settings gear to open a grouped menu at the top of the
+  screen: **Personaje** (bags, character, spells, talents), **Mundo** (map,
+  quests, social) and **Ajustes** (menu, edit mode, AutoLoot, AutoSell,
+  AutoRepair). Every button has a label, and **Talentos** opens the talent panel.
 - **Automation:** toggle AutoLoot, AutoSell for grey items, and AutoRepair at
   merchants who offer repairs.
 
