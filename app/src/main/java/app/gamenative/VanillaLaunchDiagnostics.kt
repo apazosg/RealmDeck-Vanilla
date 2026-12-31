@@ -303,7 +303,8 @@ internal object VanillaLaunchDiagnostics {
         if (!active || exiting || !foreground || suspended || mappedWindowIds.isEmpty()) return@synchronized
         val at = now()
         lastValidHudSampleAt = at
-        if (advanced) { hudAdvance++; lastHudAdvanceAt = at }
+        hudAdvance++
+        if (advanced) lastHudAdvanceAt = at
         if (perfStartedAt != null && perfFinishedGeneration != generation) {
             advancePerfHudLocked(at)
             perfHudAcquired = true

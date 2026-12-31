@@ -235,7 +235,7 @@ class VanillaLaunchDiagnosticsTest {
                 assertTrue(data.containsKey("renderer_delta"))
                 assertEquals(15_000L, data["hud_frozen_ms"])
                 assertEquals(0L, data["hud_last_sample_age_ms"])
-                assertEquals(1L, data["hud_advance"])
+                assertEquals(2L, data["hud_advance"])
                 assertEquals("window", data["frames_source"])
                 assertEquals(1L, data["window_updates"])
                 assertEquals(0L, data["renderer_frames"])
