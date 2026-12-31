@@ -232,8 +232,16 @@ local function updateTotems()
 			if not picked or not open or RealmDeckTouchEditing or bagsOpen() then return end
 			pickedLeaf = picked.leaf
 			open = true
-			if not dragGhost then dragGhost = CreateFrame("Frame", nil, UIParent); dragGhost:SetFrameStrata("DIALOG"); dragGhost:EnableMouse(false); dragGhost.visual = CreateFrame("Frame", nil, dragGhost); dragGhost.visual:SetAllPoints(dragGhost); RealmDeckDecorate(dragGhost.visual) end
-			dragGhost:SetWidth(64); dragGhost:SetHeight(64); dragGhost.visual.icon:SetTexture(picked.icon); dragGhost:Show()
+			if not dragGhost then
+				dragGhost = CreateFrame("Frame", nil, UIParent)
+				dragGhost:SetFrameStrata("DIALOG"); dragGhost:EnableMouse(false)
+				dragGhost:SetWidth(64); dragGhost:SetHeight(64)
+				local visual = CreateFrame("Frame", nil, dragGhost)
+				visual:SetPoint("CENTER", dragGhost, "CENTER", 0, 0)
+				visual:SetWidth(64); visual:SetHeight(64)
+				RealmDeckDecorate(visual); dragGhost.visual = visual
+			end
+			dragGhost.visual.icon:SetTexture(picked.icon); dragGhost:Show()
 		end)
 		button:SetScript("OnDragStop", function()
 			if not dragGhost or not dragGhost:IsShown() then return end

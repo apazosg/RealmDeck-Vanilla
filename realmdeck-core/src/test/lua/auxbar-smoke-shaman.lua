@@ -106,11 +106,14 @@ local function drag(choice,x,y)
   for _, image in ipairs(h.textures) do
     if image:IsVisible() and image.texture==choice.texture then
       local gx,gy=image.parent:GetCenter()
-      if image.relative then gx,gy=image:GetCenter() end
       if h.near(gx,x) and h.near(gy,y) then ghost=image; break end
     end
   end
   assert(ghost,'drag icon must follow cursor at effective UI scale')
+  -- Round.lua clamps unsized slices to 1x1; check their actual geometry, not just visibility.
+  for _, slice in ipairs(ghost.parent.icon.slices) do
+    assert(slice:IsVisible() and slice:GetWidth()>1 and slice:GetHeight()>1, 'drag icon slices must have visible dimensions')
+  end
   h.run(choice,'OnDragStop'); h.tick(); assert(not ghost:IsVisible())
 end
 h.click(choices(fire)); assert(h.gold(choices(fire)))
