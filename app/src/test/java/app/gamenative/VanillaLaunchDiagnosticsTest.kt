@@ -341,7 +341,8 @@ class VanillaLaunchDiagnosticsTest {
         assertTrue(delivered.await(5, TimeUnit.SECONDS))
         val data = synchronized(graphics) { graphics.single() }
         assertEquals("graphics_driver_error", data["graphics.event"])
-        assertEquals("hud", data["frames_source"])
+        assertEquals("window", data["frames_source"])
+        assertEquals(0L, data["window_updates"])
         assertEquals(0.0, data["fps_recent"])
         assertEquals(-1L, data["last_frame_age_ms"])
     }
