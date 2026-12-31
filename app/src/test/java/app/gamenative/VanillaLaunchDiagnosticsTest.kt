@@ -258,10 +258,10 @@ class VanillaLaunchDiagnosticsTest {
     }
 
     @Test
-    fun rendererCallbacksAloneDoNotCountAsWindowFpsOrCompleteLaunch() = checkRendererFrames(false)
+    fun rendererCallbacksAloneMeasureFpsAndCompleteLaunch() = checkRendererFrames(false)
 
     @Test
-    fun windowCallbacksMeasureFpsWithoutDoubleCountingRendererCallbacks() = checkRendererFrames(true)
+    fun rendererFpsIgnoresConcurrentWindowCallbacks() = checkRendererFrames(true)
 
     private fun checkRendererFrames(withWindowUpdates: Boolean) {
         val graphics = mutableListOf<Map<String, Any>>()
@@ -297,15 +297,16 @@ class VanillaLaunchDiagnosticsTest {
             }
             VanillaLaunchDiagnostics.watchdogTick()
         }
-        assertEquals(!withWindowUpdates, VanillaLaunchDiagnostics.isPending())
+        assertFalse(VanillaLaunchDiagnostics.isPending())
         guest.line("VK_ERROR_DEVICE_LOST")
         assertTrue(delivered.await(5, TimeUnit.SECONDS))
         val data = synchronized(graphics) { graphics.single() }
-        assertEquals("window", data["frames_source"])
+        assertEquals("renderer", data["frames_source"])
+        assertEquals("renderer", data["perf_frames_source"])
         assertEquals(intervals * 120L, data["renderer_frames"])
         assertEquals(if (withWindowUpdates) 121L else 0L, data["window_updates"])
-        assertEquals(if (withWindowUpdates) 60.5 else 0.0, data["fps_recent"])
-        assertEquals(List(minOf(intervals, 10)) { if (withWindowUpdates) 60.5 else 0.0 }, data["fps_samples"])
+        assertEquals(60.0, data["fps_recent"])
+        assertEquals(List(minOf(intervals, 10)) { 60.0 }, data["fps_samples"])
         assertEquals(List(minOf(intervals, 10)) { 120L }, data["renderer_delta_samples"])
         assertEquals(List(minOf(intervals, 10)) { if (withWindowUpdates) 121L else 0L }, data["window_delta_samples"])
         assertEquals("graphics_driver_error", data["graphics.event"])
@@ -515,6 +516,7 @@ class VanillaLaunchDiagnosticsTest {
         VanillaLaunchDiagnostics.dismiss()
         assertTrue(latch.await(5, TimeUnit.SECONDS))
         val data = synchronized(reports) { reports.single() }
+        assertEquals("window", data["frames_source"])
         assertEquals(53.0, data["fps_avg"])
         assertEquals(30.0, data["fps_p10"])
         assertEquals(0.0, data["fps_min"])
@@ -587,6 +589,32 @@ class VanillaLaunchDiagnosticsTest {
     }
 
     @Test
+    fun rendererOnlySessionReportsNineMinutesAtSixtyFps() {
+        val reports = mutableListOf<Map<String, Any>>()
+        val latch = CountDownLatch(1)
+        VanillaLaunchDiagnostics.reporter = perfReporter(latch, reports)
+        var clock = 1_000L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        VanillaLaunchDiagnostics.gameWindowMapped(1)
+        VanillaLaunchDiagnostics.rendererFrameUpdate()
+        repeat(270) { interval ->
+            repeat(120) { VanillaLaunchDiagnostics.rendererFrameUpdate() }
+            if (interval < 115) VanillaLaunchDiagnostics.touchSample("none", null, null, 1, null)
+            clock += 2_000L
+            VanillaLaunchDiagnostics.watchdogTick()
+        }
+        VanillaLaunchDiagnostics.dismiss()
+        assertTrue(latch.await(5, TimeUnit.SECONDS))
+        val data = synchronized(reports) { reports.single() }
+        assertEquals("renderer", data["frames_source"])
+        assertEquals(540_000L, data["active_duration_ms"])
+        assertEquals(270, data["sample_count"])
+        assertEquals(60.0, data["fps_avg"])
+        assertEquals(115L, data["hud_recalibrations"])
+    }
+
+    @Test
     fun perfTracksSourceTransitionAndIntermittentHudValidity() {
         val reports = mutableListOf<Map<String, Any>>()
         val latch = CountDownLatch(1)
@@ -612,11 +640,11 @@ class VanillaLaunchDiagnosticsTest {
         VanillaLaunchDiagnostics.dismiss()
         assertTrue(latch.await(5, TimeUnit.SECONDS))
         val data = synchronized(reports) { reports.single() }
-        assertEquals("window", data["frames_source"])
+        assertEquals("renderer", data["frames_source"])
         assertEquals(true, data["hud_acquired"])
         assertEquals(3_750L, data["hud_active_ms"])
         assertEquals(56_250L, data["hud_missing_ms"])
-        assertEquals(3_480 / 60.0, data["fps_avg"] as Double, 0.0001)
+        assertEquals(3_481 / 60.0, data["fps_avg"] as Double, 0.0001)
     }
 
     @Test
@@ -655,7 +683,7 @@ class VanillaLaunchDiagnosticsTest {
         VanillaLaunchDiagnostics.clockMillis = { clock }
         VanillaLaunchDiagnostics.begin(emptyMap())
         VanillaLaunchDiagnostics.gameWindowMapped(1)
-        VanillaLaunchDiagnostics.frameUpdate()
+        VanillaLaunchDiagnostics.rendererFrameUpdate()
         repeat(30) {
             clock += 1_000L
             VanillaLaunchDiagnostics.watchdogTick()

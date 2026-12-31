@@ -53,7 +53,8 @@ internal object VanillaLaunchDiagnostics {
     private var lastFrameAt = 0L
     private var rendererFrames = 0L
     private var windowUpdates = 0L
-    private var framesSource = "window"
+    private val framesSource get() = if (rendererFrames > 0L) "renderer" else "window"
+    private fun activeDelta(renderer: Long, window: Long) = if (rendererFrames > 0L) renderer else window
     private var lastValidHudSampleAt: Long? = null
     private var lastHudAdvanceAt: Long? = null
     private var hudAdvance = 0L
@@ -80,6 +81,7 @@ internal object VanillaLaunchDiagnostics {
     private const val PERF_HUD_FRESH_MS = 250L
     private var perfStartedAt: Long? = null
     private var perfLastAt = 0L
+    private var perfLastRendererFrames = 0L
     private var perfLastWindowUpdates = 0L
     private var perfRendererStart = 0L
     private var perfWindowStart = 0L
@@ -124,7 +126,6 @@ internal object VanillaLaunchDiagnostics {
         lastFrameAt = 0L
         rendererFrames = 0L
         windowUpdates = 0L
-        framesSource = "window"
         lastValidHudSampleAt = null
         lastHudAdvanceAt = null
         hudAdvance = 0L
@@ -145,6 +146,7 @@ internal object VanillaLaunchDiagnostics {
         windowDeltaSamples.clear()
         perfStartedAt = null
         perfLastAt = 0L
+        perfLastRendererFrames = 0L
         perfLastWindowUpdates = 0L
         perfRendererStart = 0L
         perfWindowStart = 0L
@@ -286,14 +288,14 @@ internal object VanillaLaunchDiagnostics {
         val at = now()
         if (foreground && !suspended) {
             windowUpdates++
-            framesSource = "window"
-            recordFrameLocked(at)
+            if (rendererFrames == 0L) recordFrameLocked(at)
         }
     }
 
     internal fun rendererFrameUpdate() = synchronized(lock) {
         if (!active || exiting || !foreground || suspended || mappedWindowIds.isEmpty()) return@synchronized
         rendererFrames++
+        recordFrameLocked(now())
     }
 
     @JvmStatic
@@ -374,6 +376,7 @@ internal object VanillaLaunchDiagnostics {
     private fun startPerfLocked(at: Long) {
         perfStartedAt = at
         perfLastAt = at
+        perfLastRendererFrames = rendererFrames
         perfLastWindowUpdates = windowUpdates
         perfRendererStart = rendererFrames
         perfWindowStart = windowUpdates
@@ -389,7 +392,7 @@ internal object VanillaLaunchDiagnostics {
         val elapsed = at - perfLastAt
         if (elapsed <= 0L) return
         advancePerfHudLocked(at)
-        val delta = (windowUpdates - perfLastWindowUpdates).coerceAtLeast(0L)
+        val delta = activeDelta(rendererFrames - perfLastRendererFrames, windowUpdates - perfLastWindowUpdates)
         perfTotalFrames += delta
         val fps = delta * 1_000.0 / elapsed
         perfSampleCount++
@@ -401,6 +404,7 @@ internal object VanillaLaunchDiagnostics {
         perfHudPendingActiveMs = 0L
         perfHudPendingMissingMs = 0L
         perfLastAt = at
+        perfLastRendererFrames = rendererFrames
         perfLastWindowUpdates = windowUpdates
     }
 
@@ -427,7 +431,7 @@ internal object VanillaLaunchDiagnostics {
         data["fps_avg"] = perfTotalFrames * 1_000.0 / perfActiveDuration
         data["fps_p10"] = p10
         data["fps_min"] = perfMin
-        data["frames_source"] = "window"
+        data["frames_source"] = framesSource
         data["hud_acquired"] = perfHudAcquired
         data["hud_active_ms"] = perfHudActiveMs
         data["hud_missing_ms"] = perfHudMissingMs
@@ -461,6 +465,7 @@ internal object VanillaLaunchDiagnostics {
         perfHudPendingMissingMs = 0L
         perfHudCursor = at
         perfLastAt = at
+        perfLastRendererFrames = rendererFrames
         perfLastWindowUpdates = windowUpdates
     }
 
@@ -482,7 +487,7 @@ internal object VanillaLaunchDiagnostics {
         windowDelta = windowUpdates - sampledWindowUpdates
         sampledRendererFrames = rendererFrames
         sampledWindowUpdates = windowUpdates
-        recentFps = windowDelta * 1_000.0 / elapsed
+        recentFps = activeDelta(rendererDelta, windowDelta) * 1_000.0 / elapsed
         if (fpsSamples.size == 10) fpsSamples.removeFirst()
         if (rendererDeltaSamples.size == 10) rendererDeltaSamples.removeFirst()
         if (windowDeltaSamples.size == 10) windowDeltaSamples.removeFirst()
@@ -580,7 +585,7 @@ internal object VanillaLaunchDiagnostics {
         data["window_delta_samples"] = windowDeltaSamples.toList()
         data["perf_sample_count"] = perfSampleCount
         data["perf_active_duration_ms"] = perfActiveDuration
-        data["perf_frames_source"] = "window"
+        data["perf_frames_source"] = framesSource
         data["renderer_delta"] = rendererDelta
         data["window_delta"] = windowDelta
         data["hud_last_sample_age_ms"] = lastValidHudSampleAt?.let { (now() - it).coerceAtLeast(0L) } ?: -1L
