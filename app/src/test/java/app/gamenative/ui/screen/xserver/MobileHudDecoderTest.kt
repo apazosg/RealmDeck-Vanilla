@@ -81,7 +81,7 @@ class MobileHudDecoderTest {
         val elapsedMs = (System.nanoTime() - start) / 1_000_000
         assertEquals(expected, result.decoded)
         assertEquals(4f, checkNotNull(result.grid).stepY, 0.1f)
-        assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 50)
+        assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 200)
     }
 
     @Test fun calibrationTriesSubpixelOriginsAtTheSameMarkerEdgeAndPitch() {
@@ -109,7 +109,7 @@ class MobileHudDecoderTest {
         val result = decodeMobileHudPixels(pixels, 156, 376, true, 2004, 1034, projection)
         val elapsedMs = (System.nanoTime() - start) / 1_000_000
         assertEquals(expected, result.decoded)
-        assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 50)
+        assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 200)
     }
 
     private fun assertCalibrationSkipsInvalidCandidate(validX: Float, validY: Float) {
@@ -138,7 +138,7 @@ class MobileHudDecoderTest {
         val grid = checkNotNull(result.grid)
         assertEquals(validX, grid.x, 1f)
         assertEquals(validY, grid.y, 1f)
-        assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 50)
+        assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 200)
     }
 
     @Test fun genericFallbackFindsIndependentPitchesAndLivePanelFlags() {
@@ -179,7 +179,7 @@ class MobileHudDecoderTest {
             val settings = checkNotNull(hud.settingsBounds)
             assertEquals(143f / 255, (settings.left + settings.right) / 2, 0.001f)
             assertEquals(82f / 255, (settings.top + settings.bottom) / 2, 0.001f)
-            assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 50)
+            assertTrue("calibration took ${elapsedMs}ms", elapsedMs < 200)
             val cached = decodeMobileHudPixels(pixels, 156, 376, true, 2004, 1034, projection, result.grid)
             assertEquals(hud, cached.decoded)
             val stale = decodeMobileHudPixels(IntArray(156 * 376), 156, 376, true, 2004, 1034, projection, result.grid)

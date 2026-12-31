@@ -20,10 +20,10 @@ class WowGraphicsProfileTest {
     }
 
     @Test
-    fun adrenoProfilesRemainUnchanged() {
+    fun adrenoProfilesDefaultToSystemVulkan() {
         val adreno = WowGraphicsProfile.detect("Adreno (TM) 740", adreno8xx = false)
         val elite = WowGraphicsProfile.detect("Adreno 830", adreno8xx = true)
-        assertEquals("Turnip-WoW-scheduler-test", adreno.driver)
+        assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, adreno.driver)
         assertEquals("1920x1080", adreno.screenSize)
         assertEquals("Turnip-V32-RP6sched", elite.driver)
         assertFalse(adreno.mali)
@@ -45,7 +45,7 @@ class WowGraphicsProfileTest {
 
     @Test
     fun unknownRendererRetainsExistingAdrenoFallback() {
-        assertEquals("Turnip-WoW-scheduler-test", WowGraphicsProfile.detect("", false).driver)
+        assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, WowGraphicsProfile.detect("", false).driver)
     }
 
     @Test
@@ -68,7 +68,7 @@ class WowGraphicsProfileTest {
             assertEquals("Adreno $number", WowGraphicsProfile.ADRENO_8XX_DRIVER, recommend("Other", "Adreno $number"))
         }
         listOf(740, 750).forEach { number ->
-            assertEquals("Adreno $number", WowGraphicsProfile.ADRENO_TEST_DRIVER, recommend("Other", "Adreno $number"))
+            assertEquals("Adreno $number", WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, recommend("Other", "Adreno $number"))
         }
         assertEquals(WowGraphicsProfile.PANVK_DRIVER, recommend("Other", "Mali-G610"))
     }

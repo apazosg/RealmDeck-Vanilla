@@ -23,7 +23,7 @@ internal data class WowGraphicsProfile(
         const val MALI_GRAPHICS_OPTIONS = "resourceType=ahb,bcnEmulationType=software,bcnEmulation=none,bcnEmulationCache=0"
         const val MALI_DXVK_OPTIONS = "async=0,asyncCache=0"
         const val MALI_COMPILER_OVERRIDE = "d3dcompiler_47=b"
-        private const val ADRENO_DEFAULT = ADRENO_TEST_DRIVER
+        private const val ADRENO_DEFAULT = SYSTEM_VULKAN_DRIVER
         private const val ADRENO_8XX = ADRENO_8XX_DRIVER
 
         val PANVK_VERSIONS = listOf(
@@ -62,7 +62,7 @@ internal data class WowGraphicsProfile(
                 return when {
                     number != null && (number in incompatibleAdrenoModels || number in 850..899) -> SYSTEM_VULKAN_DRIVER
                     number != null && number in 800..899 -> ADRENO_8XX_DRIVER
-                    else -> ADRENO_TEST_DRIVER
+                    else -> ADRENO_DEFAULT
                 }
             }
             return PANVK_DRIVER
