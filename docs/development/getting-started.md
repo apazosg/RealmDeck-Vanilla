@@ -21,7 +21,7 @@ tools/build_forever_patcher.sh realmdeck-forever/src/main/jniLibs/arm64-v8a/libf
 ./gradlew :realmdeck-vanilla:assembleModernDebug
 ```
 
-Los scripts preparan componentes externos fijados/verificados y la biblioteca JNI ARM64, y Gradle genera la variante `modernDebug`. La ruta de salida de APK queda bajo `<module>/build/outputs/apk/modern/debug/`. El proyecto también contiene `.so` versionadas en `app/src/main/jniLibs/arm64-v8a/`; el script nativo construye `forever_patcher_jni`, que corresponde a la función de modo privado descrita en el [README nativo](../../native/forever-patcher/README.md). Los comandos de esta guía no se ejecutaron en esta fase; la compilación release 0.0.4 y la publicación de su asset sí están verificadas por separado en [despliegue](deployment.md#apk-android).
+Los scripts preparan componentes externos fijados/verificados y la biblioteca JNI ARM64, y Gradle genera la variante `modernDebug`. La ruta de salida de APK queda bajo `<module>/build/outputs/apk/modern/debug/`. El proyecto también contiene `.so` versionadas en `app/src/main/jniLibs/arm64-v8a/`; el script nativo construye `forever_patcher_jni`, que corresponde a la función de modo privado descrita en el README nativo. Los comandos de esta guía no se ejecutaron en esta fase; la compilación release 0.0.4 y la publicación de su asset sí están verificadas por separado en [despliegue](deployment.md#apk-android).
 
 El interruptor **Dictado local** está en **Ajustes** del launcher. El micrófono aparece dentro del mundo cuando el dictado está activo.
 

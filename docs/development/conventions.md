@@ -18,7 +18,7 @@ Guía breve basada en la configuración versionada, no en preferencias supuestas
 ## Patcher Rust
 
 - El crate de integración `native/forever-patcher` produce `cdylib` JNI y depende del crate `core`; los Cargo.lock versionados fijan dependencias.
-- Contrato funcional, procedencia y límites están descritos en el [README del patcher](../../native/forever-patcher/README.md). No generalices sus capacidades más allá de ese contrato.
+- Contrato funcional, procedencia y límites están descritos en el README del patcher. No generalices sus capacidades más allá de ese contrato.
 
 ## Documentación y evidencia
 
