@@ -72,8 +72,8 @@ internal object VanillaLaunchDiagnostics {
     private var perfTotalFrames = 0L
     private var perfActiveDuration = 0L
     private var perfSampleCount = 0
-    private val perfHistogram = sortedMapOf<Int, Int>()
-    private var perfMin = Int.MAX_VALUE
+    private val perfHistogram = sortedMapOf<Double, Int>()
+    private var perfMin = Double.POSITIVE_INFINITY
     private var perfRenderer = false
     private var perfWindow = false
     private var perfHudAcquired = false
@@ -124,7 +124,7 @@ internal object VanillaLaunchDiagnostics {
         perfActiveDuration = 0L
         perfSampleCount = 0
         perfHistogram.clear()
-        perfMin = Int.MAX_VALUE
+        perfMin = Double.POSITIVE_INFINITY
         perfRenderer = false
         perfWindow = false
         perfHudAcquired = false
@@ -345,7 +345,7 @@ internal object VanillaLaunchDiagnostics {
         advancePerfHudLocked(at)
         val delta = frameCount - perfLastFrameCount
         perfTotalFrames += delta
-        val fps = (delta * 1_000.0 / elapsed).toInt().coerceAtLeast(0)
+        val fps = delta * 1_000.0 / elapsed
         perfSampleCount++
         perfMin = minOf(perfMin, fps)
         perfHistogram[fps] = (perfHistogram[fps] ?: 0) + 1
@@ -371,7 +371,7 @@ internal object VanillaLaunchDiagnostics {
         val count = perfSampleCount
         val target = kotlin.math.ceil(count * 0.1).toInt().coerceAtLeast(1)
         var accumulated = 0
-        var p10 = 0
+        var p10 = 0.0
         for ((fps, frequency) in perfHistogram) {
             accumulated += frequency
             if (accumulated >= target) { p10 = fps; break }
@@ -384,7 +384,7 @@ internal object VanillaLaunchDiagnostics {
         data["sample_count"] = count
         data["fps_avg"] = perfTotalFrames * 1_000.0 / perfActiveDuration
         data["fps_p10"] = p10
-        data["fps_min"] = if (perfMin == Int.MAX_VALUE) 0 else perfMin
+        data["fps_min"] = perfMin
         data["frames_source"] = when {
             perfRenderer && perfWindow -> "mixed"
             perfRenderer -> "renderer"

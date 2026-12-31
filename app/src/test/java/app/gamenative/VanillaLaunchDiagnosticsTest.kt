@@ -483,8 +483,8 @@ class VanillaLaunchDiagnosticsTest {
         assertTrue(latch.await(5, TimeUnit.SECONDS))
         val data = synchronized(reports) { reports.single() }
         assertEquals(53.0, data["fps_avg"])
-        assertEquals(30, data["fps_p10"])
-        assertEquals(0, data["fps_min"])
+        assertEquals(30.0, data["fps_p10"])
+        assertEquals(0.0, data["fps_min"])
         assertEquals(30, data["sample_count"])
         assertEquals("device", data["model"])
         assertEquals("turnip", data["container_driver"])
@@ -492,6 +492,36 @@ class VanillaLaunchDiagnosticsTest {
         assertFalse(data.containsKey("unapproved"))
         assertEquals(BuildConfig.VERSION_CODE, data["build"])
         assertEquals("${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}", data["release"])
+    }
+
+    @Test
+    fun perfDistinguishesHalfFpsFromRealZero() {
+        var clock = 1_000L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+
+        fun report(firstIntervalFrames: Int): Map<String, Any> {
+            val reports = mutableListOf<Map<String, Any>>()
+            val latch = CountDownLatch(1)
+            VanillaLaunchDiagnostics.reporter = perfReporter(latch, reports)
+            VanillaLaunchDiagnostics.begin(emptyMap())
+            VanillaLaunchDiagnostics.gameWindowMapped(1)
+            VanillaLaunchDiagnostics.frameUpdate()
+            (listOf(firstIntervalFrames, 1, 1) + List(27) { 120 }).forEach { frames ->
+                repeat(frames) { VanillaLaunchDiagnostics.frameUpdate() }
+                clock += 2_000L
+                VanillaLaunchDiagnostics.watchdogTick()
+            }
+            VanillaLaunchDiagnostics.dismiss()
+            assertTrue(latch.await(5, TimeUnit.SECONDS))
+            return synchronized(reports) { reports.single() }
+        }
+
+        val withZero = report(0)
+        assertEquals(0.5, withZero["fps_p10"])
+        assertEquals(0.0, withZero["fps_min"])
+
+        val withoutZero = report(1)
+        assertEquals(0.5, withoutZero["fps_min"])
     }
 
     @Test
