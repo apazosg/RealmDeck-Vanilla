@@ -315,25 +315,44 @@ local function layout(width, height)
 		end
 		row[7].iconSize = 72; local x, y = at(centerX, centerY); place(row[7], x, y, width, height, scale)
 		if open then
-			local listY = centerY + boundsRadius + 24
 			local maxItems = 1
 			for i = 1, 5 do if totemGroupCounts[i] > maxItems then maxItems = totemGroupCounts[i] end end
-			local listPitch = math.min(44, (664 - listY - 24) / maxItems)
+			-- Fit the picker against the actual, possibly moved and scaled, wheel.
+			local extent = boundsRadius * scale + 8
+			local belowTop, aboveBottom = math.max(8, y + extent), math.min(656, y - extent)
+			local below, above = 656 - belowTop, aboveBottom - 8
+			local headerHeight = 24
+			local useBelow = below >= headerHeight + maxItems * math.min(44 * scale, 32) or below >= above
+			local available = useBelow and below or above
+			local left, right = 8, 1432
+			local beside = available < headerHeight + maxItems * 24
+			if beside then
+				if x - extent - left >= right - x - extent then right = x - extent else left = x + extent end
+				available = 648
+			end
+			local listPitch = math.min(44 * scale, (available - headerHeight) / maxItems)
+			local listHeight = headerHeight + maxItems * listPitch
+			local listTop = useBelow and belowTop or aboveBottom - listHeight
+			if beside then listTop = math.max(8, math.min(656 - listHeight, y - listHeight / 2)) end
+			local columnPitch = math.min(88 * math.max(1, scale), (right - left) / 5)
+			local halfWidth = 2.5 * columnPitch
+			local listX = math.max(left + halfWidth, math.min(right - halfWidth, x))
 			local group, index = 0, 0
 			for group = 1, 5 do
 				local header = choiceHeaders[group]
 				if totemGroupCounts[group] > 0 then
 					if not header then header = controller:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); choiceHeaders[group] = header end
 					header:SetText(groupName(group)); header:ClearAllPoints()
-					local x, y = at(centerX - 176 + (group - 1) * 88, listY)
-					header:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x * sx, height - y * sy); header:Show()
+					local columnX = listX + (group - 3) * columnPitch
+					header:SetPoint("CENTER", UIParent, "BOTTOMLEFT", columnX * sx, height - (listTop + headerHeight / 2) * sy)
+					header:Show()
 					local j
 					for j = 1, totemGroupCounts[group] do
 						index = index + 1
 						local button = choices[index]
-						button.hitSize, button.iconSize = math.max(20, listPitch - 4), math.min(36, listPitch - 8)
-						local bx, by = at(centerX - 176 + (group - 1) * 88, listY + 30 + (j - 1) * listPitch)
-						place(button, bx, by, width, height, scale)
+						button.hitSize = math.min(columnPitch, listPitch) * 0.9
+						button.iconSize = button.hitSize * 0.85
+						place(button, columnX, listTop + headerHeight + (j - 0.5) * listPitch, width, height, 1)
 					end
 				else if header then header:Hide() end end
 			end

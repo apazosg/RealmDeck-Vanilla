@@ -62,21 +62,24 @@ local function ring(c)
   end
   return out
 end
-local function labels()
+local function labels(radius, above, forgottenEarth)
   local expected=locale=='enUS' and {'FIRE','EARTH','WATER','AIR','OTHER'} or {'FUEGO','TIERRA','AGUA','AIRE','OTROS'}
   local headers={}
   for _, t in ipairs(h.fonts) do
     if t:IsVisible() and t.text then headers[string.upper(t.text)]=t end
   end
-  for _, text in ipairs(expected) do assert(headers[text], 'missing group: '..text) end
   local _,cy=center():GetCenter()
   for i, icon in ipairs({fire,earth,water,air,other}) do
-    local choice=choices(icon)
-    local x,y=choice:GetCenter()
-    local headerX=headers[expected[i]]:GetCenter()
-    assert(h.near(x,headerX), 'choice under wrong element: '..icon)
-    assert(y+choice.h/2<=cy-146 and y-choice.h/2>=0 and x-choice.w/2>=0 and x+choice.w/2<=1440,
-      'selector choices must be below the wheel and on-screen')
+    if not (forgottenEarth and icon==earth) then
+      local choice=choices(icon)
+      local x,y=choice:GetCenter()
+      local headerX,headerY=assert(headers[expected[i]], 'missing group: '..expected[i]):GetCenter()
+      assert(h.near(x,headerX) and headerY<=664 and headerY>=0, 'group header must align on-screen')
+      assert(y-choice.h/2>=0 and y+choice.h/2<=664 and x-choice.w/2>=0 and x+choice.w/2<=1440,
+        'selector choice is off-screen: '..icon)
+      assert((above and y-choice.h/2>=cy+radius) or (not above and y+choice.h/2<=cy-radius),
+        'selector choice overlaps the wheel or uses the wrong side')
+    end
   end
 end
 
@@ -88,7 +91,7 @@ assert((c.visual or c).w==72)
 RealmDeckTouchEditing=true; h.tick(); h.editor(292,292)
 h.click(c); assert(table.getn(h.buttons())==1, 'editor must not open the selector')
 RealmDeckTouchEditing=false; h.tick()
-h.click(c); labels()
+h.click(c); labels(146)
 local slots=ring(c); assert(table.getn(slots)==6 and table.getn(h.buttons())==12)
 local first,second,third,fourth=slots[1],slots[2],slots[3],slots[4]
 local a,b=choices(water):GetCenter(); h.cursor(a,b); h.run(choices(water),'OnDragStart')
@@ -140,16 +143,20 @@ ContainerFrame1:Show(); h.tick(); assert(table.getn(h.buttons())==0)
 ContainerFrame1:Hide(); h.tick(); assert(table.getn(h.buttons())==4)
 
 -- Simulate login with the saved variables but fresh frames and spellbook cache.
-RealmDeckTouchLayout.aux={480,230,1.25}
+RealmDeckTouchLayout.aux={1230,465,1.25}
 h.frames,h.textures,h.fonts={},{},{}
 h.load(); h.signal('PLAYER_ENTERING_WORLD')
 local x,y,w,height=RealmDeckTouchComponents.aux.bounds()
-assert(x==480 and y==230 and h.near(w,365) and h.near(height,365))
-local cx,cy=assert(center()):GetCenter(); assert(h.near(cx,480) and h.near(cy,664-230))
+assert(x==1230 and y==465 and h.near(w,365) and h.near(height,365))
+local cx,cy=assert(center()):GetCenter(); assert(h.near(cx,1230) and h.near(cy,664-465))
 assert(table.getn(h.buttons())==4 and RealmDeckTouchLayout.totems==saved)
 local fireSlot=assert(button(icons..fire))
 local fx,fy=fireSlot:GetCenter()
 assert(h.near(math.sqrt((fx-cx)^2+(fy-cy)^2),130) and h.near(fireSlot.w,105))
 cast=nil; h.click(assert(button(icons..earth))); assert(cast==nil)
 h.click(fireSlot); assert(cast==9)
-print('SHAMAN '..locale..': emblem, groups, tap, drag, exact resolution, ranks, persistence, editor and bags: OK')
+h.click(center()); labels(182.5,true,true)
+drag(choices(water),fireSlot:GetCenter()); assert(fireSlot.texture==icons..water and cast==9)
+h.click(center()); assert(table.getn(h.buttons())==4 and has(water))
+assert(RealmDeckTouchLayout.aux[1]==1230 and RealmDeckTouchLayout.aux[2]==465 and RealmDeckTouchLayout.aux[3]==1.25)
+print('SHAMAN '..locale..': emblem, groups, tap, drag, exact resolution, ranks, persistence, editor, bags and lower edge: OK')
