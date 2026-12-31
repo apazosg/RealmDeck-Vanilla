@@ -112,6 +112,27 @@ local totemSlotsByTexture = {
 	Spell_Nature_Brilliance = 4, Spell_Nature_Windfury = 4, Spell_Nature_EarthBind = 4,
 }
 
+local totemGroupByLeaf = {}
+do local key, slot for key, slot in pairs(totemSlotsByTexture) do totemGroupByLeaf[string.lower(key)] = slot end end
+local function totemGroupByName(name)
+	local n = string.lower(name or "")
+	if string.find(n, "searing", 1, true) or string.find(n, "magma", 1, true) or string.find(n, "fire nova", 1, true)
+		or string.find(n, "flametongue", 1, true) or string.find(n, "frost resistance", 1, true)
+		or string.find(n, "llamas", 1, true) or string.find(n, "lengua de fuego", 1, true) or string.find(n, "resistencia a la escarcha", 1, true) then return 1 end
+	if string.find(n, "grounding", 1, true) or string.find(n, "toma de tierra", 1, true) or string.find(n, "grace of air", 1, true)
+		or string.find(n, "windfury", 1, true) or string.find(n, "windwall", 1, true) or string.find(n, "nature resistance", 1, true)
+		or string.find(n, "tranquil air", 1, true) or string.find(n, "gracia del aire", 1, true) or string.find(n, "ira de viento", 1, true)
+		or string.find(n, "resistencia a la naturaleza", 1, true) then return 4 end
+	if string.find(n, "healing stream", 1, true) or string.find(n, "mana spring", 1, true) or string.find(n, "mana tide", 1, true)
+		or string.find(n, "poison cleansing", 1, true) or string.find(n, "disease cleansing", 1, true) or string.find(n, "fire resistance", 1, true)
+		or string.find(n, "sanaci", 1, true) or string.find(n, "manantial", 1, true) or string.find(n, "marea", 1, true)
+		or string.find(n, "limpieza", 1, true) or string.find(n, "resistencia al fuego", 1, true) then return 3 end
+	if string.find(n, "earthbind", 1, true) or string.find(n, "stoneclaw", 1, true) or string.find(n, "stoneskin", 1, true)
+		or string.find(n, "strength of earth", 1, true) or string.find(n, "tremor", 1, true)
+		or string.find(n, "tierra", 1, true) or string.find(n, "piedra", 1, true) then return 2 end
+	return nil
+end
+
 local function scanTotems()
 	totemChoices = { {}, {}, {}, {}, {} }
 	totemsByLeaf = {}
@@ -125,9 +146,9 @@ local function scanTotems()
 				local icon = GetSpellTexture and GetSpellTexture(index, BOOKTYPE_SPELL)
 				if name and icon then
 					local lower = string.lower(name)
-					local leaf = iconLeaf(icon)
+					local leaf = string.lower(iconLeaf(icon))
 					local hasTotem = string.find(lower, "totem", 1, true) or string.find(lower, "tótem", 1, true)
-					local group = totemSlotsByTexture[leaf] or (hasTotem and 5)
+					local group = totemGroupByName(name) or totemGroupByLeaf[leaf] or (hasTotem and 5)
 					if group then
 						local list = totemChoices[group]
 						local entry = totemsByLeaf[leaf]
@@ -150,7 +171,7 @@ local function scanTotems()
 		local texture = saved and saved[slot]
 		local leaf = iconLeaf(texture)
 		totemResolved[slot] = nil
-		if leaf then totemResolved[slot] = totemsByLeaf[leaf] end
+		if leaf then totemResolved[slot] = totemsByLeaf[string.lower(leaf)] end
 	end
 end
 
@@ -285,7 +306,7 @@ local function layout(width, height)
 	if shaman then
 		local wheelX, wheelY = RealmDeckWheelX or 1294, RealmDeckWheelY or 507
 		local wheelScale = 1.86 * (RealmDeckWheelPercent or 100) / 100
-		local ringRadius = 104 + 42
+		local ringRadius = 86 + 42
 		centerX = math.max(ringRadius + 12, wheelX - 162 * wheelScale - ringRadius - 12)
 		centerY = math.max(ringRadius + 12, math.min(664 - ringRadius - 12, wheelY - 70))
 	else
@@ -312,7 +333,7 @@ local function layout(width, height)
 	end
 	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.aux
 	local scale = saved and saved[3] or 1
-	local radius = druid and 0 or shaman and 104 or 116
+	local radius = druid and 0 or shaman and 86 or 116
 	local boundsRadius = radius + (petClass and 33 or shaman and 42 or 42)
 	layoutCenterX, layoutCenterY = centerX, centerY
 	layoutSpan = boundsRadius * 2

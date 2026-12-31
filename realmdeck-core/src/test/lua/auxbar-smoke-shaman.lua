@@ -8,7 +8,7 @@ local addon=RealmDeckForeverTouch and 'RealmDeckTouch' or 'RealmDeckVanilla'
 local emblem='Interface\\AddOns\\'..addon..'\\AuxTotemEmblem'
 local icons='Interface\\Icons\\'
 local fire,earth,water,air,other='Spell_Fire_SearingTotem','Spell_Nature_EarthBindTotem',
-  'INV_Spear_04','Spell_Nature_EarthBind','Spell_Nature_EarthBindTotem_Custom'
+  'custom_water_icon','SPELL_NATURE_EARTHBIND','Spell_Nature_EarthBindTotem_Custom'
 local spells={
   {'Tótem de fuego','Rango 2',fire},
   {'Tótem de fuego','Rango 10',fire},
@@ -55,7 +55,7 @@ local function ring(c)
   local cx,cy=c:GetCenter()
   for _, b in ipairs(h.buttons()) do
     local x,y=b:GetCenter()
-    if b~=c and h.near(math.sqrt((x-cx)^2+(y-cy)^2),104) then
+    if b~=c and h.near(math.sqrt((x-cx)^2+(y-cy)^2),86) then
       assert(b.w==84 and b.visual.w==64)
       table.insert(out,b)
     end
@@ -86,10 +86,10 @@ end
 h.load(); h.tick(); assert(scans==0, 'spellbook must not be scanned before a scan event')
 h.signal('PLAYER_ENTERING_WORLD')
 local c=assert(center(),'initial emblem is missing')
-do local cx0,cy0=c:GetCenter(); assert(h.near(cx0,834.68) and h.near(cy0,664-437), 'default wheel sits left of the action wheel') end
+do local cx0,cy0=c:GetCenter(); assert(h.near(cx0,852.68) and h.near(cy0,664-437), 'default wheel sits left of the action wheel') end
 assert(table.getn(h.buttons())==1 and not (RealmDeckTouchLayout and RealmDeckTouchLayout.totems))
 assert((c.visual or c).w==72)
-RealmDeckTouchEditing=true; h.tick(); h.editor(292,292)
+RealmDeckTouchEditing=true; h.tick(); h.editor(256,256)
 h.click(c); assert(table.getn(h.buttons())==1, 'editor must not open the selector')
 RealmDeckTouchEditing=false; h.tick()
 h.click(c); labels(146)
@@ -151,12 +151,12 @@ RealmDeckTouchLayout.aux={1230,465,1.25}
 h.frames,h.textures,h.fonts={},{},{}
 h.load(); h.signal('PLAYER_ENTERING_WORLD')
 local x,y,w,height=RealmDeckTouchComponents.aux.bounds()
-assert(x==1230 and y==465 and h.near(w,365) and h.near(height,365))
+assert(x==1230 and y==465 and h.near(w,320) and h.near(height,320))
 local cx,cy=assert(center()):GetCenter(); assert(h.near(cx,1230) and h.near(cy,664-465))
 assert(table.getn(h.buttons())==4 and RealmDeckTouchLayout.totems==saved)
 local fireSlot=assert(button(icons..fire))
 local fx,fy=fireSlot:GetCenter()
-assert(h.near(math.sqrt((fx-cx)^2+(fy-cy)^2),130) and h.near(fireSlot.w,105))
+assert(h.near(math.sqrt((fx-cx)^2+(fy-cy)^2),107.5) and h.near(fireSlot.w,105))
 cast=nil; h.click(assert(button(icons..earth))); assert(cast==nil)
 h.click(fireSlot); assert(cast==9)
 h.click(center()); labels(182.5,true,true)
