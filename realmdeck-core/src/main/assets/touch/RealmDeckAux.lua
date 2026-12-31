@@ -397,7 +397,7 @@ local function updatePortrait()
 end
 
 local function auxBounds()
-	if not layoutCenterX then return end
+	if count == 0 or not layoutCenterX then return nil end
 	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.aux
 	local scale = saved and saved[3] or 1
 	local x, y = layoutCenterX, layoutCenterY
