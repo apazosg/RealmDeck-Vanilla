@@ -17,7 +17,7 @@ local spells={
   {'Healing Stream Totem','',water},
   {'Wind Totem','',air},
   {'Tótem de aire desconocido','',other},
-  {'Unrelated spell','','Spell_Nature_EarthBindTotem_Unrelated'},
+  {'Flametongue Weapon','','Spell_Nature_GuardianWard'},
 }
 local cast,scans=nil,0
 function GetNumSpellTabs() scans=scans+1; return 1 end

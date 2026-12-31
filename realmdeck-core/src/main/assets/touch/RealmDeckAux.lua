@@ -148,7 +148,8 @@ local function scanTotems()
 					local lower = string.lower(name)
 					local leaf = string.lower(iconLeaf(icon))
 					local hasTotem = string.find(lower, "totem", 1, true) or string.find(lower, "tótem", 1, true)
-					local group = totemGroupByName(name) or totemGroupByLeaf[leaf] or (hasTotem and 5)
+					-- Only real totem spells belong here: weapon imbues share names/icons with totems.
+					local group = hasTotem and (totemGroupByName(name) or totemGroupByLeaf[leaf] or 5) or nil
 					if group then
 						local list = totemChoices[group]
 						local entry = totemsByLeaf[leaf]
