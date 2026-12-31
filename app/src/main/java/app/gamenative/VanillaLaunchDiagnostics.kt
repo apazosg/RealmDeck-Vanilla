@@ -80,11 +80,7 @@ internal object VanillaLaunchDiagnostics {
     private const val PERF_HUD_FRESH_MS = 250L
     private var perfStartedAt: Long? = null
     private var perfLastAt = 0L
-    private var perfLastRendererFrames = 0L
     private var perfLastWindowUpdates = 0L
-    private val perfRendererSamples = ArrayDeque<Long>()
-    private val perfWindowSamples = ArrayDeque<Long>()
-    private val perfFpsSamples = ArrayDeque<Double>()
     private var perfRendererStart = 0L
     private var perfWindowStart = 0L
     private var perfTotalFrames = 0L
@@ -149,11 +145,7 @@ internal object VanillaLaunchDiagnostics {
         windowDeltaSamples.clear()
         perfStartedAt = null
         perfLastAt = 0L
-        perfLastRendererFrames = 0L
         perfLastWindowUpdates = 0L
-        perfRendererSamples.clear()
-        perfWindowSamples.clear()
-        perfFpsSamples.clear()
         perfRendererStart = 0L
         perfWindowStart = 0L
         perfTotalFrames = 0L
@@ -381,7 +373,6 @@ internal object VanillaLaunchDiagnostics {
     private fun startPerfLocked(at: Long) {
         perfStartedAt = at
         perfLastAt = at
-        perfLastRendererFrames = rendererFrames
         perfLastWindowUpdates = windowUpdates
         perfRendererStart = rendererFrames
         perfWindowStart = windowUpdates
@@ -397,17 +388,9 @@ internal object VanillaLaunchDiagnostics {
         val elapsed = at - perfLastAt
         if (elapsed <= 0L) return
         advancePerfHudLocked(at)
-        val rendererDelta = (rendererFrames - perfLastRendererFrames).coerceAtLeast(0L)
-        val windowDelta = (windowUpdates - perfLastWindowUpdates).coerceAtLeast(0L)
-        val delta = windowDelta
+        val delta = (windowUpdates - perfLastWindowUpdates).coerceAtLeast(0L)
         perfTotalFrames += delta
         val fps = delta * 1_000.0 / elapsed
-        if (perfRendererSamples.size == 30) perfRendererSamples.removeFirst()
-        if (perfWindowSamples.size == 30) perfWindowSamples.removeFirst()
-        if (perfFpsSamples.size == 30) perfFpsSamples.removeFirst()
-        perfRendererSamples.addLast(rendererDelta)
-        perfWindowSamples.addLast(windowDelta)
-        perfFpsSamples.addLast(fps)
         perfSampleCount++
         perfMin = minOf(perfMin, fps)
         perfHistogram[fps] = (perfHistogram[fps] ?: 0) + 1
@@ -417,7 +400,6 @@ internal object VanillaLaunchDiagnostics {
         perfHudPendingActiveMs = 0L
         perfHudPendingMissingMs = 0L
         perfLastAt = at
-        perfLastRendererFrames = rendererFrames
         perfLastWindowUpdates = windowUpdates
     }
 
@@ -463,9 +445,9 @@ internal object VanillaLaunchDiagnostics {
         }
         data["calibration_count"] = calibrationCount
         data["touch_failure_dist"] = touchFailures.toMap()
-        data["renderer_delta_samples"] = perfRendererSamples.toList()
-        data["window_delta_samples"] = perfWindowSamples.toList()
-        data["fps_samples"] = perfFpsSamples.toList()
+        data["renderer_delta_samples"] = rendererDeltaSamples.toList()
+        data["window_delta_samples"] = windowDeltaSamples.toList()
+        data["fps_samples"] = fpsSamples.toList()
         data["release"] = "${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
         data["build"] = BuildConfig.VERSION_CODE
         io.execute { reporterSnapshot.capturePerf(data) }
@@ -478,7 +460,6 @@ internal object VanillaLaunchDiagnostics {
         perfHudPendingMissingMs = 0L
         perfHudCursor = at
         perfLastAt = at
-        perfLastRendererFrames = rendererFrames
         perfLastWindowUpdates = windowUpdates
     }
 

@@ -233,7 +233,9 @@ class VanillaLaunchDiagnosticsTest {
             override fun captureGraphics(event: String, signature: String, data: Map<String, Any>) {
                 assertTrue((data["launch_id"] as String).length <= 8)
                 assertTrue(data.containsKey("renderer_delta"))
-                assertTrue(data.containsKey("hud_frozen_ms"))
+                assertEquals(15_000L, data["hud_frozen_ms"])
+                assertEquals(0L, data["hud_last_sample_age_ms"])
+                assertEquals(1L, data["hud_advance"])
                 assertEquals("window", data["frames_source"])
                 assertEquals(1L, data["window_updates"])
                 assertEquals(0L, data["renderer_frames"])
@@ -244,8 +246,11 @@ class VanillaLaunchDiagnosticsTest {
         var clock = 10_000L
         VanillaLaunchDiagnostics.clockMillis = { clock }
         VanillaLaunchDiagnostics.begin(emptyMap())
+        VanillaLaunchDiagnostics.gameWindowMapped(1)
         VanillaLaunchDiagnostics.frameUpdate()
+        VanillaLaunchDiagnostics.noteValidHudSample(true)
         clock += 15_000L
+        VanillaLaunchDiagnostics.noteValidHudSample(false)
         VanillaLaunchDiagnostics.watchdogTick()
         VanillaLaunchDiagnostics.watchdogTick()
         assertTrue(graphicsLatch.await(5, TimeUnit.SECONDS))
@@ -336,7 +341,7 @@ class VanillaLaunchDiagnosticsTest {
         assertTrue(delivered.await(5, TimeUnit.SECONDS))
         val data = synchronized(graphics) { graphics.single() }
         assertEquals("graphics_driver_error", data["graphics.event"])
-        assertEquals("window", data["frames_source"])
+        assertEquals("hud", data["frames_source"])
         assertEquals(0.0, data["fps_recent"])
         assertEquals(-1L, data["last_frame_age_ms"])
     }
