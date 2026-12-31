@@ -1,6 +1,6 @@
 # Agent entry point
 
-Realmdeck (WoW Forever Mali) is an Android launcher for the WoW Forever Windows ARM64 client running on Wine/Proton and DXVK, with Mali/PanVK and Adreno/Turnip profiles, optional Classic Forever and Forever Plus modes, a Vercel backend, and the public website at [realmdeck.fyi](https://realmdeck.fyi). Device support is experimental: an implemented configuration does not mean the game has been verified.
+RealmDeck Vanilla is an Android launcher for the OctoWoW Vanilla 1.12 client, with shared Android and core sources, Wine/Proton and DXVK, GPU-specific graphics profiles, and the public website at [realmdeck.fyi](https://realmdeck.fyi). Device support varies; an implemented configuration does not mean the game has been verified.
 
 ## Map and essential context
 
@@ -9,7 +9,7 @@ Realmdeck (WoW Forever Mali) is an Android launcher for the WoW Forever Windows 
 | `app/src/main/java/app/gamenative/ui/screen/wow/` | Launcher, installation, login, and addons; [domain](docs/domain/overview.md) |
 | `app/src/main/java/app/gamenative/ui/screen/xserver/`, `app/src/main/java/com/winlator/` | Session, containers, input, and presentation; [components](docs/architecture/components.md) |
 | `app/src/main/cpp/`, `app/src/{main,modern}/jniLibs/` | Native sources and packaged binaries; [runtime](docs/architecture/runtime-native.md) |
-| `native/forever-patcher/` | Rust JNI/core and Classic Forever contract; [local instructions](native/forever-patcher/AGENTS.md) |
+| `native/forever-patcher/` | Rust JNI/core and Classic Forever contract; local instructions in `native/forever-patcher/AGENTS.md` |
 | `services/backend/` | Addon, assistant, and report APIs using Supabase; [local instructions](services/backend/AGENTS.md) |
 | `services/backend/public/index.html` | Public landing page, APK download, and Ko-fi; separate Vercel static project `realmdeck-website`; [spec 009](specs/009-public-website/spec.md) and [deployment](docs/development/deployment.md#web-pública) |
 | `tools/` | Runtime preparation, JNI builds, and ADB synchronization |
@@ -17,7 +17,7 @@ Realmdeck (WoW Forever Mali) is an Android launcher for the WoW Forever Windows 
 | `specs/` | [Catalog, templates, and SDD process](specs/README.md) |
 | `docs/architecture/`, `docs/domain/`, `docs/development/` | [Architecture](docs/architecture/overview.md), [observed rules](docs/domain/business-rules.md), [getting started](docs/development/getting-started.md) |
 
-`README.md`, `MALI_PORT.md`, `PRUEBAS_Y_PROBLEMAS.md`, and `.agents/planning/` contain historical material with differing statuses; consult [compatibility evidence](docs/domain/compatibility-evidence.md). Do not treat a historical plan as a current instruction or a baseline as an approved requirement.
+Historical material in `.agents/planning/` has differing statuses; consult [compatibility evidence](docs/domain/compatibility-evidence.md). Do not treat a historical plan as a current instruction or a baseline as an approved requirement.
 
 ## Technologies and commands
 

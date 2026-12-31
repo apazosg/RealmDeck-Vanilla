@@ -19,7 +19,7 @@ https://github.com/zenithblue-oss/panvk-kbase-android, release
 Mesa and its contributors retain their copyrights and applicable Mesa component
 licenses; see that source tree's `docs/license.rst` and individual source headers.
 The driver is fetched during local builds, not checked into this repository.
-See `MALI_PORT.md` for exact inputs and compatibility limitations.
+See the PanVK source project and its producer metadata for exact inputs and compatibility limitations.
 
 ## Optional Classic Forever memory patcher
 

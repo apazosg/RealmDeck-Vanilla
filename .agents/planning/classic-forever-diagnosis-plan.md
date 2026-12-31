@@ -6,7 +6,7 @@ date: 2026-11-07
 
 ## Carácter histórico
 
-Este plan conserva sus fechas, metadatos y resultados de noviembre de 2026, incluido el estado original `in_progress`; no constituye instrucciones vigentes ni autorización para ejecutar sus propuestas. Sus referencias al envío manual como requisito y a la ausencia de staging/escaneo automático corresponden a aquella revisión. El flujo actual prepara `login.txt` también para Classic Forever y activa el scan al detectar visualmente el login, no al arrancar la sesión; véanse la [spec 003](../../specs/003-login-classic-forever/spec.md) y el [README](../../README.md#controls-and-signing-in). El control manual envía las credenciales guardadas, pero no dispara el scan. Esta delimitación no cambia ni da por completadas las pruebas históricas del plan.
+Este plan conserva sus fechas, metadatos y resultados de noviembre de 2026, incluido el estado original `in_progress`; no constituye instrucciones vigentes ni autorización para ejecutar sus propuestas. Sus referencias al envío manual como requisito y a la ausencia de staging/escaneo automático corresponden a aquella revisión. El flujo actual prepara `login.txt` también para Classic Forever y activa el scan al detectar visualmente el login, no al arrancar la sesión; véase la [spec 003](../../specs/003-login-classic-forever/spec.md). El control manual envía las credenciales guardadas, pero no dispara el scan. Esta delimitación no cambia ni da por completadas las pruebas históricas del plan.
 
 ## Summary
 
@@ -50,7 +50,7 @@ o por ausencia de almacén. El plan no está terminado ni se mueve a `done`.
 | La evidencia ARM64 de RealmDeck llegó a lista/conexión de reino y documentó un rechazo explícito de identidad del grupo 8; después se consiguió parche y entrada al mundo con otro intento en el mismo proceso. | Comparar etapas de protocolo, además de contadores de memoria. La build de aquella prueba era 70450. |
 | El script Linux público consultado el 2026-11-07 conserva las 12 claves, estructura y sustitución del grupo 8 del contrato local. Ambos códigos aceptan cualquier byte 37 con bytes 38–39 a cero. | No hay evidencia para inventar nuevas claves, relajar la validación ni recuperar el antiguo arreglo de padding. |
 | El feed consultado el 2026-11-07, con `updated=2026-11-07T19:11:58Z`, incluye `1.60.1.70862`, `realm.login=true`, `realm.world=true` y `maintenance=false`. | La build está anunciada en esa consulta; no prueba soporte ARM64 ni disponibilidad durante los intentos anteriores. |
-| El árbol de trabajo contiene cambios previos, incluidos el bridge nativo y el reintento de credenciales. Baseline reconciliado: el APK instalado y el local coinciden y declaran `2.3.3-mali.3`/235; la nota anterior sobre `.2`/234 estaba desfasada. | Procedencia documentada en `MALI_PORT.md`; preservar los cambios previos. El reintento ya existe y no se reimplementa. |
+| El árbol de trabajo contiene cambios previos, incluidos el bridge nativo y el reintento de credenciales. Baseline reconciliado: el APK instalado y el local coinciden y declaran `2.3.3-mali.3`/235; la nota anterior sobre `.2`/234 estaba desfasada. | Preservar los cambios previos. El reintento ya existe y no se reimplementa. |
 
 **Hipótesis a discriminar [ASSUMPTION]:** el envío del login podría hacer disponible
 el almacén, y el scanner de Mali podría observar demasiado tarde esa ventana; otra
@@ -296,15 +296,15 @@ tools/build_forever_patcher.sh app/src/main/jniLibs/arm64-v8a/libforever_patcher
 Ejecutar comprobaciones nativas/reconstrucción JNI cuando corresponda a sus cambios;
 verificar que el APK contiene el JNI esperado antes de instalarlo preservando datos.
 Los artefactos/capturas van fuera del control de versiones; los informes se reducen
-a evidencia saneada en `MALI_PORT.md`. El directorio `docs/` está ignorado en este
+a evidencia saneada. El directorio `docs/` está ignorado en este
 repositorio. Al cerrar cada ensayo, preservar datos descargados y credenciales
 guardadas, retirando únicamente el login transitorio según el flujo existente.
 
 ### 5. Referencias y archivos afectados previstos
 
-- Estado y política actuales: [MALI_PORT.md](../../MALI_PORT.md), especialmente
-  «Latest-version policy and read-only store investigation» y «Overlay patch
-  diagnostics»; [README.md](../../README.md).
+- Estado y política actuales: «Latest-version policy and read-only store
+  investigation» y «Overlay patch diagnostics» en documentación histórica;
+  [README.md](../../README.md).
 - UI/worker: `app/src/main/java/app/gamenative/ui/screen/wow/WoWForeverScreen.kt`.
 - Lectura local/actualización: `WowClientDownloader.kt` en el mismo paquete.
 - Diagnóstico/reintento: `ClassicForeverLoginSignal.kt`,
@@ -315,10 +315,8 @@ guardadas, retirando únicamente el login transitorio según el flujo existente.
   de sesión/scan que se deriven de RealmDeck y
   `app/src/main/java/com/wowforever/launcher/ForeverPatchBridge.kt`.
 - Referencia de diseño, no aprobación trasladada automáticamente desde otro repo:
-  [US-002 de RealmDeck](../../../realmdeck-performance/.agents/specs/US-002.md),
-  sus archivos `crates/forever-patcher-jni/src/functional_full_scan.rs` y
-  `functional_session.rs`, y
-  [evidencia ARM64](../../../realmdeck-performance/docs/arm64-forever-connection-progress.md).
+  US-002 de RealmDeck, sus archivos `crates/forever-patcher-jni/src/functional_full_scan.rs` y
+  `functional_session.rs`, y evidencia ARM64.
 - Feed: <https://cdn.gpon.com.co/status.json>. Contrato público contrastado:
   <https://cdn.gpon.com.co/linux/classic-forever-linux.py>.
 
@@ -336,7 +334,7 @@ guardadas, retirando únicamente el login transitorio según el flujo existente.
 - [ ] 7. Si P2 justifica P3, ejecutar la paridad nativa y N1–N3, hacer el A/B y
   resolver con los resultados la política de tiempo de producción.
 - [ ] 8. Verificar el reintento existente y, cuando haya parche, E2–E3.
-- [ ] 9. Actualizar `MALI_PORT.md`/README con resultados y límites. Revisar diff,
+- [ ] 9. Actualizar la documentación histórica y README con resultados y límites. Revisar diff,
   tests y procedencia; commits atómicos de feed, diagnóstico y corrección nativa
   cuando esta corresponda, incluyendo únicamente trabajo propio/autorizado.
 - [ ] 10. Registrar qué hipótesis quedó confirmada/refutada/inconclusa. Completar o
@@ -373,8 +371,8 @@ guardadas, retirando únicamente el login transitorio según el flujo existente.
 - La captura del ensayo físico no sobrevivió al reinicio del entorno y no fue
   recuperable de logcat. No acredita apply, rechazo, tiempos ni éxito de login.
   Se detuvo el juego y se retiró solo `login.txt`, conservando datos y credenciales.
-- El APK final se compiló e instaló preservando datos y verificando su hash;
-  procedencia en `MALI_PORT.md`. No se arrancó después de la instalación final.
+- El APK final se compiló e instaló preservando datos y verificando su hash.
+  No se arrancó después de la instalación final.
 - El bloqueo de espacio se resolvió mediante la limpieza aprobada: se detuvieron
   dos capturas logcat y se borraron sus dos logs y cuatro APKs temporales. Se
   recuperaron 5,91 GiB y quedaron 14,04 GiB libres. No se desinstalaron aplicaciones
@@ -396,8 +394,8 @@ guardadas, retirando únicamente el login transitorio según el flujo existente.
   de 190 s y se capturó el panel: **ESPERANDO LOGIN — SIN PARCHEAR**, sin señal
   privada Glue nueva ni eventos de escaneo/aplicación/verificación. `Connecting`
   se vio en otro intento, no simultáneamente con el panel; Escape pudo cancelar
-  la conexión. Evidencias y límites en `MALI_PORT.md`, sección «Patch-phase
-  capture with a continuous collector». No se cambia el gate ni se marca P2/E1
+  la conexión. Evidencias y límites en el registro histórico de ese ensayo.
+  No se cambia el gate ni se marca P2/E1
   completo: siguen faltando T0 controlado y evidencia de reinos. Limpieza final
   verificada: cero procesos del UID y sin `login.txt`; cuenta y descargas intactas.
 - Excepción posterior solicitada por el usuario: **implementado y probado el
@@ -408,8 +406,7 @@ guardadas, retirando únicamente el login transitorio según el flujo existente.
   cero APPLY; no hubo almacén validado. La cinemática sí es observable, no el
   login ni los reinos; el intento de capturar el panel falló. Se resuelve el
   arranque del escaneo, **no** se dan P2/E1 ni el parche/login por completados.
-  Guard de 190 s, cero procesos propios y sin `login.txt` al terminar; detalles
-  y procedencia del APK en `MALI_PORT.md`, «User-authorized startup scanning».
+  Guard de 190 s, cero procesos propios y sin `login.txt` al terminar.
 - Recordatorio del usuario (2026-11-08): en nuestras pruebas «la clave solo
   aparecía justo después de intentar un login». El ensayo limitado a la
   cinemática valida el arranque del escaneo, no esa ventana posterior al intento.
@@ -428,8 +425,8 @@ guardadas, retirando únicamente el login transitorio según el flujo existente.
   clave. Al final se vio el formulario vacío, no reinos; P4/E2 sigue pendiente de
   un reintento explícito con el mismo proceso parcheado. El guard de 190 s terminó
   el ensayo; verificados cero procesos propios, ausencia de `login.txt` y más de
-  23 GiB libres. Evidencia en `MALI_PORT.md`, «Post-attempt store validation», y
-  en `build/classic-forever-diagnosis-20261107/trial20261108T081445Z-acb51576/verified-result-summary.json`.
+  23 GiB libres. Evidencia en
+  `build/classic-forever-diagnosis-20261107/trial20261108T081445Z-acb51576/verified-result-summary.json`.
 - Ensayo extendido `trial20261108T084210Z-a3ad882c`, mismo APK: almacén validado
   aproximadamente a +109,1 s y parche verificado a +113,7 s desde el worker,
   **no desde Login**. Se completaron otros 13 pares de mantenimiento con
@@ -441,13 +438,11 @@ guardadas, retirando únicamente el login transitorio según el flujo existente.
   parche ni autoriza relajar la cobertura. Sin T0 ni hitos nuevos de conexión,
   P2/E1 y P4/E2–E3 siguen pendientes. El guard terminó a 480 s; comprobación
   posterior: cero procesos propios, sin `login.txt` y 22,12 GiB libres. Resumen
-  saneado en el `verified-result-summary.json` de ese ensayo y detalles en
-  `MALI_PORT.md`, «Extended maintenance and retry-panel observation».
+  saneado en el `verified-result-summary.json` de ese ensayo.
 - Revisión de prioridad solicitada por el usuario (2026-11-08): recuerda que
   RealmDeck encontraba el almacén pocos segundos después del primer intento de
   login y propone usar Glue para detectarlo. La
-  [referencia histórica](../../../realmdeck-performance/.agents/planning/patch-search-priority-plan.md)
-  priorizaba memoria privada anónima RW/RWX,
+  una referencia histórica priorizaba memoria privada anónima RW/RWX,
   con fallback; los resúmenes no permiten identificar una región ganadora ni
   justificar direcciones fijas o tamaños aprendidos. La ruta fuente actual de
   RealmDeck limita el ámbito a esa clase, recorre en orden ascendente y conserva
@@ -561,7 +556,7 @@ guardadas, retirando únicamente el login transitorio según el flujo existente.
   causa no determinada. Nueve FIND, cero INSPECT/APPLY, sin envío de credenciales,
   T0 ni reinos. Ensayo cerrado mediante guarda (`host-stop`); colector finalizado,
   app/guest ausentes y `login.txt` ausente, sin borrar credenciales guardadas.
-- Resumen consolidado en `PRUEBAS_Y_PROBLEMAS.md`; evidencia de instalación en
+- Evidencia de instalación en
   `build/classic-forever-diagnosis-20261107/poco-x8-pro-max-overlay-install-20261108.json`.
   P2/P4 permanecen pendientes; no se ha alterado el scanner nativo para esta entrega.
 - Checkpoint X8, 2026-11-08 14:13 UTC: revisión actual con el botón
@@ -583,8 +578,7 @@ guardadas, retirando únicamente el login transitorio según el flujo existente.
   `am force-stop`, sin guarda independiente: colector finalizado, app/Wine
   ausentes y `login.txt` ausente, sin borrar datos ni credenciales guardadas.
   Evidencia en `build/classic-forever-diagnosis-20261107/`
-  `trial20261108T140327Z-x8-pro-max/`; resumen actualizado en
-  `PRUEBAS_Y_PROBLEMAS.md`. En este ensayo no se modificó código ni se repitieron
+  `trial20261108T140327Z-x8-pro-max/`. En este ensayo no se modificó código ni se repitieron
   builds o pruebas unitarias; las causas de los dos fallos siguen por establecer.
 - Checkpoint posterior X4, 2026-11-08: **login funcional conseguido y confirmado
   por el usuario**; «Choose Your Experience Preset» es la pantalla posterior al
@@ -605,8 +599,7 @@ guardadas, retirando únicamente el login transitorio según el flujo existente.
   La app envió Enter antes de rechazar la reactivación del worker terminado.
   Captura final conservada: `post-login-experience-preset.png`. PID de la app
   `21474`, sin reiniciar para ese reenvío.
-- Análisis completo y límites en `PRUEBAS_Y_PROBLEMAS.md`, «Login conseguido en
-  el X4». Login real queda acreditado; primer intento desde un arranque nuevo,
+- Análisis completo y límites en el registro histórico del ensayo. Login real queda acreditado; primer intento desde un arranque nuevo,
   T0 efectivo, latencia, entrada al mundo y login en el X8 no se dan por medidos
   ni completados. No hay A/B para atribuir el resultado a una sola restauración.
   En este checkpoint solo se han actualizado registros y conservado evidencias,

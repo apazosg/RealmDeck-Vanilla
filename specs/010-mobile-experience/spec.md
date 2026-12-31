@@ -14,7 +14,7 @@
 
 **Verificado en banco Vulkan sin pantalla:** en dos Mali (MT6895 y MT6991) se probaron cambios en caliente y 240 originales con 239 generados a objetivo 45. **Reportado por el usuario:** fluidez sin artefactos en WoW. Estas observaciones no acreditan ahorro energético, autonomía ni compatibilidad en Adreno.
 
-**Pendiente:** [seguimiento de fase 2](../../TODO.md). Se mantiene TFG ×2 a 45 FPS por defecto. La fase 3 figura como propuesta, no iniciada.
+**Pendiente:** seguimiento de fase 2. Se mantiene TFG ×2 a 45 FPS por defecto. La fase 3 figura como propuesta, no iniciada.
 
 ## Punto de partida de la fase 1
 

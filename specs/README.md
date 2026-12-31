@@ -24,7 +24,7 @@ El código y configuración son la fuente principal de lo implementado; una peti
 | [012](012-realmdeck-vanilla/spec.md) | RealmDeck Vanilla (OctoWoW / Vanilla 1.12): launcher, client download, touch addon, OctoWoW catalog and touch chat | `RealmDeckVanillaScreen`, `VanillaClientDownloader`, `VanillaAddonsScreen`, `VanillaChat`; no dedicated test suite |
 | [013](013-realmdeck-monorepo/spec.md) | Monorepo: shared core, independent Forever and Vanilla applications | [Module boundaries](013-realmdeck-monorepo/design.md) · [Migration and verification](013-realmdeck-monorepo/tasks.md) — migration in progress |
 
-**[010 — Experiencia móvil nativa](010-mobile-experience/spec.md).** Fase 1 cerrada: controles, addon y dictado local en lugar del flujo de chat de 008. [Diseño](010-mobile-experience/design.md) · [Tareas](010-mobile-experience/tasks.md). Fase 2 en observación: TFG, menú lateral y telemetría energética. [Pendientes](../TODO.md).
+**[010 — Experiencia móvil nativa](010-mobile-experience/spec.md).** Fase 1 cerrada: controles, addon y dictado local en lugar del flujo de chat de 008. [Diseño](010-mobile-experience/design.md) · [Tareas](010-mobile-experience/tasks.md). Fase 2 en observación: TFG, menú lateral y telemetría energética.
 
 **[011 — ClassicAPI for Vanilla](011-classicapi/spec.md).** Direct WoW launch with ClassicAPI through Ultimate ASI Loader.
 
