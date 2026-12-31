@@ -2,6 +2,7 @@ package app.gamenative.ui.screen.wow
 
 import android.content.Context
 import android.os.Build
+import app.gamenative.BuildConfig
 import com.winlator.core.GPUInformation
 
 internal data class WowGraphicsProfile(
@@ -65,6 +66,7 @@ internal data class WowGraphicsProfile(
                     else -> ADRENO_DEFAULT
                 }
             }
+            if (BuildConfig.VANILLA_CLIENT && model.equals("SM-G998B", ignoreCase = true)) return PANVK_JIMVULKAN_DRIVER
             return PANVK_DRIVER
         }
 

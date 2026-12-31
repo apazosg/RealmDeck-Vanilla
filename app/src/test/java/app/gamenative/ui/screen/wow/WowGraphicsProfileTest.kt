@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import org.robolectric.RobolectricTestRunner
 import org.junit.runner.RunWith
 import android.content.Context
+import app.gamenative.BuildConfig
 
 @RunWith(RobolectricTestRunner::class)
 class WowGraphicsProfileTest {
@@ -71,6 +72,21 @@ class WowGraphicsProfileTest {
             assertEquals("Adreno $number", WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, recommend("Other", "Adreno $number"))
         }
         assertEquals(WowGraphicsProfile.PANVK_DRIVER, recommend("Other", "Mali-G610"))
+    }
+
+    @Test
+    fun recommendsJimVulkanOnlyForTheVanillaGalaxyS21UltraMaliModel() {
+        val automatic = WowGraphicsProfile.recommendedDriver("sm-g998b", "Mali-G78")
+        assertEquals(
+            if (BuildConfig.VANILLA_CLIENT) WowGraphicsProfile.PANVK_JIMVULKAN_DRIVER else WowGraphicsProfile.PANVK_DRIVER,
+            automatic,
+        )
+        assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, WowGraphicsProfile.recommendedDriver("SM-G998B", "PowerVR DXT"))
+        assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, WowGraphicsProfile.recommendedDriver("SM-G998B", "Adreno 660"))
+        assertEquals(WowGraphicsProfile.ADRENO_8XX_DRIVER, WowGraphicsProfile.recommendedDriver("SM-G998B", "Adreno 830"))
+        assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.recommendedDriver("SM-G998U", "Mali-G78"))
+        assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, WowGraphicsProfile.recommendedDriver("Pixel 6", "Mali-G78"))
+        assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver(WowGraphicsProfile.PANVK_DRIVER, null, automatic, false))
     }
 
     @Test
