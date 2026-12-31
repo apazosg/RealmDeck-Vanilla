@@ -235,7 +235,7 @@ local function updateTotems()
 	if available == 0 then count, open = 0, false; choiceCount = 0; return end
 	count = available + 1
 	local menu = row[count] or makeButton(row, count, function() open, dirty = not open, true end)
-	appearance(menu, "Interface\\Icons\\INV_Misc_QuestionMark", open, true)
+	appearance(menu, "Interface\\Icons\\Spell_Nature_ManaRegenTotem", open, true)
 	local list = {}
 	local i
 	for slot = 1, 4 do
