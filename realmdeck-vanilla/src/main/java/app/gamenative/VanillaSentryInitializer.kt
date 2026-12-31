@@ -42,26 +42,7 @@ class VanillaSentryInitializer : ContentProvider() {
             options.beforeBreadcrumb = SentryOptions.BeforeBreadcrumbCallback { breadcrumb, _ ->
                 breadcrumb.takeIf { it.category == LAUNCH_CATEGORY }
             }
-            options.beforeSend = SentryOptions.BeforeSendCallback { event, hint ->
-                event.user = null
-                val isDownloadFailure = event.getTag("download.failure") == "download_failed"
-                if (event.contexts.containsKey("vanilla_touch")) hint.clearAttachments()
-                event.exceptions?.forEach { exception ->
-                    exception.value = exception.value?.let {
-                        if (isDownloadFailure) redactDownloadMessage(it) else VanillaLaunchDiagnostics.redact(it)
-                    }
-                }
-                if (isDownloadFailure) {
-                    hint.clearAttachments()
-                    event.request = null
-                    event.breadcrumbs = emptyList()
-                    event.extras = emptyMap()
-                    val downloadContext = event.contexts["download"]
-                    event.contexts.clear()
-                    if (downloadContext != null) event.contexts["download"] = downloadContext
-                }
-                event
-            }
+            options.beforeSend = vanillaBeforeSend { Diagnostics.installationId(app) }
             options.beforeSendTransaction = SentryOptions.BeforeSendTransactionCallback { transaction, _ ->
                 transaction.apply { user = null }
             }
@@ -128,5 +109,30 @@ class VanillaSentryInitializer : ContentProvider() {
 
     private companion object {
         const val LAUNCH_CATEGORY = "vanilla.launch"
+    }
+}
+
+internal fun vanillaBeforeSend(loadInstallationId: () -> String): SentryOptions.BeforeSendCallback {
+    val installationId by lazy(LazyThreadSafetyMode.SYNCHRONIZED, loadInstallationId)
+    return SentryOptions.BeforeSendCallback { event, hint ->
+        event.user = null
+        event.setTag("installation_id", installationId)
+        val isDownloadFailure = event.getTag("download.failure") == "download_failed"
+        if (event.contexts.containsKey("vanilla_touch")) hint.clearAttachments()
+        event.exceptions?.forEach { exception ->
+            exception.value = exception.value?.let {
+                if (isDownloadFailure) redactDownloadMessage(it) else VanillaLaunchDiagnostics.redact(it)
+            }
+        }
+        if (isDownloadFailure) {
+            hint.clearAttachments()
+            event.request = null
+            event.breadcrumbs = emptyList()
+            event.extras = emptyMap()
+            val downloadContext = event.contexts["download"]
+            event.contexts.clear()
+            if (downloadContext != null) event.contexts["download"] = downloadContext
+        }
+        event
     }
 }
