@@ -1,4 +1,4 @@
--- RealmDeck Vanilla touch controls: a 1·5·7 action wheel and icon-only shortcuts.
+-- RealmDeck Vanilla touch controls: a 1·5·7 action wheel and grouped shortcuts.
 local forever = RealmDeckForeverTouch == true
 if not forever then RealmDeckForeverTouch = nil end
 local function colorTexture(texture, r, g, b, a)
@@ -16,8 +16,7 @@ local wheelPage, actionButtons, pendingWheelPage = 1, {}, nil
 local pageBars = { [2] = 6, [3] = 5, [4] = 3 }
 RealmDeckTouchEditing = RealmDeckTouchEditing or false
 RealmDeckTouchLayout = RealmDeckTouchLayout or {}
-local editing, shortcutsOpen, dragging = RealmDeckTouchEditing, false, false
-local shortcutButtons = {}
+local editing, dragging = RealmDeckTouchEditing, false
 local activeDragButton
 local wheelDragStartX, wheelDragStartY, wheelDragX, wheelDragY
 local innerAngles, outerAngles, attack, enemy, friend, pageAngles
@@ -583,21 +582,71 @@ if originalUpdateContainerFrameAnchors then
 	end
 end
 
-local shortcuts = {
+local shortcutMenu = CreateFrame("Frame", "RealmDeckTouchShortcuts", UIParent)
+shortcutMenu:SetFrameStrata("HIGH")
+shortcutMenu:Hide()
+do
+local unit = UIParent:GetWidth() / screenWidth
+local left, gap, cell = 0, 12 * unit, 84 * unit
+shortcutMenu:SetPoint("TOP", UIParent, "TOP", 0, -14 * unit)
+shortcutMenu:SetHeight(134 * unit)
+
+local function addShortcutGroup(title, items)
+	local width = arraySize(items) * cell
+	local background = shortcutMenu:CreateTexture(nil, "BACKGROUND")
+	background:SetPoint("TOPLEFT", shortcutMenu, "TOPLEFT", left, 0)
+	background:SetWidth(width)
+	background:SetHeight(shortcutMenu:GetHeight())
+	colorTexture(background, 0.06, 0.04, 0.02, 0.92)
+	local heading = shortcutMenu:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	heading:SetPoint("TOP", background, "TOP", 0, -7 * unit)
+	heading:SetText(title)
+	for index = 1, arraySize(items) do
+		local item = items[index]
+		local button = makeButton("RealmDeckTouch" .. item[1], 0, 0, 60, item[2], function()
+			if item[4] then shortcutMenu:Hide() end
+			item[3]()
+		end)
+		button:SetParent(shortcutMenu)
+		button:SetFrameStrata("HIGH")
+		button:ClearAllPoints()
+		button:SetPoint("CENTER", shortcutMenu, "TOPLEFT", left + (index - 0.5) * cell, -59 * unit)
+		button:SetHitRectInsets(0, 0, 0, -36 * unit)
+		local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		label:SetPoint("TOP", button, "BOTTOM", 0, -4 * unit)
+		label:SetTextColor(1, 1, 1)
+		if item[4] then label:SetText(item[4]) else autoLabels[item[1]] = label end
+	end
+	shortcutMenu:SetWidth(left + width)
+	left = left + width + gap
+end
+
+addShortcutGroup("Personaje", {
 	{ "Bags", "Interface\\Icons\\INV_Misc_Bag_08", function()
 		if ToggleAllBags then ToggleAllBags() else OpenAllBags() end
-	end },
-	{ "Character", "Interface\\Icons\\INV_Misc_Head_Human_01", function() if ToggleCharacter then ToggleCharacter("PaperDollFrame") end end },
-	{ "Spells", "Interface\\Icons\\INV_Misc_Book_09", function() if ToggleSpellBook then ToggleSpellBook(BOOKTYPE_SPELL) end end },
-	{ "Map", "Interface\\Icons\\INV_Misc_Map_01", function() if ToggleWorldMap then ToggleWorldMap() end end },
-	{ "Quests", "Interface\\Icons\\INV_Letter_15", function() if ToggleQuestLog then ToggleQuestLog() end end },
+	end, "Bolsas" },
+	{ "Character", "Interface\\Icons\\INV_Misc_Head_Human_01", function() if ToggleCharacter then ToggleCharacter("PaperDollFrame") end end, "Ficha" },
+	{ "Spells", "Interface\\Icons\\INV_Misc_Book_09", function() if ToggleSpellBook then ToggleSpellBook(BOOKTYPE_SPELL) end end, "Hechizos" },
+	{ "Talents", "Interface\\Icons\\Spell_Nature_StarFall", function()
+		if ToggleTalentFrame then ToggleTalentFrame()
+		elseif PlayerSpellsUtil and PlayerSpellsUtil.TogglePlayerSpellsFrame then
+			PlayerSpellsUtil.TogglePlayerSpellsFrame(PlayerSpellsUtil.FrameTabs.ClassTalents)
+		end
+	end, "Talentos" },
+})
+addShortcutGroup("Mundo", {
+	{ "Map", "Interface\\Icons\\INV_Misc_Map_01", function() if ToggleWorldMap then ToggleWorldMap() end end, "Mapa" },
+	{ "Quests", "Interface\\Icons\\INV_Letter_15", function() if ToggleQuestLog then ToggleQuestLog() end end, "Misiones" },
+	{ "Social", "Interface\\Icons\\Spell_Holy_PrayerOfHealing", function() ToggleFriendsFrame() end, "Social" },
+})
+addShortcutGroup("Ajustes", {
 	{ "Menu", "Interface\\Icons\\INV_Misc_Note_01", function()
 		if ToggleGameMenu then ToggleGameMenu()
 		elseif GameMenuFrame then
 			if GameMenuFrame:IsShown() then HideUIPanel(GameMenuFrame) else ShowUIPanel(GameMenuFrame) end
 		end
-	end },
-	{ "Edit", "Interface\\Icons\\Trade_Engineering", function() if enterEditing then enterEditing() end end },
+	end, "Menú" },
+	{ "Edit", "Interface\\Icons\\Trade_Engineering", function() if enterEditing then enterEditing() end end, "Editar" },
 	{ "AutoLoot", "Interface\\Icons\\INV_Misc_Coin_01", function()
 		RealmDeckTouchLayout.autoLoot = not RealmDeckTouchLayout.autoLoot
 		updateAutoLabels()
@@ -610,15 +659,13 @@ local shortcuts = {
 		RealmDeckTouchLayout.autoRepair = not RealmDeckTouchLayout.autoRepair
 		updateAutoLabels()
 	end }
-}
+})
+updateAutoLabels()
+end
 
 settings = makeButton("RealmDeckTouchSettings", screenWidth - 52, screenHeight - 54, 62,
 	"Interface\\Icons\\Trade_Engineering", function()
-		shortcutsOpen = not shortcutsOpen
-		local index
-for index = 1, arraySize(shortcutButtons) do
-			if shortcutsOpen then shortcutButtons[index]:Show() else shortcutButtons[index]:Hide() end
-		end
+		if shortcutMenu:IsShown() then shortcutMenu:Hide() else shortcutMenu:Show() end
 	end)
 deviceFrames = {}
 local kind, defaults
@@ -644,24 +691,6 @@ for kind, defaults in pairs(baseControls) do
 	end
 	publishControl(kind)
 end
-
-local shortcutIndex
-for shortcutIndex = 1, arraySize(shortcuts) do
-	local item = shortcuts[shortcutIndex]
-	local button = makeButton("RealmDeckTouch" .. item[1], 500 + (shortcutIndex - 1) * 66, 56, 54, item[2], item[3])
-	if item[1] == "Edit" then
-		local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-		label:SetPoint("BOTTOM", button, "BOTTOM", 0, 2)
-		label:SetText("Editar")
-	elseif item[1] == "AutoLoot" or item[1] == "AutoSell" or item[1] == "AutoRepair" then
-		local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-		label:SetPoint("TOP", button, "BOTTOM", 0, 0)
-		autoLabels[item[1]] = label
-	end
-	shortcutButtons[shortcutIndex] = button
-	button:Hide()
-end
-updateAutoLabels()
 
 local editButton = CreateFrame("Frame", "RealmDeckTouchEditBar", UIParent)
 -- Catch empty-space drags before they reach WorldFrame, below the editable controls.
@@ -1019,9 +1048,7 @@ enterEditing = function()
 	end
 	editing = true
 	RealmDeckTouchEditing = true
-	shortcutsOpen = false
-	local index
-	for index = 1, arraySize(shortcutButtons) do shortcutButtons[index]:Hide() end
+	shortcutMenu:Hide()
 	editButton:Show()
 	local kind
 	for kind in pairs(deviceFrames) do deviceFrames[kind]:Show() end
