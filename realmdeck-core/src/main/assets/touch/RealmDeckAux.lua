@@ -72,7 +72,7 @@ local function makeButton(group, index, click, label)
 		text:SetPoint("BOTTOM", button, "BOTTOM", 0, 0)
 		text:SetText(label)
 	end
-	button:SetScript("OnClick", function() pcall(click, button, index) end)
+	button:SetScript("OnClick", function() if RealmDeckTouchEditing then return end pcall(click, button, index) end)
 	group[index] = button
 	return button
 end
@@ -265,9 +265,9 @@ local function bagsOpen()
 	return false
 end
 
-local function place(button, x, y, width, height)
+local function place(button, x, y, width, height, multiplier)
 	local sx, sy = width / 1440, height / 664
-	local size = math.min(sx, sy)
+	local size = math.min(sx, sy) * (multiplier or 1)
 	button:SetWidth(hit * size)
 	button:SetHeight(hit * size)
 	button:ClearAllPoints()
@@ -277,6 +277,7 @@ local function place(button, x, y, width, height)
 	RealmDeckResize(button.visual)
 end
 
+local layoutCenterX, layoutCenterY, layoutSpan
 local function layout(width, height)
 	if count == 0 then return end
 	local wheelX, wheelY = RealmDeckWheelX or 1294, RealmDeckWheelY or 507
@@ -298,15 +299,31 @@ local function layout(width, height)
 			y = math.min(maxY, wheelY + 73 * scale + hit / 2 + 8)
 		end
 	end
-	for i = 1, count do place(row[i], left + hit / 2 + (i - 1) * pitch, y, width, height) end
+	local centerX, centerY = left + span / 2, y
+	layoutCenterX, layoutCenterY, layoutSpan = centerX, centerY, span
+	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.aux
+	local custom = saved and saved[1] and saved[2] and saved[3]
+	local mult = custom and saved[3] or 1
+	local function at(x, yy)
+		if custom then return saved[1] + (x - centerX) * mult, saved[2] + (yy - centerY) * mult end
+		return x, yy
+	end
+	for i = 1, count do
+		local x, py = at(left + hit / 2 + (i - 1) * pitch, y)
+		place(row[i], x, py, width, height, mult)
+	end
 	if shaman then
 		for i = 1, choiceCount do
 			local col = math.mod(i - 1, 6)
 			local line = math.floor((i - 1) / 6)
-			place(choices[i], left + hit / 2 + col * pitch, y + pitch * (line + 1), width, height)
+			local x, py = at(left + hit / 2 + col * pitch, y + pitch * (line + 1))
+			place(choices[i], x, py, width, height, mult)
 		end
 	elseif not druid then
-		for i = 1, 3 do place(choices[i], left + hit / 2 + (i - 1) * pitch, y + choiceOffset, width, height) end
+		for i = 1, 3 do
+			local x, py = at(left + hit / 2 + (i - 1) * pitch, y + choiceOffset)
+			place(choices[i], x, py, width, height, mult)
+		end
 	end
 end
 
@@ -334,13 +351,15 @@ end)
 
 local elapsed, blocked, lastOpen, lastWidth, lastHeight, wheelX, wheelY, wheelPercent = 0, false
 local function refresh()
-	local hidden = RealmDeckTouchEditing or bagsOpen()
+	local editing = RealmDeckTouchEditing
+	local hidden = bagsOpen() and not editing
 	if hidden then
 		if not blocked then hideButtons(row); hideButtons(choices) end
 		blocked, open, dirty = true, false, true
 		return
 	end
 	blocked = false
+	if editing then open = false end
 	local width, height = UIParent:GetWidth(), UIParent:GetHeight()
 	if width <= 0 or height <= 0 then return end
 	local oldCount = count
@@ -363,3 +382,22 @@ controller:SetScript("OnUpdate", function()
 	elapsed = 0
 	if not pcall(refresh) then hideButtons(row); hideButtons(choices) end
 end)
+local function auxBounds()
+	if count == 0 or not layoutCenterX then return end
+	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.aux
+	if saved and saved[1] and saved[2] and saved[3] then
+		return saved[1], saved[2], layoutSpan * saved[3], hit * saved[3]
+	end
+	return layoutCenterX, layoutCenterY, layoutSpan, hit
+end
+local function auxPlace(x, y, scale)
+	if not RealmDeckTouchLayout then RealmDeckTouchLayout = {} end
+	RealmDeckTouchLayout.aux = { x, y, scale }
+	lastWidth = nil
+end
+local function auxRestore()
+	if RealmDeckTouchLayout then RealmDeckTouchLayout.aux = nil end
+	lastWidth = nil
+end
+RealmDeckTouchComponents = RealmDeckTouchComponents or {}
+RealmDeckTouchComponents.aux = { bounds = auxBounds, place = auxPlace, restore = auxRestore }

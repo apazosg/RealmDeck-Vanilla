@@ -59,6 +59,9 @@ local function componentFrame(kind)
 	if kind == "chat" then return ChatFrame1 end
 	return MinimapCluster
 end
+local function externalComponent(kind)
+	return RealmDeckTouchComponents and RealmDeckTouchComponents[kind]
+end
 local function componentBoundsForFrame(frame)
 	if not frame then return end
 	local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
@@ -744,6 +747,12 @@ selectForEdit = function(kind)
 		local frame = componentFrame(kind)
 		local x, y, width, height = componentBoundsForFrame(frame)
 		if x then placeSelection(x, y, width, height) end
+	else
+		local ext = externalComponent(kind)
+		if ext then
+			local x, y, width, height = ext.bounds()
+			if x then placeSelection(x, y, width, height) end
+		end
 	end
 	if refreshZones then refreshZones() end
 	updateEditPercent()
@@ -801,6 +810,14 @@ function RealmDeckMobile.InitQuestLayout(frame)
 	refreshZones()
 end
 local function applyComponent(kind, x, y, scale)
+	local ext = externalComponent(kind)
+	if ext then
+		componentState[kind] = { x, y, scale }
+		RealmDeckTouchLayout[kind] = { x, y, scale }
+		ext.place(x, y, scale)
+		if selectedKind == kind then selectForEdit(kind) end
+		return
+	end
 	local frame = componentFrame(kind)
 	local original = originalComponentState[kind]
 	if not frame or not original then return end
@@ -827,6 +844,15 @@ local function applyComponent(kind, x, y, scale)
 	if selectedKind == kind then selectForEdit(kind) end
 end
 local function restoreComponent(kind)
+	local ext = externalComponent(kind)
+	if ext then
+		RealmDeckTouchLayout[kind] = nil
+		ext.restore()
+		local x, y = ext.bounds()
+		if x then componentState[kind] = { x, y, 1 } else componentState[kind] = nil end
+		if selectedKind == kind then selectForEdit(kind) end
+		return
+	end
 	if kind == "quests" then
 		local frame = componentFrame(kind)
 		placeQuests(frame, 12/UIParent:GetWidth(), 0.13, 1)
@@ -858,6 +884,8 @@ local function restoreComponent(kind)
 	if selectedKind == kind then selectForEdit(kind) end
 end
 local function componentBounds(kind)
+	local ext = externalComponent(kind)
+	if ext then return ext.bounds() end
 	if kind == "wheel" then
 		local leftExtent, rightExtent, topExtent, bottomExtent = 162, 75, 162, 73
 		return wheelX + (rightExtent - leftExtent) * wheelScale / 2, wheelY + (bottomExtent - topExtent) * wheelScale / 2,
@@ -871,8 +899,8 @@ local function componentBounds(kind)
 		return componentBoundsForFrame(frame)
 	end
 end
-local zoneKinds = { "wheel", "stick", "jump", "settings", "chat", "minimap", "castbar", "quests" }
-local zoneNames = { wheel = "WHEEL", stick = "JOYSTICK", jump = "JUMP", settings = "SETTINGS", chat = "CHAT", minimap = "MINIMAP", castbar = "CAST BAR" }
+local zoneKinds = { "wheel", "stick", "jump", "settings", "chat", "minimap", "castbar", "quests", "aux" }
+local zoneNames = { wheel = "WHEEL", stick = "JOYSTICK", jump = "JUMP", settings = "SETTINGS", chat = "CHAT", minimap = "MINIMAP", castbar = "CAST BAR", aux = "AUX" }
 local function setZoneColor(zone, kind)
 	if kind == selectedKind then colorTexture(zone.fill, 0.08, 1, 0.18, 0.30); zone.label:SetTextColor(0.75, 1, 0.75)
 	else colorTexture(zone.fill, 0.1, 0.55, 1, 0.20); zone.label:SetTextColor(0.8, 0.9, 1) end
@@ -898,6 +926,7 @@ for zoneIndex = 1, arraySize(zoneKinds) do
 	local zone = CreateFrame("Button", nil, UIParent)
 	zone:SetFrameStrata("DIALOG"); zone:EnableMouse(true); zone:RegisterForClicks("LeftButtonUp"); zone:RegisterForDrag("LeftButton")
 	if kind == "castbar" then zone:SetFrameLevel(editZones.chat:GetFrameLevel() + 1) end
+	if kind == "aux" then zone:SetFrameLevel(editZones.castbar:GetFrameLevel() + 1) end
 	zone.fill = zone:CreateTexture(nil, "BACKGROUND"); zone.fill:SetAllPoints(zone)
 	zone.label = zone:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); zone.label:SetPoint("CENTER", zone, "CENTER", 0, 0); zone.label:SetText(zoneNames[kind])
 	zone:SetScript("OnMouseDown", function() selectForEdit(kind) end)
@@ -947,14 +976,14 @@ editControl("+", 36, -85, function()
 	if not editing then return end
 	if selectedKind == "wheel" or not selectedKind then applyWheel(wheelX, wheelY, math.floor(wheelScale / baseWheelScale * 100 + 0.5) + 10)
 	elseif controlState[selectedKind] then local state = controlState[selectedKind]; saveControl(selectedKind, state[1], state[2], state[3] * 1.1)
-	else local state = componentState[selectedKind]; applyComponent(selectedKind, state[1], state[2], state[3] * 1.1) end
+	else local state = componentState[selectedKind]; if state then applyComponent(selectedKind, state[1], state[2], state[3] * 1.1) end end
 	updateEditPercent()
 end)
 editControl("-", 36, -185, function()
 	if not editing then return end
 	if selectedKind == "wheel" or not selectedKind then applyWheel(wheelX, wheelY, math.floor(wheelScale / baseWheelScale * 100 + 0.5) - 10)
 	elseif controlState[selectedKind] then local state = controlState[selectedKind]; saveControl(selectedKind, state[1], state[2], state[3] / 1.1)
-	else local state = componentState[selectedKind]; applyComponent(selectedKind, state[1], state[2], state[3] / 1.1) end
+	else local state = componentState[selectedKind]; if state then applyComponent(selectedKind, state[1], state[2], state[3] / 1.1) end end
 	updateEditPercent()
 end)
 editControl("Reiniciar", 88, -235, function()
@@ -977,6 +1006,16 @@ enterEditing = function()
 	if componentState.quests then
 		local x, y = componentBoundsForFrame(componentFrame("quests"))
 		if x then componentState.quests[1], componentState.quests[2] = x, y end
+	end
+	if RealmDeckTouchComponents then
+		local externalKind, external
+		for externalKind, external in pairs(RealmDeckTouchComponents) do
+			local x, y = external.bounds()
+			if x then
+				local saved = RealmDeckTouchLayout[externalKind]
+				componentState[externalKind] = { x, y, saved and saved[3] or 1 }
+			else componentState[externalKind] = nil end
+		end
 	end
 	editing = true
 	RealmDeckTouchEditing = true
@@ -1036,6 +1075,7 @@ end
 
 local updates = CreateFrame("Frame")
 local pendingChatLayout
+local editSync = 0
 updates:RegisterEvent("PLAYER_ENTERING_WORLD")
 updates:RegisterEvent("MERCHANT_SHOW")
 updates:RegisterEvent("ACTIONBAR_PAGE_CHANGED")
@@ -1117,6 +1157,18 @@ updates:SetScript("OnEvent", function(self, eventName, eventArg1)
 				if defaults then applyComponent(componentKind, defaults[1], defaults[2], defaults[3]) end
 			end
 		end
+		if RealmDeckTouchComponents then
+			local externalKind, external
+			for externalKind, external in pairs(RealmDeckTouchComponents) do
+				savedComponent = RealmDeckTouchLayout[externalKind]
+				if savedComponent and savedComponent[1] and savedComponent[2] and savedComponent[3] then
+					applyComponent(externalKind, savedComponent[1], savedComponent[2], savedComponent[3])
+				else
+					local x, y = external.bounds()
+					if x then componentState[externalKind] = { x, y, 1 } end
+				end
+			end
+		end
 		updateEditPercent()
 		refreshZones()
 	end
@@ -1130,6 +1182,10 @@ updates:SetScript("OnUpdate", function(self, elapsed)
 		captureComponent("chat", ChatFrame1)
 		local chat = RealmDeckTouchLayout.chat or baseComponents.chat
 		applyComponent("chat", chat[1], chat[2], chat[3])
+	end
+	if editing then
+		editSync = editSync + (elapsed or arg1 or 0)
+		if editSync >= 0.2 then editSync = 0; refreshZones() end
 	end
 	if not editing or not activeDragButton then return end
 	local cx, cy = GetCursorPosition()
@@ -1149,6 +1205,13 @@ updates:SetScript("OnUpdate", function(self, elapsed)
 		saveControl(dragKind, newX, newY, diameter)
 	else
 		local state = componentState[dragKind]
+		if not state then
+			local ext = externalComponent(dragKind)
+			local bx, by = ext and ext.bounds()
+			if not bx then return end
+			state = { bx, by, 1 }
+			componentState[dragKind] = state
+		end
 		local newX = state[1] + x - dragStartControlX
 		local newY = state[2] + y - dragStartControlY
 		dragStartControlX, dragStartControlY = x, y
