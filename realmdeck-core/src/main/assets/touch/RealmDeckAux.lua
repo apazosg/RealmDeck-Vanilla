@@ -2,209 +2,171 @@
 if not (RealmDeckDecorate and RealmDeckResize and RealmDeckCooldown) then return end
 
 local _, class = UnitClass("player")
-local druid = class == "DRUID"
-local shaman = class == "SHAMAN"
+local druid, shaman = class == "DRUID", class == "SHAMAN"
 local petClass = class == "HUNTER" or class == "WARLOCK"
 if not druid and not shaman and not petClass then return end
 if druid and not (GetNumShapeshiftForms and GetShapeshiftFormInfo and CastShapeshiftForm) then return end
-if petClass and not (PetHasActionBar and GetPetActionInfo) then return end
+if shaman and not (GetNumSpellTabs and GetSpellTabInfo and GetSpellName and CastSpell) then return end
+if petClass and not (PetHasActionBar and GetPetActionInfo and CastPetAction) then return end
 
 local controller = CreateFrame("Frame", nil, UIParent)
 controller:SetFrameStrata("MEDIUM")
 controller:EnableMouse(false)
 local row, choices = {}, {}
-local count, open, dirty = 0, false, true
+local count, open, dirty, choiceCount = 0, false, true, 0
 local hit, pitch = 84, 88
-local petCommands = {
-	{ "PET_ATTACK", PetAttack, "Ability_GhoulFrenzy" },
-	{ "PET_FOLLOW", PetFollow, "Ability_Tracking" },
-	{ "PET_WAIT", PetWait, "Spell_Nature_TimeStop" },
-	{ "PET_MODE_PASSIVE", PetPassiveMode, "Ability_Seal" },
-	{ "PET_MODE_DEFENSIVE", PetDefensiveMode, "Ability_Defend" },
-	{ "PET_MODE_AGGRESSIVE", PetAggressiveMode, "Ability_Racial_BloodRage" },
-}
--- Vanilla 1.12 shaman totem icon textures -> element slot (1 fire, 2 earth, 3 water, 4 air).
--- Same icon mapping pfUI's libtotem uses for 1.12.
-local totemSlotsByTexture = {
-	Spell_Fire_SealOfFire = 1,
-	Spell_Nature_GuardianWard = 1,
-	Spell_FrostResistanceTotem_01 = 1,
-	Spell_Fire_SelfDestruct = 1,
-	Spell_Fire_SearingTotem = 1,
-	Spell_Nature_StrengthOfEarthTotem02 = 2,
-	Spell_Nature_StoneClawTotem = 2,
-	Spell_Nature_StoneSkinTotem = 2,
-	Spell_Nature_EarthBindTotem = 2,
-	Spell_Nature_TremorTotem = 2,
-	Spell_Nature_DiseaseCleansingTotem = 3,
-	Spell_FireResistanceTotem_01 = 3,
-	INV_Spear_04 = 3,
-	Spell_Nature_ManaRegenTotem = 3,
-	Spell_Frost_SummonWaterElemental = 3,
-	Spell_Nature_PoisonCleansingTotem = 3,
-	Spell_Nature_InvisibilityTotem = 4,
-	Spell_Nature_GroundingTotem = 4,
-	Spell_Nature_NatureResistanceTotem = 4,
-	Spell_Nature_Brilliance = 4,
-	Spell_Nature_Windfury = 4,
-	Spell_Nature_EarthBind = 4,
-}
-local totemChoices = { {}, {}, {}, {} }
-local totemSelected = {}
-local totemResolved = {}
-local choiceCount = 0
+local petActions = {}
+local totemChoices, totemResolved = { {}, {}, {}, {}, {} }, {}
+local totemsNeedScan = false
+local pickedTotem, dragGhost
+local choiceHeaders = {}
+local totemGroupCounts = { 0, 0, 0, 0, 0 }
+local bagsOpen
+local addonPath = RealmDeckForeverTouch and "RealmDeckTouch" or "RealmDeckVanilla"
 local function on(value) return value and value ~= 0 end
 
-local function makeButton(group, index, click, label)
+local function makeButton(group, index, click, size, label)
 	local button = CreateFrame("Button", nil, controller)
-	button:Hide()
-	button:EnableMouse(true)
-	button:RegisterForClicks("LeftButtonUp")
+	button:Hide(); button:EnableMouse(true); button:RegisterForClicks("LeftButtonUp")
 	local visual = CreateFrame("Frame", nil, button)
-	visual:EnableMouse(false)
-	visual:SetPoint("CENTER", button, "CENTER", 0, label and 7 or 0)
-	visual:SetWidth(64)
-	visual:SetHeight(64)
-	RealmDeckDecorate(visual)
-	button.visual = visual
+	visual:EnableMouse(false); visual:SetPoint("CENTER", button, "CENTER", 0, 0)
+	visual:SetWidth(size); visual:SetHeight(size); RealmDeckDecorate(visual); button.visual = visual
 	if label then
 		local text = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-		text:SetPoint("BOTTOM", button, "BOTTOM", 0, 0)
-		text:SetText(label)
+		text:SetPoint("BOTTOM", button, "BOTTOM", 0, 0); text:SetText(label)
 	end
-	button:SetScript("OnClick", function() if RealmDeckTouchEditing then return end pcall(click, button, index) end)
+	button:SetScript("OnClick", function() if not RealmDeckTouchEditing then pcall(click, button, index) end end)
 	group[index] = button
 	return button
 end
 
 local function appearance(button, texture, active, usable)
 	local visual = button.visual
-	if button.texture ~= texture then
-		button.texture = texture
-		visual.icon:SetTexture(texture)
-	end
-	if usable then visual.icon:SetVertexColor(1, 1, 1, 1)
-	else visual.icon:SetVertexColor(0.45, 0.45, 0.45, 1) end
-	if active then visual.ring:SetTexture(1, 0.78, 0.22)
-	else visual.ring:SetTexture(0.54, 0.54, 0.54) end
+	if button.texture ~= texture then button.texture = texture; visual.icon:SetTexture(texture) end
+	if usable then visual.icon:SetVertexColor(1, 1, 1, 1) else visual.icon:SetVertexColor(0.45, 0.45, 0.45, 1) end
+	if active then visual.ring:SetTexture(1, 0.78, 0.22) else visual.ring:SetTexture(0.54, 0.54, 0.54) end
 end
 
 local function updateForms()
 	count = GetNumShapeshiftForms() or 0
+	local i
 	for i = 1, count do
 		local texture, name, active, castable = GetShapeshiftFormInfo(i)
-		local button = row[i] or makeButton(row, i, function(_, index) CastShapeshiftForm(index) end)
+		local button = row[i] or makeButton(row, i, function(_, index)
+			CastShapeshiftForm(index)
+		end, 64)
 		appearance(button, texture, on(active), on(castable))
 		if GetShapeshiftFormCooldown then RealmDeckCooldown(button.visual, GetShapeshiftFormCooldown(i)) end
 	end
 end
 
-local function castPet(index)
-	if not on(PetHasActionBar()) then return end
-	local command = petCommands[index]
-	if command[2] then command[2]()
-	elseif command.slot and CastPetAction then CastPetAction(command.slot) end
-	open, dirty = false, true
-	for i = 1, table.getn(choices) do choices[i]:Hide() end
+local function updatePet()
+	if not on(PetHasActionBar()) then count, open, petActions = 0, false, {}; return end
+	petActions = {}
+	local slot
+	for slot = 1, 10 do
+		local name, subtext, texture, token, active, autoCastAllowed, autoCastEnabled = GetPetActionInfo(slot)
+		if name then
+			if on(token) and type(texture) == "string" then texture = getglobal(texture) end
+			petActions[slot] = { slot = slot, texture = texture, active = on(active) or on(autoCastEnabled) }
+		end
+	end
+	count = 10
+	local i
+	for i = 1, count do
+		local action = petActions[i]
+		if action then
+			local button = row[i] or makeButton(row, i, function(_, index) local value = petActions[index]; if value then CastPetAction(value.slot) end end, 50)
+			button.hitSize, button.iconSize = 66, 50
+			appearance(button, action.texture, action.active, true)
+			if GetPetActionCooldown then RealmDeckCooldown(button.visual, GetPetActionCooldown(action.slot)) end
+		end
+	end
 end
 
-local function updatePet()
-	if not on(PetHasActionBar()) then count, open = 0, false; return end
-	count = 4
-	for _, command in ipairs(petCommands) do
-		command.slot, command.active = nil, false
-		command.texture = "Interface\\Icons\\" .. command[3]
+local function iconLeaf(texture)
+	if not texture then return nil end
+	local start = 1
+	local found
+	while true do
+		found = string.find(texture, "\\", start, true)
+		if not found then return string.sub(texture, start) end
+		start = found + 1
 	end
-	for slot = 1, 10 do
-		local name, subtext, texture, token, active = GetPetActionInfo(slot)
-		for _, command in ipairs(petCommands) do
-			if name == command[1] then
-				if on(token) and texture then texture = getglobal(texture) end
-				command.slot, command.texture, command.active = slot, texture or command.texture, on(active)
-				break
-			end
-		end
-	end
-	local stanceIcon = "Interface\\Icons\\Ability_Hunter_BeastCall"
-	for i, command in ipairs(petCommands) do
-		if i <= 3 then
-			local button = row[i] or makeButton(row, i, function(_, index) castPet(index) end)
-			appearance(button, command.texture, command.active, true)
-			if command.slot and GetPetActionCooldown then
-				RealmDeckCooldown(button.visual, GetPetActionCooldown(command.slot))
-			else RealmDeckCooldown(button.visual, 0, 0, 0) end
-		else
-			local button = choices[i - 3] or makeButton(choices, i - 3, function(_, index) castPet(index + 3) end, getglobal(command[1]))
-			appearance(button, command.texture, command.active, true)
-			if command.active then stanceIcon = command.texture end
-		end
-	end
-	local button = row[4] or makeButton(row, 4, function() open, dirty = not open, true end)
-	appearance(button, stanceIcon, open, true)
 end
 
 local function rankNumber(rank)
 	if not rank then return 0 end
-	local _, _, num = string.find(rank, "(%d+)")
-	return tonumber(num) or 0
+	local _, _, digits = string.find(rank, "(%d+)")
+	return tonumber(digits) or 0
 end
 
-local function totemSlotForIcon(icon)
-	if not icon then return nil end
-	local key, slot
-	for key, slot in pairs(totemSlotsByTexture) do
-		if string.find(icon, key, 1, true) then return slot end
-	end
-	return nil
-end
+local totemSlotsByTexture = {
+	Spell_Fire_SealOfFire = 1, Spell_Nature_GuardianWard = 1, Spell_FrostResistanceTotem_01 = 1,
+	Spell_Fire_SelfDestruct = 1, Spell_Fire_SearingTotem = 1,
+	Spell_Nature_StrengthOfEarthTotem02 = 2, Spell_Nature_StoneClawTotem = 2, Spell_Nature_StoneSkinTotem = 2,
+	Spell_Nature_EarthBindTotem = 2, Spell_Nature_TremorTotem = 2,
+	Spell_Nature_DiseaseCleansingTotem = 3, Spell_FireResistanceTotem_01 = 3, INV_Spear_04 = 3,
+	Spell_Nature_ManaRegenTotem = 3, Spell_Frost_SummonWaterElemental = 3, Spell_Nature_PoisonCleansingTotem = 3,
+	Spell_Nature_InvisibilityTotem = 4, Spell_Nature_GroundingTotem = 4, Spell_Nature_NatureResistanceTotem = 4,
+	Spell_Nature_Brilliance = 4, Spell_Nature_Windfury = 4, Spell_Nature_EarthBind = 4,
+}
 
 local function scanTotems()
-	totemChoices = { {}, {}, {}, {} }
-	if not (GetNumSpellTabs and GetSpellTabInfo and GetSpellName) then return end
-	local tabs = GetNumSpellTabs() or 0
+	totemChoices = { {}, {}, {}, {}, {} }
+	local rankedByLeaf = {}
 	local tab
-	for tab = 1, tabs do
+	for tab = 1, GetNumSpellTabs() or 0 do
 		local _, _, offset, total = GetSpellTabInfo(tab)
 		if offset and total then
-			local i
-			for i = offset + 1, offset + total do
-				local name, rank = GetSpellName(i, BOOKTYPE_SPELL)
-				local icon = GetSpellTexture and GetSpellTexture(i, BOOKTYPE_SPELL) or nil
-				local slot = totemSlotForIcon(icon)
-				if slot and name then
-					local list = totemChoices[slot]
-					local found = nil
-					local j
-					for j = 1, table.getn(list) do
-						if list[j].icon == icon then found = list[j] end
-					end
-					local value = rankNumber(rank)
-					if found then
-						if value > found.rank then found.rank, found.index, found.name = value, i, name end
-					else
-						list[table.getn(list) + 1] = { icon = icon, name = name, index = i, rank = value, slot = slot }
+			local index
+			for index = offset + 1, offset + total do
+				local name, rank = GetSpellName(index, BOOKTYPE_SPELL)
+				local icon = GetSpellTexture and GetSpellTexture(index, BOOKTYPE_SPELL)
+				if name and icon then
+					local lower = string.lower(name)
+					local leaf = iconLeaf(icon)
+					local hasTotem = string.find(lower, "totem", 1, true) or string.find(lower, "tótem", 1, true)
+					local group = totemSlotsByTexture[leaf] or (hasTotem and 5)
+					if group then
+						local list = totemChoices[group]
+						local entry = rankedByLeaf[leaf]
+						local value = rankNumber(rank)
+						if entry then
+							if value > entry.rank then entry.rank, entry.index, entry.name = value, index, name end
+						else
+							entry = { leaf = leaf, icon = icon, name = name, index = index, rank = value, group = group }
+							rankedByLeaf[leaf] = entry
+							list[table.getn(list) + 1] = entry
+						end
 					end
 				end
 			end
 		end
 	end
+	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.totems
 	local slot
-	for slot = 1, 4 do
-		local list = totemChoices[slot]
-		local selected = nil
-		local wantIcon = totemSelected[slot] and totemSelected[slot].icon
-		local i
-		for i = 1, table.getn(list) do
-			if wantIcon and list[i].icon == wantIcon then selected = list[i] end
-		end
-		if not selected then
-			for i = 1, table.getn(list) do
-				if not selected or list[i].rank > selected.rank then selected = list[i] end
-			end
-			if selected then totemSelected[slot] = { icon = selected.icon } end
-		end
-		totemResolved[slot] = selected
+	for slot = 1, 6 do
+		local texture = saved and saved[slot]
+		local leaf = iconLeaf(texture)
+		totemResolved[slot] = nil
+		if leaf then totemResolved[slot] = rankedByLeaf[leaf] end
 	end
+end
+
+local elementNames = { enUS = { "FIRE", "EARTH", "WATER", "AIR", "OTHER" }, esES = { "FUEGO", "TIERRA", "AGUA", "AIRE", "OTROS" }, esMX = { "FUEGO", "TIERRA", "AGUA", "AIRE", "OTROS" } }
+local function groupName(i)
+	local locale = GetLocale and GetLocale() or "enUS"
+	local labels = elementNames[locale] or elementNames.enUS
+	return labels[i]
+end
+
+local function saveTotem(slot, entry)
+	if not RealmDeckTouchLayout then RealmDeckTouchLayout = {} end
+	if not RealmDeckTouchLayout.totems then RealmDeckTouchLayout.totems = {} end
+	RealmDeckTouchLayout.totems[slot] = entry and entry.icon or nil
+	totemResolved[slot] = entry
+	dirty = true
 end
 
 local function castTotem(slot)
@@ -212,192 +174,278 @@ local function castTotem(slot)
 	if entry and CastSpell then CastSpell(entry.index, BOOKTYPE_SPELL) end
 end
 
-local function updateTotems()
-	scanTotems()
-	local available = 0
-	local slot
-	for slot = 1, 4 do
-		local entry = totemResolved[slot]
-		if entry then
-			available = available + 1
-			local button = row[available] or makeButton(row, available, function(_, index)
-				local target = row[index]
-				if target and target.totemSlot then castTotem(target.totemSlot) end
-			end)
-			button.totemSlot = slot
-			appearance(button, entry.icon, false, true)
-			if GetSpellCooldown then
-				local start, duration, enabled = GetSpellCooldown(entry.index, BOOKTYPE_SPELL)
-				RealmDeckCooldown(button.visual, start, duration, enabled)
-			else RealmDeckCooldown(button.visual, 0, 0, 0) end
-		end
-	end
-	if available == 0 then count, open = 0, false; choiceCount = 0; return end
-	count = available + 1
-	local menu = row[count] or makeButton(row, count, function() open, dirty = not open, true end)
-	appearance(menu, "Interface\\Icons\\Spell_Nature_ManaRegenTotem", open, true)
-	local list = {}
-	local i
-	for slot = 1, 4 do
-		local arr = totemChoices[slot]
-		for i = 1, table.getn(arr) do list[table.getn(list) + 1] = arr[i] end
-	end
-	for i = 1, table.getn(list) do
-		local button = choices[i] or makeButton(choices, i, function(self, index)
-			local picked = choices[index].totemEntry
-			if picked then totemSelected[picked.slot] = { icon = picked.icon }; totemResolved[picked.slot] = picked end
-			open = false
-			dirty = true
-		end)
-		button.totemEntry = list[i]
-		appearance(button, list[i].icon, false, true)
-		RealmDeckCooldown(button.visual, 0, 0, 0)
-	end
-	for i = table.getn(list) + 1, table.getn(choices) do choices[i]:Hide() end
-	choiceCount = table.getn(list)
+local function closeTotems()
+	open, pickedTotem, dirty = false, nil, true
+	if dragGhost then dragGhost:Hide() end
+	for _, header in pairs(choiceHeaders) do header:Hide() end
 end
 
-local function bagsOpen()
-	for i = 1, NUM_CONTAINER_FRAMES or 13 do
-		local bag = getglobal("ContainerFrame" .. i)
-		if bag and bag:IsVisible() then return true end
+local function updateTotems()
+	if totemsNeedScan then scanTotems(); totemsNeedScan = false end
+	count = 6
+	local i
+	for i = 1, 6 do
+		local entry = totemResolved[i]
+		local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.totems
+		local button = row[i] or makeButton(row, i, function(_, index)
+			if RealmDeckTouchEditing then return end
+			if open and pickedTotem then saveTotem(index, pickedTotem); pickedTotem = nil
+			elseif (RealmDeckTouchLayout and RealmDeckTouchLayout.totems and RealmDeckTouchLayout.totems[index]) then if open then saveTotem(index, nil) else castTotem(index) end end
+		end, 64)
+		local texture = saved and saved[i] or (entry and entry.icon)
+		if not texture then texture = "Interface\\Buttons\\UI-Quickslot2" end
+		appearance(button, texture, false, entry ~= nil)
+		if entry and GetSpellCooldown then RealmDeckCooldown(button.visual, GetSpellCooldown(entry.index, BOOKTYPE_SPELL)) else RealmDeckCooldown(button.visual, 0, 0, 0) end
 	end
+	local emblem = row[7] or makeButton(row, 7, function()
+		if open then closeTotems() else open, dirty = true, true end
+	end, 72)
+	appearance(emblem, "Interface\\AddOns\\" .. addonPath .. "\\AuxTotemEmblem", open, true)
+	local list = {}
+	totemGroupCounts = { 0, 0, 0, 0, 0 }
+	local group, j
+	for group = 1, 5 do
+		if table.getn(totemChoices[group]) > 0 then
+			totemGroupCounts[group] = table.getn(totemChoices[group])
+			for j = 1, table.getn(totemChoices[group]) do list[table.getn(list) + 1] = totemChoices[group][j] end
+		end
+	end
+	choiceCount = table.getn(list)
+	for i = 1, choiceCount do
+		local item = list[i]
+		local button = choices[i] or makeButton(choices, i, function(self, index)
+			local picked = choices[index].totemEntry
+			if picked then pickedTotem = picked; open = true; dirty = true end
+		end, 46)
+		button.hitSize, button.iconSize = 42, 36
+		button.totemEntry = item
+		appearance(button, item.icon, pickedTotem and pickedTotem.leaf == item.leaf, true)
+		button:RegisterForDrag("LeftButton")
+		button:SetScript("OnDragStart", function()
+			local source = this
+			local picked = source and source.totemEntry
+			if not picked or not open or RealmDeckTouchEditing or bagsOpen() then return end
+			pickedTotem = picked
+			open = true
+			if not dragGhost then dragGhost = CreateFrame("Frame", nil, UIParent); dragGhost:SetFrameStrata("DIALOG"); dragGhost:EnableMouse(false); dragGhost.visual = CreateFrame("Frame", nil, dragGhost); dragGhost.visual:SetAllPoints(dragGhost); RealmDeckDecorate(dragGhost.visual) end
+			dragGhost:SetWidth(64); dragGhost:SetHeight(64); dragGhost.visual.icon:SetTexture(picked.icon); dragGhost:Show()
+		end)
+		button:SetScript("OnDragStop", function()
+			if not dragGhost or not dragGhost:IsShown() then return end
+			dragGhost:Hide()
+			if not open or RealmDeckTouchEditing or bagsOpen() then pickedTotem = nil; return end
+			local x, y = GetCursorPosition(); local scale = UIParent:GetEffectiveScale()
+			x, y = x / scale, y / scale
+			local slot, landed
+			for slot = 1, 6 do
+				local target = row[slot]
+				local bx, by = target:GetCenter()
+				if target:IsShown() and bx and math.abs(x - bx) <= target:GetWidth() / 2 and math.abs(y - by) <= target:GetHeight() / 2 then saveTotem(slot, pickedTotem); pickedTotem = nil; landed = true; break end
+			end
+			if not landed then pickedTotem = nil end
+		end)
+	end
+	for i = choiceCount + 1, table.getn(choices) do choices[i]:Hide() end
+end
+
+bagsOpen = function()
+	local i
+	for i = 1, NUM_CONTAINER_FRAMES or 13 do local bag = getglobal("ContainerFrame" .. i); if bag and bag:IsVisible() then return true end end
 	return false
 end
 
-local function place(button, x, y, width, height, multiplier)
-	local sx, sy = width / 1440, height / 664
-	local size = math.min(sx, sy) * (multiplier or 1)
-	button:SetWidth(hit * size)
-	button:SetHeight(hit * size)
-	button:ClearAllPoints()
-	button:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x * sx, height - y * sy)
-	button.visual:SetWidth(64 * size)
-	button.visual:SetHeight(64 * size)
-	RealmDeckResize(button.visual)
-end
-
 local layoutCenterX, layoutCenterY, layoutSpan
+local layoutDirty = true
+local function place(button, x, y, width, height, size)
+	local sx, sy = width / 1440, height / 664
+	button:SetWidth((button.hitSize or hit) * size * math.min(sx, sy)); button:SetHeight((button.hitSize or hit) * size * math.min(sx, sy))
+	button:ClearAllPoints(); button:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x * sx, height - y * sy)
+	if button.visual then
+		button.visual:SetWidth((button.iconSize or 64) * size * math.min(sx, sy)); button.visual:SetHeight((button.iconSize or 64) * size * math.min(sx, sy)); RealmDeckResize(button.visual)
+	end
+end
+
 local function layout(width, height)
-	if count == 0 then return end
-	local wheelX, wheelY = RealmDeckWheelX or 1294, RealmDeckWheelY or 507
-	local scale = 1.86 * (RealmDeckWheelPercent or 100) / 100
-	local span = (count - 1) * pitch + hit
-	local left = math.max(12, math.min(1190, wheelX - 100) - span)
-	local top = wheelY - 162 * scale
-	local y = top - hit / 2 - 8
-	local minY = druid and 104 or 190 -- Keep the optional selector clear of the top toolbar.
-	local choiceOffset = -pitch
-	if y < minY then
-		local leftOfWheel = wheelX - 162 * scale - span - 8
-		local rightOfWheel = wheelX + 75 * scale + 8
-		if leftOfWheel >= 12 then left, y = math.min(left, leftOfWheel), minY
-		elseif rightOfWheel + span <= 1190 then left, y = rightOfWheel, minY
-		else
-			choiceOffset = pitch
-			local maxY = 664 - hit / 2 - (druid and 0 or pitch)
-			y = math.min(maxY, wheelY + 73 * scale + hit / 2 + 8)
-		end
-	end
-	local centerX, centerY = left + span / 2, y
-	layoutCenterX, layoutCenterY, layoutSpan = centerX, centerY, span
-	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.aux
-	local custom = saved and saved[1] and saved[2] and saved[3]
-	local mult = custom and saved[3] or 1
-	local function at(x, yy)
-		if custom then return saved[1] + (x - centerX) * mult, saved[2] + (yy - centerY) * mult end
-		return x, yy
-	end
-	for i = 1, count do
-		local x, py = at(left + hit / 2 + (i - 1) * pitch, y)
-		place(row[i], x, py, width, height, mult)
-	end
+	if count == 0 and not RealmDeckTouchEditing then return end
+	local sx, sy = width / 1440, height / 664
+	local centerX, centerY
 	if shaman then
-		for i = 1, choiceCount do
-			local col = math.mod(i - 1, 6)
-			local line = math.floor((i - 1) / 6)
-			local x, py = at(left + hit / 2 + col * pitch, y + pitch * (line + 1))
-			place(choices[i], x, py, width, height, mult)
+		centerX, centerY = 720, 168
+	else
+		local wheelX, wheelY = RealmDeckWheelX or 1294, RealmDeckWheelY or 507
+		local wheelScale = 1.86 * (RealmDeckWheelPercent or 100) / 100
+		local span = (count - 1) * pitch + hit
+		local left = math.max(12, math.min(1190, wheelX - 100) - span)
+		local top = wheelY - 162 * wheelScale
+		local y = top - hit / 2 - 8
+		local minY = druid and 104 or 190
+		local choiceOffset = -pitch
+		if y < minY then
+			local leftOfWheel = wheelX - 162 * wheelScale - span - 8
+			local rightOfWheel = wheelX + 75 * wheelScale + 8
+			if leftOfWheel >= 12 then left, y = math.min(left, leftOfWheel), minY
+			elseif rightOfWheel + span <= 1190 then left, y = rightOfWheel, minY
+			else
+				choiceOffset = pitch
+				local maxY = 664 - hit / 2 - (druid and 0 or pitch)
+				y = math.min(maxY, wheelY + 73 * wheelScale + hit / 2 + 8)
+			end
 		end
-	elseif not druid then
-		for i = 1, 3 do
-			local x, py = at(left + hit / 2 + (i - 1) * pitch, y + choiceOffset)
-			place(choices[i], x, py, width, height, mult)
-		end
+		centerX, centerY = left + span / 2, y
 	end
-end
-
-local function hideButtons(group)
-	for _, button in ipairs(group) do button:Hide() end
-end
-
-controller:RegisterEvent("PLAYER_ENTERING_WORLD")
-local events
-if druid then
-	events = { "UPDATE_SHAPESHIFT_FORMS", "PLAYER_AURAS_CHANGED", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_USABLE" }
-elseif shaman then
-	events = { "SPELLS_CHANGED", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_USABLE" }
-else
-	events = { "UNIT_PET", "PET_BAR_UPDATE", "PET_BAR_UPDATE_COOLDOWN", "UNIT_FLAGS" }
-end
-for _, name in ipairs(events) do controller:RegisterEvent(name) end
-controller:SetScript("OnEvent", function()
-	if event == "UNIT_PET" then
-		if arg1 ~= "player" then return end
-		open = false
-	end
-	dirty = true
-end)
-
-local elapsed, blocked, lastOpen, lastWidth, lastHeight, wheelX, wheelY, wheelPercent = 0, false
-local function refresh()
-	local editing = RealmDeckTouchEditing
-	local hidden = bagsOpen() and not editing
-	if hidden then
-		if not blocked then hideButtons(row); hideButtons(choices) end
-		blocked, open, dirty = true, false, true
-		return
-	end
-	blocked = false
-	if editing then open = false end
-	local width, height = UIParent:GetWidth(), UIParent:GetHeight()
-	if width <= 0 or height <= 0 then return end
-	local oldCount = count
-	if dirty then
-		if druid then updateForms() elseif shaman then updateTotems() else updatePet() end
-		dirty = false
-	end
-	if count ~= oldCount or open ~= lastOpen or width ~= lastWidth or height ~= lastHeight or wheelX ~= RealmDeckWheelX
-		or wheelY ~= RealmDeckWheelY or wheelPercent ~= RealmDeckWheelPercent then
-		layout(width, height)
-		lastOpen, lastWidth, lastHeight = open, width, height
-		wheelX, wheelY, wheelPercent = RealmDeckWheelX, RealmDeckWheelY, RealmDeckWheelPercent
-	end
-	for i, button in ipairs(row) do if i <= count then button:Show() else button:Hide() end end
-	for i, button in ipairs(choices) do if count > 0 and open and (not shaman or i <= choiceCount) then button:Show() else button:Hide() end end
-end
-controller:SetScript("OnUpdate", function()
-	elapsed = elapsed + (arg1 or 0)
-	if elapsed < 0.10 then return end
-	elapsed = 0
-	if not pcall(refresh) then hideButtons(row); hideButtons(choices) end
-end)
-local function auxBounds()
-	if count == 0 or not layoutCenterX then return end
 	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.aux
-	if saved and saved[1] and saved[2] and saved[3] then
-		return saved[1], saved[2], layoutSpan * saved[3], hit * saved[3]
+	local scale = saved and saved[3] or 1
+	local radius = druid and 0 or shaman and 104 or 116
+	local boundsRadius = radius + (petClass and 33 or shaman and 42 or 42)
+	layoutCenterX, layoutCenterY = centerX, centerY
+	layoutSpan = boundsRadius * 2
+	local function at(x, y)
+		if saved and saved[1] and saved[2] then return saved[1] + (x - centerX) * scale, saved[2] + (y - centerY) * scale end
+		return x, y
 	end
-	return layoutCenterX, layoutCenterY, layoutSpan, hit
+	local i
+	if druid then
+		local span = (count - 1) * pitch
+		layoutSpan = span + hit; layoutCenterX = centerX
+		for i = 1, count do local x, y = at(centerX - span / 2 + (i - 1) * pitch, centerY); place(row[i], x, y, width, height, scale) end
+	elseif shaman then
+		for i = 1, 6 do
+			local angle = (i - 1) * math.pi / 3 - math.pi / 2
+			local x, y = at(centerX + math.cos(angle) * radius, centerY + math.sin(angle) * radius); place(row[i], x, y, width, height, scale)
+		end
+		row[7].iconSize = 72; local x, y = at(centerX, centerY); place(row[7], x, y, width, height, scale)
+		if open then
+			local listY = centerY + boundsRadius + 24
+			local maxItems = 1
+			for i = 1, 5 do if totemGroupCounts[i] > maxItems then maxItems = totemGroupCounts[i] end end
+			local listPitch = math.min(44, (664 - listY - 24) / maxItems)
+			local group, index = 0, 0
+			for group = 1, 5 do
+				local header = choiceHeaders[group]
+				if totemGroupCounts[group] > 0 then
+					if not header then header = controller:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); choiceHeaders[group] = header end
+					header:SetText(groupName(group)); header:ClearAllPoints()
+					local x, y = at(centerX - 176 + (group - 1) * 88, listY)
+					header:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x * sx, height - y * sy); header:Show()
+					local j
+					for j = 1, totemGroupCounts[group] do
+						index = index + 1
+						local button = choices[index]
+						button.hitSize, button.iconSize = math.max(20, listPitch - 4), math.min(36, listPitch - 8)
+						local bx, by = at(centerX - 176 + (group - 1) * 88, listY + 30 + (j - 1) * listPitch)
+						place(button, bx, by, width, height, scale)
+					end
+				else if header then header:Hide() end end
+			end
+		else
+			local group
+			for group = 1, 5 do if choiceHeaders[group] then choiceHeaders[group]:Hide() end end
+		end
+	else
+		local portrait = row[0]
+		local x, y = at(centerX, centerY); place(portrait, x, y, width, height, scale)
+		-- The pet portrait is a real portrait texture, independent of the decorated icon.
+		for i = 1, count do
+			if row[i] then
+				local angle = (i - 1) * math.pi * 2 / math.max(count, 1) - math.pi / 2
+				local px, py = at(centerX + math.cos(angle) * radius, centerY + math.sin(angle) * radius); place(row[i], px, py, width, height, scale)
+			end
+		end
+	end
+end
+
+if petClass then
+	local portrait = CreateFrame("Button", nil, controller)
+	portrait:Hide(); portrait:EnableMouse(false); portrait:SetWidth(72); portrait:SetHeight(72); portrait.hitSize = 72
+	portrait.portrait = portrait:CreateTexture(nil, "ARTWORK"); portrait.portrait:SetAllPoints(portrait); row[0] = portrait
+end
+
+local function updatePortrait()
+	if petClass and row[0] then SetPortraitTexture(row[0].portrait, "pet") end
+end
+
+local function auxBounds()
+	if not layoutCenterX then return end
+	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.aux
+	local scale = saved and saved[3] or 1
+	local x, y = layoutCenterX, layoutCenterY
+	if saved and saved[1] and saved[2] then x, y = saved[1], saved[2] end
+	if druid then return x, y, layoutSpan * scale, hit * scale end
+	return x, y, layoutSpan * scale, layoutSpan * scale
 end
 local function auxPlace(x, y, scale)
 	if not RealmDeckTouchLayout then RealmDeckTouchLayout = {} end
-	RealmDeckTouchLayout.aux = { x, y, scale }
-	lastWidth = nil
+	RealmDeckTouchLayout.aux = { x, y, scale }; dirty = true; layoutDirty = true
 end
 local function auxRestore()
 	if RealmDeckTouchLayout then RealmDeckTouchLayout.aux = nil end
-	lastWidth = nil
+	dirty = true; layoutDirty = true
 end
 RealmDeckTouchComponents = RealmDeckTouchComponents or {}
 RealmDeckTouchComponents.aux = { bounds = auxBounds, place = auxPlace, restore = auxRestore }
+
+controller:RegisterEvent("PLAYER_ENTERING_WORLD")
+local events
+if druid then events = { "UPDATE_SHAPESHIFT_FORMS", "PLAYER_AURAS_CHANGED", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_USABLE" }
+elseif shaman then events = { "SPELLS_CHANGED", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_USABLE" }
+else events = { "UNIT_PET", "UNIT_PORTRAIT_UPDATE", "PET_BAR_UPDATE", "PET_BAR_UPDATE_COOLDOWN", "UNIT_FLAGS" } end
+local i
+for i = 1, table.getn(events) do controller:RegisterEvent(events[i]) end
+controller:SetScript("OnEvent", function(self, eventName, eventArg1)
+	eventName = eventName or event; eventArg1 = eventArg1 or arg1
+	if (eventName == "UNIT_PET" or eventName == "UNIT_PORTRAIT_UPDATE" or eventName == "UNIT_FLAGS") and eventArg1 ~= "player" and eventArg1 ~= "pet" then return end
+	if eventName == "PLAYER_ENTERING_WORLD" or eventName == "UNIT_PET" or eventName == "UNIT_PORTRAIT_UPDATE" then updatePortrait() end
+	if eventName == "PLAYER_ENTERING_WORLD" or eventName == "SPELLS_CHANGED" then totemsNeedScan = true end
+	if eventName == "UNIT_PET" then open = false end
+	dirty = true; layoutDirty = true
+end)
+
+local elapsed, lastWidth, lastHeight, lastWheelX, lastWheelY, lastWheelPercent = 0
+local lastEditing
+controller:SetScript("OnUpdate", function(self, delta)
+	if dragGhost and dragGhost:IsShown() then
+		local x, y = GetCursorPosition(); local scale = UIParent:GetEffectiveScale()
+		dragGhost:ClearAllPoints(); dragGhost:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / scale, y / scale)
+	end
+	elapsed = elapsed + (delta or arg1 or 0)
+	if elapsed < 0.10 then return end
+	elapsed = 0
+	local editing = RealmDeckTouchEditing
+	if editing ~= lastEditing then lastEditing = editing; layoutDirty = true end
+	if bagsOpen() and not editing then
+		if shaman and open then closeTotems() end
+		if row[0] then row[0]:Hide() end
+		local rowLimit = petClass and 10 or shaman and 7 or table.getn(row)
+		for i = 1, rowLimit do if row[i] then row[i]:Hide() end end
+		for i = 1, table.getn(choices) do choices[i]:Hide() end
+		return
+	end
+	if shaman and editing and open then closeTotems() end
+	local width, height = UIParent:GetWidth(), UIParent:GetHeight()
+	if width <= 0 or height <= 0 then return end
+	if dirty then
+		if druid then updateForms() elseif shaman then updateTotems() else updatePet() end
+		dirty = false; layoutDirty = true
+	end
+	if width ~= lastWidth or height ~= lastHeight or lastWheelX ~= RealmDeckWheelX or lastWheelY ~= RealmDeckWheelY or lastWheelPercent ~= RealmDeckWheelPercent then
+		lastWidth, lastHeight, lastWheelX, lastWheelY, lastWheelPercent = width, height, RealmDeckWheelX, RealmDeckWheelY, RealmDeckWheelPercent
+		layoutDirty = true
+	end
+	if layoutDirty then layout(width, height); layoutDirty = false end
+	local i
+	local rowLimit = petClass and 10 or shaman and 7 or table.getn(row)
+	for i = 1, rowLimit do
+		local button = row[i]
+		if button then
+			local show = i <= count
+			if petClass then show = petActions[i] ~= nil end
+			if shaman and i <= 6 then show = open or (RealmDeckTouchLayout and RealmDeckTouchLayout.totems and RealmDeckTouchLayout.totems[i] ~= nil) end
+			if shaman and i == 7 then show = true end
+			if show then button:Show() else button:Hide() end
+		end
+	end
+	if petClass and row[0] then
+		if count > 0 then row[0]:Show() else row[0]:Hide() end
+	end
+	for i = 1, table.getn(choices) do choices[i]:SetAlpha(1); if shaman and open and i <= choiceCount then choices[i]:Show() else choices[i]:Hide() end end
+end)

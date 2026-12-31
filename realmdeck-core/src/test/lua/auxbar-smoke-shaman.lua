@@ -1,0 +1,155 @@
+local h=dofile('realmdeck-core/src/test/lua/auxbar-harness.lua')
+local locale=arg[1] or 'esES'
+function UnitClass() return 'Shaman','SHAMAN' end
+function GetLocale() return locale end
+BOOKTYPE_SPELL='spell'
+RealmDeckForeverTouch=locale=='enUS'
+local addon=RealmDeckForeverTouch and 'RealmDeckTouch' or 'RealmDeckVanilla'
+local emblem='Interface\\AddOns\\'..addon..'\\AuxTotemEmblem'
+local icons='Interface\\Icons\\'
+local fire,earth,water,air,other='Spell_Fire_SearingTotem','Spell_Nature_EarthBindTotem',
+  'INV_Spear_04','Spell_Nature_EarthBind','Spell_Nature_EarthBindTotem_Custom'
+local spells={
+  {'Tótem de fuego','Rango 2',fire},
+  {'Tótem de fuego','Rango 10',fire},
+  {'Tótem de fuego','Rango 3',fire},
+  {'Earthbind Totem','',earth},
+  {'Healing Stream Totem','',water},
+  {'Wind Totem','',air},
+  {'Tótem de aire desconocido','',other},
+  {'Unrelated spell','','Spell_Nature_EarthBindTotem_Unrelated'},
+}
+local cast,scans=nil,0
+function GetNumSpellTabs() scans=scans+1; return 1 end
+function GetSpellTabInfo() return 'Spells','icon',0,table.getn(spells) end
+function GetSpellName(i) local s=spells[i]; return s[1],s[2] end
+function GetSpellTexture(i) return (spells[i][4] or icons)..spells[i][3] end
+function GetSpellCooldown(i,book)
+  assert(book==BOOKTYPE_SPELL)
+  if i==2 then return 99,5,1 end
+  return 0,0,0
+end
+function CastSpell(i,book) assert(book==BOOKTYPE_SPELL); cast=i end
+local function button(texture)
+  for _, b in ipairs(h.buttons()) do if b.texture==texture then return b end end
+end
+local function center()
+  for _, b in ipairs(h.buttons()) do
+    if b.texture==emblem then return b end
+    for _, t in ipairs(h.textures) do
+      if t.texture==emblem and (t.parent==b or t.parent==b.visual) then return b end
+    end
+  end
+end
+local function choices(icon)
+  local found
+  for _, b in ipairs(h.buttons()) do
+    if b.drag=='LeftButton' and b.texture==icons..icon then
+      assert(not found,'duplicate choice for one icon'); found=b
+    end
+  end
+  return assert(found,'missing choice: '..icon)
+end
+local function ring(c)
+  local out={}
+  local cx,cy=c:GetCenter()
+  for _, b in ipairs(h.buttons()) do
+    local x,y=b:GetCenter()
+    if b~=c and h.near(math.sqrt((x-cx)^2+(y-cy)^2),104) then
+      assert(b.w==84 and b.visual.w==64)
+      table.insert(out,b)
+    end
+  end
+  return out
+end
+local function labels()
+  local expected=locale=='enUS' and {'FIRE','EARTH','WATER','AIR','OTHER'} or {'FUEGO','TIERRA','AGUA','AIRE','OTROS'}
+  local headers={}
+  for _, t in ipairs(h.fonts) do
+    if t:IsVisible() and t.text then headers[string.upper(t.text)]=t end
+  end
+  for _, text in ipairs(expected) do assert(headers[text], 'missing group: '..text) end
+  local _,cy=center():GetCenter()
+  for i, icon in ipairs({fire,earth,water,air,other}) do
+    local choice=choices(icon)
+    local x,y=choice:GetCenter()
+    local headerX=headers[expected[i]]:GetCenter()
+    assert(h.near(x,headerX), 'choice under wrong element: '..icon)
+    assert(y+choice.h/2<=cy-146 and y-choice.h/2>=0 and x-choice.w/2>=0 and x+choice.w/2<=1440,
+      'selector choices must be below the wheel and on-screen')
+  end
+end
+
+h.load(); h.tick(); assert(scans==0, 'spellbook must not be scanned before a scan event')
+h.signal('PLAYER_ENTERING_WORLD')
+local c=assert(center(),'initial emblem is missing')
+assert(table.getn(h.buttons())==1 and not (RealmDeckTouchLayout and RealmDeckTouchLayout.totems))
+assert((c.visual or c).w==72)
+RealmDeckTouchEditing=true; h.tick(); h.editor(292,292)
+h.click(c); assert(table.getn(h.buttons())==1, 'editor must not open the selector')
+RealmDeckTouchEditing=false; h.tick()
+h.click(c); labels()
+local slots=ring(c); assert(table.getn(slots)==6 and table.getn(h.buttons())==12)
+local first,second,third,fourth=slots[1],slots[2],slots[3],slots[4]
+local a,b=choices(water):GetCenter(); h.cursor(a,b); h.run(choices(water),'OnDragStart')
+ContainerFrame1:Show(); h.tick(); assert(table.getn(h.buttons())==0)
+for _, label in ipairs(h.fonts) do assert(not label:IsVisible() or not label.text, 'groups must hide with bags') end
+ContainerFrame1:Hide(); h.tick(); assert(table.getn(h.buttons())==1)
+h.click(c)
+local function drag(choice,x,y)
+  local a,b=choice:GetCenter(); h.cursor(a,b); h.run(choice,'OnDragStart')
+  h.cursor(x,y); h.tick()
+  local ghost
+  for _, image in ipairs(h.textures) do
+    if image:IsVisible() and image.texture==choice.texture then
+      local gx,gy=image.parent:GetCenter()
+      if image.relative then gx,gy=image:GetCenter() end
+      if h.near(gx,x) and h.near(gy,y) then ghost=image; break end
+    end
+  end
+  assert(ghost,'drag icon must follow cursor at effective UI scale')
+  h.run(choice,'OnDragStop'); h.tick(); assert(not ghost:IsVisible())
+end
+h.click(choices(fire)); assert(h.gold(choices(fire)))
+h.click(first); assert(first.texture==icons..fire and cast==nil)
+drag(choices(earth),second:GetCenter()); assert(second.texture==icons..earth and cast==nil)
+h.click(choices(air)); h.click(third)
+h.click(choices(other)); h.click(fourth)
+local saved=assert(RealmDeckTouchLayout.totems)
+local function has(icon)
+  for _, texture in pairs(saved) do if texture==icons..icon then return true end end
+end
+assert(has(fire) and has(earth) and has(air) and has(other))
+drag(choices(water),15,15); assert(not has(water))
+h.click(fourth); assert(not has(other) and fourth.texture~=icons..other and cast==nil)
+h.click(c); assert(table.getn(h.buttons())==4 and not fourth:IsVisible())
+h.click(first); assert(cast==2 and first.visual._realmDeckCooldownActive)
+h.click(second); assert(cast==4, 'EarthBindTotem must not resolve to EarthBind')
+h.click(third); assert(cast==6, 'EarthBind must not resolve to EarthBindTotem')
+table.insert(spells,{'Tótem de fuego','Rango 11',fire,'Interface\\OtherIcons\\'})
+local before=scans
+h.signal('PET_BAR_UPDATE'); h.click(first); assert(cast==2 and scans==before)
+h.signal('SPELLS_CHANGED'); h.click(first); assert(cast==9 and scans==before+1)
+spells[4]={'Unrelated spell','','OtherIcon'}
+h.signal('SPELLS_CHANGED'); h.click(second)
+assert(cast==9 and second:IsVisible() and second.visual.icon.slices[1].r<1 and has(earth))
+RealmDeckTouchEditing=true; h.tick()
+h.click(third); assert(cast==9 and third:IsVisible())
+RealmDeckTouchEditing=false; h.tick()
+ContainerFrame1:Show(); h.tick(); assert(table.getn(h.buttons())==0)
+ContainerFrame1:Hide(); h.tick(); assert(table.getn(h.buttons())==4)
+
+-- Simulate login with the saved variables but fresh frames and spellbook cache.
+RealmDeckTouchLayout.aux={480,230,1.25}
+h.frames,h.textures,h.fonts={},{},{}
+h.load(); h.signal('PLAYER_ENTERING_WORLD')
+local x,y,w,height=RealmDeckTouchComponents.aux.bounds()
+assert(x==480 and y==230 and h.near(w,365) and h.near(height,365))
+local cx,cy=assert(center()):GetCenter(); assert(h.near(cx,480) and h.near(cy,664-230))
+assert(table.getn(h.buttons())==4 and RealmDeckTouchLayout.totems==saved)
+local fireSlot=assert(button(icons..fire))
+local fx,fy=fireSlot:GetCenter()
+assert(h.near(math.sqrt((fx-cx)^2+(fy-cy)^2),130) and h.near(fireSlot.w,105))
+cast=nil; h.click(assert(button(icons..earth))); assert(cast==nil)
+h.click(fireSlot); assert(cast==9)
+print('SHAMAN '..locale..': emblem, groups, tap, drag, exact resolution, ranks, persistence, editor and bags: OK')
