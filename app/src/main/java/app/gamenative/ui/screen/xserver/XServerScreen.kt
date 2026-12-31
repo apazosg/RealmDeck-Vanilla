@@ -4596,12 +4596,12 @@ private suspend fun extractGraphicsDriverComponent(
     componentId: String,
     rootDir: File,
     onExtractFileListener: OnExtractFileListener? = null
-) {
+): Boolean {
     val componentFile = GraphicsDriverDownloader.ensureGraphicsDriverAvailable(context, componentId) { progress ->
         Timber.d("Downloading graphics driver $componentId: ${(progress * 100).toInt()}%")
     }
 
-    if (componentFile == null) {
+    return if (componentFile == null) {
         // Legacy variant: use bundled asset
         Timber.d("Extracting graphics driver $componentId from bundled assets")
         TarCompressorUtils.extract(
@@ -5153,7 +5153,20 @@ private suspend fun extractGraphicsDriverFiles(
                         Timber.d("Applying user-defined wrapper content profile: $wrapperComponentId")
                         wrapperContentsManager.applyContent(wrapperProfile)
                     } else {
-                        extractGraphicsDriverComponent(context, wrapperComponentId, rootDir!!)
+                        check(extractGraphicsDriverComponent(context, wrapperComponentId, rootDir!!)) {
+                            "Failed to extract $wrapperComponentId"
+                        }
+                    }
+                    Log.d("XServerDisplayActivity", "First time container boot, extracting extra_libs.tzst")
+                    check(extractGraphicsDriverComponent(context, "extra_libs", rootDir!!)) { "Failed to extract extra_libs" }
+                    val renderer = GPUInformation.getRenderer(null, null)
+                    if (container.wineVersion.contains("arm64ec") && renderer?.contains("Mali") != true &&
+                        !container.graphicsDriverVersion.startsWith("PanVK-Mali-", ignoreCase = true)) {
+                        extractGraphicsDriverComponent(
+                            context,
+                            "zink_dlls",
+                            File(rootDir, ImageFs.WINEPREFIX + "/drive_c/windows")
+                        )
                     }
                     // After success, save the new version so we don't re-extract next time.
                     container.putExtra("lastInstalledMainWrapper", mainWrapperSelection)
@@ -5162,17 +5175,6 @@ private suspend fun extractGraphicsDriverFiles(
                     throw IllegalStateException(
                         app.gamenative.utils.LocaleHelper.localize("Failed to install graphics driver '$wrapperComponentId'. An internet connection is required the first time this driver is used.", "No se pudo instalar el controlador gráfico '$wrapperComponentId'. Se necesita conexión a Internet la primera vez que se utiliza este controlador."),
                         e,
-                    )
-                }
-                Log.d("XServerDisplayActivity", "First time container boot, extracting extra_libs.tzst")
-                extractGraphicsDriverComponent(context, "extra_libs", rootDir!!)
-                val renderer = GPUInformation.getRenderer(null, null)
-                if (container.wineVersion.contains("arm64ec") && renderer?.contains("Mali") != true &&
-                    !container.graphicsDriverVersion.startsWith("PanVK-Mali-", ignoreCase = true)) {
-                    extractGraphicsDriverComponent(
-                        context,
-                        "zink_dlls",
-                        File(rootDir, ImageFs.WINEPREFIX + "/drive_c/windows")
                     )
                 }
             }
