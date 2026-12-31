@@ -23,6 +23,12 @@ class VanillaLaunchDiagnosticsTest {
         }
     }
 
+    private fun perfReporter(latch: CountDownLatch, reports: MutableList<Map<String, Any>>) = object : VanillaLaunchDiagnostics.Reporter {
+        override fun breadcrumb(phase: String) = Unit
+        override fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>) = Unit
+        override fun capturePerf(data: Map<String, Any>) { synchronized(reports) { reports += data }; latch.countDown() }
+    }
+
     private fun awaitOutcome(): Outcome {
         assertTrue("diagnostic report timed out", outcomeLatch.await(5, TimeUnit.SECONDS))
         return outcomes.last()
@@ -454,5 +460,155 @@ class VanillaLaunchDiagnosticsTest {
             diagnostics.dismiss()
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun perfSummaryUsesWeightedSamplesHistogramMinimumAndSingleClose() {
+        val reports = mutableListOf<Map<String, Any>>()
+        val latch = CountDownLatch(1)
+        VanillaLaunchDiagnostics.reporter = perfReporter(latch, reports)
+        var clock = 1_000L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+        VanillaLaunchDiagnostics.begin(mapOf("model" to "device", "container_driver" to "turnip", "renderer" to "Mali", "unapproved" to "omit"))
+        VanillaLaunchDiagnostics.gameWindowMapped(1)
+        VanillaLaunchDiagnostics.frameUpdate()
+        val intervals = List(24) { 120 } + List(5) { 60 } + listOf(0)
+        intervals.forEach { frames ->
+            repeat(frames) { VanillaLaunchDiagnostics.frameUpdate() }
+            clock += 2_000L
+            VanillaLaunchDiagnostics.watchdogTick()
+        }
+        VanillaLaunchDiagnostics.markExitRequested()
+        VanillaLaunchDiagnostics.dismiss()
+        assertTrue(latch.await(5, TimeUnit.SECONDS))
+        val data = synchronized(reports) { reports.single() }
+        assertEquals(53.0, data["fps_avg"])
+        assertEquals(30, data["fps_p10"])
+        assertEquals(0, data["fps_min"])
+        assertEquals(30, data["sample_count"])
+        assertEquals("device", data["model"])
+        assertEquals("turnip", data["container_driver"])
+        assertEquals("Mali", data["gpu_renderer"])
+        assertFalse(data.containsKey("unapproved"))
+        assertEquals(BuildConfig.VERSION_CODE, data["build"])
+        assertEquals("${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}", data["release"])
+    }
+
+    @Test
+    fun perfPausesDiscardStraddlingIntervalAndResumeAfterRemap() {
+        val reports = mutableListOf<Map<String, Any>>()
+        val latch = CountDownLatch(1)
+        VanillaLaunchDiagnostics.reporter = perfReporter(latch, reports)
+        var clock = 1_000L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        VanillaLaunchDiagnostics.gameWindowMapped(1)
+        VanillaLaunchDiagnostics.frameUpdate()
+        clock += 1_000L
+        VanillaLaunchDiagnostics.setForeground(false)
+        clock += 10_000L
+        VanillaLaunchDiagnostics.setForeground(true)
+        VanillaLaunchDiagnostics.gameWindowUnmapped(1)
+        clock += 5_000L
+        VanillaLaunchDiagnostics.gameWindowMapped(2)
+        repeat(30) {
+            repeat(120) { VanillaLaunchDiagnostics.frameUpdate() }
+            clock += 2_000L
+            VanillaLaunchDiagnostics.watchdogTick()
+        }
+        VanillaLaunchDiagnostics.returned()
+        assertTrue(latch.await(5, TimeUnit.SECONDS))
+        val data = synchronized(reports) { reports.single() }
+        assertEquals(60_000L, data["active_duration_ms"])
+        assertEquals(30, data["sample_count"])
+    }
+
+    @Test
+    fun perfTracksSourceTransitionAndIntermittentHudValidity() {
+        val reports = mutableListOf<Map<String, Any>>()
+        val latch = CountDownLatch(1)
+        VanillaLaunchDiagnostics.reporter = perfReporter(latch, reports)
+        var clock = 1_000L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        VanillaLaunchDiagnostics.gameWindowMapped(1)
+        VanillaLaunchDiagnostics.frameUpdate()
+        clock += 2_000L
+        VanillaLaunchDiagnostics.noteValidHudSample()
+        VanillaLaunchDiagnostics.watchdogTick()
+        VanillaLaunchDiagnostics.rendererFrameUpdate()
+        repeat(29) {
+            clock += 2_000L
+            if (it % 2 == 0) VanillaLaunchDiagnostics.noteValidHudSample()
+            repeat(120) {
+                VanillaLaunchDiagnostics.frameUpdate()
+                VanillaLaunchDiagnostics.rendererFrameUpdate()
+            }
+            VanillaLaunchDiagnostics.watchdogTick()
+        }
+        VanillaLaunchDiagnostics.dismiss()
+        assertTrue(latch.await(5, TimeUnit.SECONDS))
+        val data = synchronized(reports) { reports.single() }
+        assertEquals("mixed", data["frames_source"])
+        assertEquals(true, data["hud_acquired"])
+        assertEquals(3_750L, data["hud_active_ms"])
+        assertEquals(56_250L, data["hud_missing_ms"])
+        assertEquals(3_481 / 60.0, data["fps_avg"] as Double, 0.0001)
+    }
+
+    @Test
+    fun perfDurationAndSampleCountGatesAreIndependent() {
+        val reports = mutableListOf<Map<String, Any>>()
+        val latch = CountDownLatch(1)
+        VanillaLaunchDiagnostics.reporter = perfReporter(latch, reports)
+        var clock = 1_000L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        VanillaLaunchDiagnostics.gameWindowMapped(1)
+        VanillaLaunchDiagnostics.frameUpdate()
+        repeat(30) {
+            clock += 1_000L
+            VanillaLaunchDiagnostics.watchdogTick()
+        }
+        VanillaLaunchDiagnostics.dismiss()
+        assertFalse(latch.await(100, TimeUnit.MILLISECONDS))
+
+        clock += 1_000L
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        VanillaLaunchDiagnostics.gameWindowMapped(2)
+        VanillaLaunchDiagnostics.frameUpdate()
+        repeat(29) { index ->
+            clock += if (index == 28) 2_000L else 2_100L
+            VanillaLaunchDiagnostics.watchdogTick()
+        }
+        VanillaLaunchDiagnostics.markExitRequested()
+        assertFalse(latch.await(100, TimeUnit.MILLISECONDS))
+        assertTrue(synchronized(reports) { reports.isEmpty() })
+    }
+
+    @Test
+    fun perfStartsAtActualFrameAfterHudSyntheticFirstFrame() {
+        val reports = mutableListOf<Map<String, Any>>()
+        val latch = CountDownLatch(1)
+        VanillaLaunchDiagnostics.reporter = perfReporter(latch, reports)
+        var clock = 100L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        VanillaLaunchDiagnostics.gameWindowMapped(1)
+        clock = 55_100L
+        VanillaLaunchDiagnostics.noteValidHudSample()
+        clock = 60_100L
+        VanillaLaunchDiagnostics.watchdogTick()
+        assertFalse(VanillaLaunchDiagnostics.isPending())
+        VanillaLaunchDiagnostics.frameUpdate()
+        repeat(30) {
+            clock += 2_000L
+            VanillaLaunchDiagnostics.watchdogTick()
+        }
+        VanillaLaunchDiagnostics.dismiss()
+        assertTrue(latch.await(5, TimeUnit.SECONDS))
+        val data = synchronized(reports) { reports.single() }
+        assertEquals(60_000L, data["active_duration_ms"])
+        assertEquals(30, data["sample_count"])
     }
 }

@@ -14,6 +14,7 @@ internal object VanillaLaunchDiagnostics {
         fun breadcrumb(phase: String)
         fun captureFailure(error: Throwable?, event: String, data: Map<String, Any>)
         fun captureGraphics(event: String, signature: String, data: Map<String, Any>) = Unit
+        fun capturePerf(data: Map<String, Any>) = Unit
     }
 
     @Volatile
@@ -64,6 +65,25 @@ internal object VanillaLaunchDiagnostics {
     internal var clockMillis: () -> Long = { System.nanoTime() / 1_000_000L }
     private val graphicsWatchdog = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "vanilla-graphics-watchdog").apply { isDaemon = true } }
     private var watchdogTask: ScheduledFuture<*>? = null
+    private const val PERF_HUD_FRESH_MS = 250L
+    private var perfStartedAt: Long? = null
+    private var perfLastAt = 0L
+    private var perfLastFrameCount = 0L
+    private var perfTotalFrames = 0L
+    private var perfActiveDuration = 0L
+    private var perfSampleCount = 0
+    private val perfHistogram = sortedMapOf<Int, Int>()
+    private var perfMin = Int.MAX_VALUE
+    private var perfRenderer = false
+    private var perfWindow = false
+    private var perfHudAcquired = false
+    private var perfHudActiveMs = 0L
+    private var perfHudMissingMs = 0L
+    private var perfHudPendingActiveMs = 0L
+    private var perfHudPendingMissingMs = 0L
+    private var perfHudCursor = 0L
+    private var perfHudValidUntil = 0L
+    private var perfFinishedGeneration = -1L
 
     internal interface GuestCapture {
         fun line(line: String)
@@ -97,6 +117,24 @@ internal object VanillaLaunchDiagnostics {
         suspended = false
         lowFpsHadFrames = false
         fpsSamples.clear()
+        perfStartedAt = null
+        perfLastAt = 0L
+        perfLastFrameCount = 0L
+        perfTotalFrames = 0L
+        perfActiveDuration = 0L
+        perfSampleCount = 0
+        perfHistogram.clear()
+        perfMin = Int.MAX_VALUE
+        perfRenderer = false
+        perfWindow = false
+        perfHudAcquired = false
+        perfHudActiveMs = 0L
+        perfHudMissingMs = 0L
+        perfHudPendingActiveMs = 0L
+        perfHudPendingMissingMs = 0L
+        perfHudCursor = 0L
+        perfHudValidUntil = 0L
+        perfFinishedGeneration = -1L
         graphicsDedup.clear()
         graphicsLog.clear()
         guestPid = null
@@ -162,6 +200,7 @@ internal object VanillaLaunchDiagnostics {
 
                 override fun terminated(status: Int) = synchronized(lock) {
                     if (!active || session != generation || captureId != guestCaptureId) return@synchronized
+                    finishPerfLocked()
                     emitPendingDegradationLocked()
                     if (launchPendingLocked()) {
                         val event = if (status == -1) "launch_failed" else "launch_returned_to_launcher"
@@ -184,6 +223,7 @@ internal object VanillaLaunchDiagnostics {
     internal fun isPending(): Boolean = synchronized(lock) { launchPendingLocked() }
 
     internal fun dismiss() = synchronized(lock) {
+        finishPerfLocked()
         active = false
         stopGraphicsReaderLocked()
         watchdogTask?.cancel(false)
@@ -196,12 +236,18 @@ internal object VanillaLaunchDiagnostics {
     }
 
     internal fun gameWindowMapped(windowId: Int) = synchronized(lock) {
-        if (active && mappedWindowIds.add(windowId) && !firstFrameSeen && gameWindowMappedAt == 0L) gameWindowMappedAt = now()
+        val wasUnmapped = mappedWindowIds.isEmpty()
+        if (active && mappedWindowIds.add(windowId)) {
+            if (!firstFrameSeen && gameWindowMappedAt == 0L) gameWindowMappedAt = now()
+            if (wasUnmapped) resetPerfIntervalLocked()
+        }
     }
 
     internal fun gameWindowUnmapped(windowId: Int) = synchronized(lock) {
-        mappedWindowIds.remove(windowId)
-        if (mappedWindowIds.isEmpty()) gameWindowMappedAt = 0L
+        if (mappedWindowIds.remove(windowId) && mappedWindowIds.isEmpty()) {
+            gameWindowMappedAt = 0L
+            resetPerfIntervalLocked()
+        }
     }
 
     internal fun frameUpdate() = synchronized(lock) {
@@ -221,13 +267,20 @@ internal object VanillaLaunchDiagnostics {
             // Discard any window samples from this watchdog interval when changing sources.
             sampledFrameCount = frameCount
             framesSource = "renderer"
+            resetPerfIntervalLocked()
         }
         recordFrameLocked(at, countForFps = true)
     }
 
     internal fun noteValidHudSample() = synchronized(lock) {
         if (!active || exiting || !foreground || suspended || mappedWindowIds.isEmpty()) return@synchronized
-        lastValidHudSampleAt = now()
+        val at = now()
+        lastValidHudSampleAt = at
+        if (perfStartedAt != null && perfFinishedGeneration != generation) {
+            advancePerfHudLocked(at)
+            perfHudAcquired = true
+            perfHudValidUntil = at + PERF_HUD_FRESH_MS
+        }
     }
 
     private fun hudAliveLocked(at: Long): Boolean = lastValidHudSampleAt?.let { at - it in 0L..10_000L } == true
@@ -240,13 +293,17 @@ internal object VanillaLaunchDiagnostics {
         }
         lastFrameAt = at
         if (countForFps) frameCount++
+        if (BuildConfig.VANILLA_CLIENT && countForFps && perfStartedAt == null &&
+            perfFinishedGeneration != generation && mappedWindowIds.isNotEmpty()
+        ) startPerfLocked(at)
     }
 
     internal fun setForeground(value: Boolean) = synchronized(lock) {
-        if (foreground != value) resetWatchdogBaselineLocked()
+        if (foreground != value) { resetWatchdogBaselineLocked(); resetPerfIntervalLocked() }
         foreground = value
     }
     internal fun markExitRequested() = synchronized(lock) {
+        finishPerfLocked()
         emitPendingDegradationLocked()
         exiting = true
         stopGraphicsReaderLocked()
@@ -255,7 +312,7 @@ internal object VanillaLaunchDiagnostics {
 
     @JvmStatic
     fun setSuspended(value: Boolean) = synchronized(lock) {
-        if (suspended != value) resetWatchdogBaselineLocked()
+        if (suspended != value) { resetWatchdogBaselineLocked(); resetPerfIntervalLocked() }
         suspended = value
     }
 
@@ -270,7 +327,97 @@ internal object VanillaLaunchDiagnostics {
 
     internal fun watchdogTick() = synchronized(lock) { watchdogTickLocked(now()) }
 
+    private fun startPerfLocked(at: Long) {
+        perfStartedAt = at
+        perfLastAt = at
+        perfLastFrameCount = frameCount
+        perfHudCursor = at
+        perfHudValidUntil = lastValidHudSampleAt?.plus(PERF_HUD_FRESH_MS) ?: at
+        perfHudAcquired = perfHudValidUntil > at
+    }
+
+    private fun perfTickLocked(at: Long) {
+        if (perfStartedAt == null || perfFinishedGeneration == generation || !active || exiting ||
+            !foreground || suspended || mappedWindowIds.isEmpty()
+        ) return
+        val elapsed = at - perfLastAt
+        if (elapsed <= 0L) return
+        advancePerfHudLocked(at)
+        val delta = frameCount - perfLastFrameCount
+        perfTotalFrames += delta
+        val fps = (delta * 1_000.0 / elapsed).toInt().coerceAtLeast(0)
+        perfSampleCount++
+        perfMin = minOf(perfMin, fps)
+        perfHistogram[fps] = (perfHistogram[fps] ?: 0) + 1
+        perfActiveDuration += elapsed
+        perfHudActiveMs += perfHudPendingActiveMs
+        perfHudMissingMs += perfHudPendingMissingMs
+        perfHudPendingActiveMs = 0L
+        perfHudPendingMissingMs = 0L
+        when (framesSource) {
+            "renderer" -> perfRenderer = true
+            "window" -> perfWindow = true
+            "mixed" -> { perfRenderer = true; perfWindow = true }
+        }
+        perfLastAt = at
+        perfLastFrameCount = frameCount
+    }
+
+    private fun finishPerfLocked() {
+        if (perfFinishedGeneration == generation) return
+        perfFinishedGeneration = generation
+        if (perfActiveDuration < 60_000L || perfSampleCount < 30) return
+        val reporterSnapshot = reporter ?: return
+        val count = perfSampleCount
+        val target = kotlin.math.ceil(count * 0.1).toInt().coerceAtLeast(1)
+        var accumulated = 0
+        var p10 = 0
+        for ((fps, frequency) in perfHistogram) {
+            accumulated += frequency
+            if (accumulated >= target) { p10 = fps; break }
+        }
+        val contextKeys = setOf("model", "container_driver", "container_resolution", "display_renderer", "screen_size", "render_scale_percent")
+        val data = LinkedHashMap<String, Any>()
+        for (key in contextKeys) extras[key]?.let { data[key] = it }
+        extras["renderer"]?.let { data["gpu_renderer"] = it }
+        data["active_duration_ms"] = perfActiveDuration
+        data["sample_count"] = count
+        data["fps_avg"] = perfTotalFrames * 1_000.0 / perfActiveDuration
+        data["fps_p10"] = p10
+        data["fps_min"] = if (perfMin == Int.MAX_VALUE) 0 else perfMin
+        data["frames_source"] = when {
+            perfRenderer && perfWindow -> "mixed"
+            perfRenderer -> "renderer"
+            else -> "window"
+        }
+        data["hud_acquired"] = perfHudAcquired
+        data["hud_active_ms"] = perfHudActiveMs
+        data["hud_missing_ms"] = perfHudMissingMs
+        data["release"] = "${BuildConfig.APPLICATION_ID}@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
+        data["build"] = BuildConfig.VERSION_CODE
+        io.execute { reporterSnapshot.capturePerf(data) }
+    }
+
+    private fun resetPerfIntervalLocked() {
+        if (perfStartedAt == null) return
+        val at = now()
+        perfHudPendingActiveMs = 0L
+        perfHudPendingMissingMs = 0L
+        perfHudCursor = at
+        perfLastAt = at
+        perfLastFrameCount = frameCount
+    }
+
+    private fun advancePerfHudLocked(at: Long) {
+        if (at <= perfHudCursor) return
+        val activeUntil = perfHudValidUntil.coerceIn(perfHudCursor, at)
+        perfHudPendingActiveMs += activeUntil - perfHudCursor
+        perfHudPendingMissingMs += at - activeUntil
+        perfHudCursor = at
+    }
+
     private fun watchdogTickLocked(at: Long) {
+        perfTickLocked(at)
         if (!active || !foreground || suspended || exiting) return
         val elapsed = if (lastWatchdogAt == 0L) 2_000L else (at - lastWatchdogAt).coerceAtLeast(0L)
         if (elapsed == 0L) return
@@ -430,6 +577,7 @@ internal object VanillaLaunchDiagnostics {
     }
 
     internal fun returned(exitStatus: Int? = null) = synchronized(lock) {
+        finishPerfLocked()
         if (!launchPendingLocked()) return@synchronized
         launchFailureReported = true
         capture(null, "launch_returned_to_launcher", exitStatus)

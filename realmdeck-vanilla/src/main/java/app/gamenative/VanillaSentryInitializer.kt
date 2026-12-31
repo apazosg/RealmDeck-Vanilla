@@ -2,10 +2,12 @@ package app.gamenative
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import io.sentry.Breadcrumb
 import io.sentry.Attachment
+import io.sentry.IScope
 import io.sentry.ScopeCallback
 import io.sentry.Sentry
 import io.sentry.SentryLevel
@@ -48,7 +50,14 @@ class VanillaSentryInitializer : ContentProvider() {
             }
         }
         if (Sentry.isEnabled()) {
-            VanillaLaunchDiagnostics.reporter = LaunchReporter
+            val perfPrefs = app.getSharedPreferences(VANILLA_PERF, Context.MODE_PRIVATE)
+            VanillaLaunchDiagnostics.reporter = LaunchReporter(
+                VanillaPerfQuota(
+                    nowMs = System::currentTimeMillis,
+                    readLastMs = { perfPrefs.getLong("last_report_ms", -1L) },
+                    writeLastMs = { perfPrefs.edit().putLong("last_report_ms", it).commit() },
+                ),
+            )
             VanillaTouchDiagnostics.reporter = { type, data ->
                 val name = "vanilla_touch_${type.id}"
                 Sentry.captureEvent(SentryEvent().apply {
@@ -72,7 +81,13 @@ class VanillaSentryInitializer : ContentProvider() {
 
     override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?): Int = 0
 
-    private object LaunchReporter : VanillaLaunchDiagnostics.Reporter {
+    private class LaunchReporter(private val perfQuota: VanillaPerfQuota) : VanillaLaunchDiagnostics.Reporter {
+        override fun capturePerf(data: Map<String, Any>) {
+            if (BuildConfig.VANILLA_CLIENT && Sentry.isEnabled() && perfQuota.tryAcquire()) {
+                Sentry.getGlobalScope().captureVanillaPerf(data)
+            }
+        }
+
         override fun breadcrumb(phase: String) {
             Sentry.addBreadcrumb(Breadcrumb().apply {
                 category = LAUNCH_CATEGORY
@@ -112,10 +127,68 @@ class VanillaSentryInitializer : ContentProvider() {
     }
 }
 
+private const val VANILLA_PERF = "vanilla_perf"
+private const val PERF_HOUR_MS = 60 * 60 * 1000L
+internal fun IScope.captureVanillaPerf(data: Map<String, Any>) {
+    val event = SentryEvent().apply {
+        message = Message().apply { setMessage(VANILLA_PERF) }
+        level = SentryLevel.INFO
+        fingerprints = listOf(VANILLA_PERF)
+        contexts[VANILLA_PERF] = data
+    }
+    // Do not include the current scope's session: its envelope item carries a device ID.
+    client.captureEvent(event, null, null)
+}
+
+private val perfFields = setOf(
+    "fps_avg", "fps_p10", "fps_min", "sample_count", "active_duration_ms", "frames_source",
+    "container_driver", "gpu_renderer", "display_renderer", "container_resolution", "screen_size",
+    "render_scale_percent", "model", "release", "build", "hud_acquired", "hud_active_ms", "hud_missing_ms",
+)
+
+internal class VanillaPerfQuota(
+    private val nowMs: () -> Long,
+    private val readLastMs: () -> Long,
+    private val writeLastMs: (Long) -> Boolean,
+) {
+    @Synchronized
+    fun tryAcquire(): Boolean {
+        val now = nowMs()
+        val last = readLastMs()
+        if (last >= 0 && now - last < PERF_HOUR_MS) return false
+        return writeLastMs(now)
+    }
+}
+
 internal fun vanillaBeforeSend(loadInstallationId: () -> String): SentryOptions.BeforeSendCallback {
     val installationId by lazy(LazyThreadSafetyMode.SYNCHRONIZED, loadInstallationId)
     return SentryOptions.BeforeSendCallback { event, hint ->
         event.user = null
+        if (event.message?.message == VANILLA_PERF) {
+            // Scope and SDK processors may have added data that is not part of this summary.
+            val perf = event.contexts[VANILLA_PERF] as? Map<*, *>
+            event.contexts.clear()
+            event.contexts[VANILLA_PERF] = perfFields.mapNotNull { key ->
+                perf?.get(key)?.let { key to it }
+            }.toMap()
+            event.tags = emptyMap()
+            event.breadcrumbs = emptyList()
+            event.extras = emptyMap()
+            event.request = null
+            event.serverName = null
+            event.transaction = null
+            event.threads = null
+            event.exceptions = null
+            event.setModules(null)
+            event.debugMeta = null
+            hint.clearAttachments()
+            hint.screenshot = null
+            hint.viewHierarchy = null
+            hint.threadDump = null
+            hint.tombstone = null
+            hint.setEnvelopeItems(emptyList())
+            return@BeforeSendCallback event
+        }
         event.setTag("installation_id", installationId)
         val isDownloadFailure = event.getTag("download.failure") == "download_failed"
         if (event.contexts.containsKey("vanilla_touch")) hint.clearAttachments()
