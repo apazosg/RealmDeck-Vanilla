@@ -159,4 +159,19 @@ h.click(center()); labels(182.5,true,true)
 drag(choices(water),fireSlot:GetCenter()); assert(fireSlot.texture==icons..water and cast==9)
 h.click(center()); assert(table.getn(h.buttons())==4 and has(water))
 assert(RealmDeckTouchLayout.aux[1]==1230 and RealmDeckTouchLayout.aux[2]==465 and RealmDeckTouchLayout.aux[3]==1.25)
-print('SHAMAN '..locale..': emblem, groups, tap, drag, exact resolution, ranks, persistence, editor, bags and lower edge: OK')
+
+-- A choice already selected must use the current book when it is assigned.
+h.click(center()); h.click(choices(water))
+table.insert(spells,{'Healing Stream Totem','Rank 2',water})
+h.signal('SPELLS_CHANGED'); h.click(fireSlot); h.click(center())
+cast=nil; h.click(fireSlot); assert(cast==10, 'pending tap must resolve to the new rank')
+
+h.click(center())
+local dragged=choices(other)
+h.cursor(dragged:GetCenter()); h.run(dragged,'OnDragStart')
+spells[7]={'Unrelated spell','','OtherIcon'}
+h.signal('SPELLS_CHANGED')
+h.cursor(fireSlot:GetCenter()); h.run(dragged,'OnDragStop'); h.tick(); h.click(center())
+assert(fireSlot.texture==icons..water and not has(other), 'forgotten drag must not overwrite an assignment')
+cast=nil; h.click(fireSlot); assert(cast==10)
+print('SHAMAN '..locale..': emblem, groups, tap, drag, exact resolution, ranks, persistence, editor, bags, lower edge and pending spellbook changes: OK')

@@ -17,8 +17,8 @@ local count, open, dirty, choiceCount = 0, false, true, 0
 local hit, pitch = 84, 88
 local petActions = {}
 local totemChoices, totemResolved = { {}, {}, {}, {}, {} }, {}
-local totemsNeedScan = false
-local pickedTotem, dragGhost
+local totemsByLeaf = {}
+local pickedLeaf, dragGhost
 local choiceHeaders = {}
 local totemGroupCounts = { 0, 0, 0, 0, 0 }
 local bagsOpen
@@ -114,7 +114,7 @@ local totemSlotsByTexture = {
 
 local function scanTotems()
 	totemChoices = { {}, {}, {}, {}, {} }
-	local rankedByLeaf = {}
+	totemsByLeaf = {}
 	local tab
 	for tab = 1, GetNumSpellTabs() or 0 do
 		local _, _, offset, total = GetSpellTabInfo(tab)
@@ -130,13 +130,13 @@ local function scanTotems()
 					local group = totemSlotsByTexture[leaf] or (hasTotem and 5)
 					if group then
 						local list = totemChoices[group]
-						local entry = rankedByLeaf[leaf]
+						local entry = totemsByLeaf[leaf]
 						local value = rankNumber(rank)
 						if entry then
 							if value > entry.rank then entry.rank, entry.index, entry.name = value, index, name end
 						else
 							entry = { leaf = leaf, icon = icon, name = name, index = index, rank = value, group = group }
-							rankedByLeaf[leaf] = entry
+							totemsByLeaf[leaf] = entry
 							list[table.getn(list) + 1] = entry
 						end
 					end
@@ -150,7 +150,7 @@ local function scanTotems()
 		local texture = saved and saved[slot]
 		local leaf = iconLeaf(texture)
 		totemResolved[slot] = nil
-		if leaf then totemResolved[slot] = rankedByLeaf[leaf] end
+		if leaf then totemResolved[slot] = totemsByLeaf[leaf] end
 	end
 end
 
@@ -169,19 +169,24 @@ local function saveTotem(slot, entry)
 	dirty = true
 end
 
+local function assignPickedTotem(slot)
+	local entry = pickedLeaf and totemsByLeaf[pickedLeaf]
+	pickedLeaf, dirty = nil, true
+	if entry then saveTotem(slot, entry) end
+end
+
 local function castTotem(slot)
 	local entry = totemResolved[slot]
 	if entry and CastSpell then CastSpell(entry.index, BOOKTYPE_SPELL) end
 end
 
 local function closeTotems()
-	open, pickedTotem, dirty = false, nil, true
+	open, pickedLeaf, dirty = false, nil, true
 	if dragGhost then dragGhost:Hide() end
 	for _, header in pairs(choiceHeaders) do header:Hide() end
 end
 
 local function updateTotems()
-	if totemsNeedScan then scanTotems(); totemsNeedScan = false end
 	count = 6
 	local i
 	for i = 1, 6 do
@@ -189,7 +194,7 @@ local function updateTotems()
 		local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.totems
 		local button = row[i] or makeButton(row, i, function(_, index)
 			if RealmDeckTouchEditing then return end
-			if open and pickedTotem then saveTotem(index, pickedTotem); pickedTotem = nil
+			if open and pickedLeaf then assignPickedTotem(index)
 			elseif (RealmDeckTouchLayout and RealmDeckTouchLayout.totems and RealmDeckTouchLayout.totems[index]) then if open then saveTotem(index, nil) else castTotem(index) end end
 		end, 64)
 		local texture = saved and saved[i] or (entry and entry.icon)
@@ -215,17 +220,17 @@ local function updateTotems()
 		local item = list[i]
 		local button = choices[i] or makeButton(choices, i, function(self, index)
 			local picked = choices[index].totemEntry
-			if picked then pickedTotem = picked; open = true; dirty = true end
+			if picked then pickedLeaf = picked.leaf; open = true; dirty = true end
 		end, 46)
 		button.hitSize, button.iconSize = 42, 36
 		button.totemEntry = item
-		appearance(button, item.icon, pickedTotem and pickedTotem.leaf == item.leaf, true)
+		appearance(button, item.icon, pickedLeaf == item.leaf, true)
 		button:RegisterForDrag("LeftButton")
 		button:SetScript("OnDragStart", function()
 			local source = this
 			local picked = source and source.totemEntry
 			if not picked or not open or RealmDeckTouchEditing or bagsOpen() then return end
-			pickedTotem = picked
+			pickedLeaf = picked.leaf
 			open = true
 			if not dragGhost then dragGhost = CreateFrame("Frame", nil, UIParent); dragGhost:SetFrameStrata("DIALOG"); dragGhost:EnableMouse(false); dragGhost.visual = CreateFrame("Frame", nil, dragGhost); dragGhost.visual:SetAllPoints(dragGhost); RealmDeckDecorate(dragGhost.visual) end
 			dragGhost:SetWidth(64); dragGhost:SetHeight(64); dragGhost.visual.icon:SetTexture(picked.icon); dragGhost:Show()
@@ -233,16 +238,16 @@ local function updateTotems()
 		button:SetScript("OnDragStop", function()
 			if not dragGhost or not dragGhost:IsShown() then return end
 			dragGhost:Hide()
-			if not open or RealmDeckTouchEditing or bagsOpen() then pickedTotem = nil; return end
+			if not open or RealmDeckTouchEditing or bagsOpen() then pickedLeaf, dirty = nil, true; return end
 			local x, y = GetCursorPosition(); local scale = UIParent:GetEffectiveScale()
 			x, y = x / scale, y / scale
-			local slot, landed
+			local slot
 			for slot = 1, 6 do
 				local target = row[slot]
 				local bx, by = target:GetCenter()
-				if target:IsShown() and bx and math.abs(x - bx) <= target:GetWidth() / 2 and math.abs(y - by) <= target:GetHeight() / 2 then saveTotem(slot, pickedTotem); pickedTotem = nil; landed = true; break end
+				if target:IsShown() and bx and math.abs(x - bx) <= target:GetWidth() / 2 and math.abs(y - by) <= target:GetHeight() / 2 then assignPickedTotem(slot); return end
 			end
-			if not landed then pickedTotem = nil end
+			pickedLeaf, dirty = nil, true
 		end)
 	end
 	for i = choiceCount + 1, table.getn(choices) do choices[i]:Hide() end
@@ -414,7 +419,7 @@ controller:SetScript("OnEvent", function(self, eventName, eventArg1)
 	eventName = eventName or event; eventArg1 = eventArg1 or arg1
 	if (eventName == "UNIT_PET" or eventName == "UNIT_PORTRAIT_UPDATE" or eventName == "UNIT_FLAGS") and eventArg1 ~= "player" and eventArg1 ~= "pet" then return end
 	if eventName == "PLAYER_ENTERING_WORLD" or eventName == "UNIT_PET" or eventName == "UNIT_PORTRAIT_UPDATE" then updatePortrait() end
-	if eventName == "PLAYER_ENTERING_WORLD" or eventName == "SPELLS_CHANGED" then totemsNeedScan = true end
+	if shaman and (eventName == "PLAYER_ENTERING_WORLD" or eventName == "SPELLS_CHANGED") then scanTotems() end
 	if eventName == "UNIT_PET" then open = false end
 	dirty = true; layoutDirty = true
 end)
