@@ -5172,6 +5172,11 @@ private suspend fun extractGraphicsDriverFiles(
                     container.putExtra("lastInstalledMainWrapper", mainWrapperSelection)
                     container.saveData()
                 } catch (e: Exception) {
+                    // First boot can force a reinstall even if the same wrapper was already marked installed.
+                    if (lastInstalledMainWrapper == mainWrapperSelection) {
+                        container.putExtra("lastInstalledMainWrapper", null)
+                        container.saveData()
+                    }
                     throw IllegalStateException(
                         app.gamenative.utils.LocaleHelper.localize("Failed to install graphics driver '$wrapperComponentId'. An internet connection is required the first time this driver is used.", "No se pudo instalar el controlador gráfico '$wrapperComponentId'. Se necesita conexión a Internet la primera vez que se utiliza este controlador."),
                         e,
