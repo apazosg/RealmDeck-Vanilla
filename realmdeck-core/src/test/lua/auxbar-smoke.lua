@@ -3,12 +3,13 @@ local class=assert(arg[1], 'Specify DRUID, HUNTER or WARLOCK')
 assert(class=='DRUID' or class=='HUNTER' or class=='WARLOCK')
 function UnitClass() return class,class end
 local cast,forms,hasPet,portrait,missing=nil,2,true,'first',nil
+local activeForm=1
 local attacking,autocast,cooling=1,1,true
 local activeCount=10
 function GetNumShapeshiftForms() return forms end
 function GetShapeshiftFormInfo(i)
-  if i==1 then return 'form1','Bear',1,1 end
-  return 'form2','Cat',0,nil
+  if i==1 then return 'form1','Bear',activeForm==1 and 1 or 0,1 end
+  return 'form2','Cat',activeForm==2 and 1 or 0,nil
 end
 function CastShapeshiftForm(i) cast=i end
 function GetShapeshiftFormCooldown() return 99,5,1 end
@@ -36,7 +37,7 @@ local function petPortrait()
 end
 local function checkPetRing(n, hole)
   local p=assert(petPortrait()); local cx,cy=p:GetCenter()
-  local radius=n==1 and 36+50/2+6 or math.max(36+50/2+6,(50+5)/(2*math.sin(math.pi/n)))
+  local radius=(n==1 and 67 or math.max(67,56/(2*math.sin(math.pi/n))))*h.scale
   local points={}
   assert(table.getn(h.buttons())==n+1, 'only populated pet actions should be visible')
   local native=0
@@ -52,11 +53,11 @@ local function checkPetRing(n, hole)
       local j=i+1; if j>n then j=1 end
       local dx,dy=points[i][1]-points[j][1],points[i][2]-points[j][2]
       local gap=math.sqrt(dx*dx+dy*dy)
-      assert(gap>=55-0.02 and gap<=2*radius*math.sin(math.pi/n)+0.02, 'pet neighbor gap must be bounded, including wrap')
+      assert(gap>=56*h.scale-0.02 and gap<=2*radius*math.sin(math.pi/n)+0.02, 'pet neighbor gap must be bounded, including wrap')
       if chord then assert(h.near(gap,chord), 'pet ring spacing must be uniform') else chord=gap end
     end
   end
-  assert(radius<116, 'compact pet ring must be smaller than the legacy radius')
+  assert(radius<116*h.scale, 'compact pet ring must be smaller than the legacy radius')
 end
 local function editAndBags(button)
   local prev,count=cast,table.getn(h.buttons())
@@ -87,30 +88,52 @@ end
 h.load(); h.signal('PLAYER_ENTERING_WORLD')
 if class=='DRUID' then
   local buttons=h.buttons()
-  assert(table.getn(buttons)==2 and h.gold(buttons[1]))
-  assert(buttons[1].y==buttons[2].y and buttons[1].x<buttons[2].x, 'forms must remain a row')
-  assert(buttons[2].visual.icon.slices[1].r==0.45 and buttons[1].visual._realmDeckCooldownActive)
-  assert(buttons[1].w==84 and buttons[1].visual.w==64)
-  h.editor(buttons[2].x-buttons[1].x+84,84)
-  editAndBags(buttons[1])
-  h.click(buttons[1]); assert(cast==1, 'active form must cancel through CastShapeshiftForm')
+  assert(table.getn(buttons)==3)
+  local center,formsByTexture=nil,{}
+  for _, b in ipairs(buttons) do
+    if b.mouse==false and not b:GetScript('OnClick') then center=b
+    elseif b.texture=='form1' or b.texture=='form2' then formsByTexture[b.texture]=b end
+  end
+  center=assert(center, 'forms require a decorative, non-interactive center Button')
+  local first,second=assert(formsByTexture.form1),assert(formsByTexture.form2)
+  h.defaults(center)
+  local cx,cy=center:GetCenter()
+  local radius=67*h.scale
+  for _, b in ipairs({first,second}) do
+    local x,y=b:GetCenter()
+    assert(h.near(math.sqrt((x-cx)^2+(y-cy)^2),radius), 'forms must use the compact radial wheel')
+    assert(h.near(b.w,66*h.scale) and h.near(b.visual.w,50*h.scale))
+  end
+  local x1,y1=first:GetCenter(); local x2,y2=second:GetCenter()
+  assert(h.near(math.sqrt((x1-x2)^2+(y1-y2)^2),2*radius), 'form slots must be evenly opposed')
+  assert(h.near(center.w,72*h.scale) and h.near(center.visual.w,72*h.scale))
+  assert(center.texture=='form1' and first.texture=='form1' and second.texture=='form2')
+  assert(h.gold(first) and second.visual.icon.slices[1].r==0.45 and first.visual._realmDeckCooldownActive)
+  h.editor(200,200)
+  editAndBags(first)
+  h.click(first); assert(cast==1, 'active form must cancel through CastShapeshiftForm')
+  activeForm=2; h.signal('UPDATE_SHAPESHIFT_FORMS')
+  assert(center.texture=='form2' and h.gold(second) and not h.gold(first))
+  activeForm=0; h.signal('UPDATE_SHAPESHIFT_FORMS')
+  assert(center.texture=='Interface\\Icons\\Ability_Druid_Rake')
   checkBoundsAvailability(function(available) forms=available and 2 or 0 end, 'UPDATE_SHAPESHIFT_FORMS', nil,
-    function() return table.getn(h.buttons())==2 end)
+    function() return table.getn(h.buttons())==3 end)
 else
-  local p=assert(petPortrait()); assert(p.portrait=='first' and h.near(p:GetWidth(),72) and h.near(p:GetHeight(),72))
+  local p=assert(petPortrait()); assert(p.portrait=='first' and h.near(p:GetWidth(),72*h.scale) and h.near(p:GetHeight(),72*h.scale))
+  h.defaults(p)
   assert(h.gold(assert(action('attack-icon'))) and h.gold(assert(action('action7'))))
   assert(action('action4').visual._realmDeckCooldownActive)
-  local cx,cy=p:GetCenter()
   for i=1,10 do
     local b=assert(action(i==1 and 'attack-icon' or 'action'..i))
-    assert(b.w==66 and b.visual.w==50)
+    assert(h.near(b.w,66*h.scale) and h.near(b.visual.w,50*h.scale))
     h.click(b); assert(cast==i)
   end
   for n=1,10 do activeCount=n; h.signal('PET_BAR_UPDATE'); checkPetRing(n) end
   local aux=RealmDeckTouchComponents.aux
   aux.place(700,332,1.1); h.tick()
   local ax,ay,aw,ah=aux.bounds()
-  assert(ax==700 and ay==332 and h.near(aw,268.4) and h.near(ah,268.4), 'saved AUX scale must match compact pet bounds')
+  local petRadius=math.max(67,56/(2*math.sin(math.pi/10)))
+  assert(ax==700 and ay==332 and h.near(aw,2*(petRadius+33)*1.1) and h.near(ah,2*(petRadius+33)*1.1), 'saved AUX scale must match compact pet bounds')
   for _, b in ipairs(h.buttons()) do
     local x,y=b:GetCenter()
     assert(x-b.w/2>=0 and x+b.w/2<=1440 and y-b.h/2>=0 and y+b.h/2<=664, 'scaled saved pet action must not clip')
@@ -123,7 +146,7 @@ else
   missing=nil; activeCount=10; h.signal('PET_BAR_UPDATE')
   local afterX,afterY=action('action5'):GetCenter()
   assert(not (h.near(beforeX,afterX) and h.near(beforeY,afterY)), 'an interior hole must compact later visible actions')
-  h.editor(244,244)
+  h.editor(2*(petRadius+33),2*(petRadius+33))
   editAndBags(action('action3'))
   portrait='new'; h.signal('UNIT_PORTRAIT_UPDATE','pet'); assert(petPortrait().portrait=='new')
   attacking=0; h.signal('UNIT_FLAGS','pet'); assert(not h.gold(action('attack-icon')))

@@ -878,7 +878,7 @@ local function restoreComponent(kind)
 		RealmDeckTouchLayout[kind] = nil
 		ext.restore()
 		local x, y = ext.bounds()
-		if x then componentState[kind] = { x, y, 1 } else componentState[kind] = nil end
+		if x then componentState[kind] = { x, y, ext.defaultScale or 1 } else componentState[kind] = nil end
 		if selectedKind == kind then selectForEdit(kind) end
 		return
 	end
@@ -1042,7 +1042,7 @@ enterEditing = function()
 			local x, y = external.bounds()
 			if x then
 				local saved = RealmDeckTouchLayout[externalKind]
-				componentState[externalKind] = { x, y, saved and saved[3] or 1 }
+				componentState[externalKind] = { x, y, saved and saved[3] or external.defaultScale or 1 }
 			else componentState[externalKind] = nil end
 		end
 	end
@@ -1192,7 +1192,7 @@ updates:SetScript("OnEvent", function(self, eventName, eventArg1)
 					applyComponent(externalKind, savedComponent[1], savedComponent[2], savedComponent[3])
 				else
 					local x, y = external.bounds()
-					if x then componentState[externalKind] = { x, y, 1 } end
+					if x then componentState[externalKind] = { x, y, external.defaultScale or 1 } end
 				end
 			end
 		end
@@ -1234,9 +1234,11 @@ updates:SetScript("OnUpdate", function(self, elapsed)
 		local state = componentState[dragKind]
 		if not state then
 			local ext = externalComponent(dragKind)
-			local bx, by = ext and ext.bounds()
+			if not ext then return end
+			local bx, by = ext.bounds()
 			if not bx then return end
-			state = { bx, by, 1 }
+			local saved = RealmDeckTouchLayout[dragKind]
+			state = { bx, by, saved and saved[3] or ext.defaultScale or 1 }
 			componentState[dragKind] = state
 		end
 		local newX = state[1] + x - dragStartControlX

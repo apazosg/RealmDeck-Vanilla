@@ -14,7 +14,9 @@ controller:SetFrameStrata("MEDIUM")
 controller:EnableMouse(false)
 local row, choices = {}, {}
 local count, open, dirty, choiceCount = 0, false, true, 0
-local hit, pitch = 84, 88
+local iconSize, hit, centerSize, gap = 50, 66, 72, 6
+-- Phone layout in 1440 x 664 design units, two editor scale steps below 100%.
+local DEFAULT_AUX_X, DEFAULT_AUX_Y, DEFAULT_AUX_SCALE = 1111.67, 162.50, 0.826446
 local petActions = {}
 local totemChoices, totemResolved = { {}, {}, {}, {}, {} }, {}
 local totemsByLeaf = {}
@@ -27,7 +29,8 @@ local function on(value) return value and value ~= 0 end
 
 local function makeButton(group, index, click, size, label)
 	local button = CreateFrame("Button", nil, controller)
-	button:Hide(); button:EnableMouse(true); button:RegisterForClicks("LeftButtonUp")
+	button:Hide(); button:EnableMouse(click ~= nil)
+	button.iconSize = size
 	local visual = CreateFrame("Frame", nil, button)
 	visual:EnableMouse(false); visual:SetPoint("CENTER", button, "CENTER", 0, 0)
 	visual:SetWidth(size); visual:SetHeight(size); RealmDeckDecorate(visual); button.visual = visual
@@ -35,7 +38,10 @@ local function makeButton(group, index, click, size, label)
 		local text = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 		text:SetPoint("BOTTOM", button, "BOTTOM", 0, 0); text:SetText(label)
 	end
-	button:SetScript("OnClick", function() if not RealmDeckTouchEditing then pcall(click, button, index) end end)
+	if click then
+		button:RegisterForClicks("LeftButtonUp")
+		button:SetScript("OnClick", function() if not RealmDeckTouchEditing then pcall(click, button, index) end end)
+	end
 	group[index] = button
 	return button
 end
@@ -49,15 +55,19 @@ end
 
 local function updateForms()
 	count = GetNumShapeshiftForms() or 0
+	local emblem = row[0] or makeButton(row, 0, nil, centerSize)
+	local activeTexture
 	local i
 	for i = 1, count do
 		local texture, name, active, castable = GetShapeshiftFormInfo(i)
+		if on(active) then activeTexture = texture end
 		local button = row[i] or makeButton(row, i, function(_, index)
 			CastShapeshiftForm(index)
-		end, 64)
+		end, iconSize)
 		appearance(button, texture, on(active), on(castable))
 		if GetShapeshiftFormCooldown then RealmDeckCooldown(button.visual, GetShapeshiftFormCooldown(i)) end
 	end
+	appearance(emblem, activeTexture or "Interface\\Icons\\Ability_Druid_Rake", activeTexture ~= nil, true)
 end
 
 local function updatePet()
@@ -76,8 +86,7 @@ local function updatePet()
 	for i = 1, count do
 		local action = petActions[i]
 		if action then
-			local button = row[i] or makeButton(row, i, function(_, index) local value = petActions[index]; if value then CastPetAction(value.slot) end end, 50)
-			button.hitSize, button.iconSize = 66, 50
+			local button = row[i] or makeButton(row, i, function(_, index) local value = petActions[index]; if value then CastPetAction(value.slot) end end, iconSize)
 			appearance(button, action.texture, action.active, true)
 			if GetPetActionCooldown then RealmDeckCooldown(button.visual, GetPetActionCooldown(action.slot)) end
 		end
@@ -218,7 +227,7 @@ local function updateTotems()
 			if RealmDeckTouchEditing then return end
 			if open and pickedLeaf then assignPickedTotem(index)
 			elseif (RealmDeckTouchLayout and RealmDeckTouchLayout.totems and RealmDeckTouchLayout.totems[index]) then if open then saveTotem(index, nil) else castTotem(index) end end
-		end, 64)
+		end, iconSize)
 		local texture = saved and saved[i] or (entry and entry.icon)
 		if not texture then texture = "Interface\\Buttons\\UI-Quickslot2" end
 		appearance(button, texture, false, entry ~= nil)
@@ -226,7 +235,7 @@ local function updateTotems()
 	end
 	local emblem = row[7] or makeButton(row, 7, function()
 		if open then closeTotems() else open, dirty = true, true end
-	end, 72)
+	end, centerSize)
 	appearance(emblem, "Interface\\AddOns\\" .. addonPath .. "\\AuxTotemEmblem", true, true)
 	local list = {}
 	totemGroupCounts = { 0, 0, 0, 0, 0 }
@@ -289,80 +298,49 @@ bagsOpen = function()
 	return false
 end
 
-local layoutCenterX, layoutCenterY, layoutSpan
+local layoutSpan
 local layoutDirty = true
 local function place(button, x, y, width, height, size)
 	local sx, sy = width / 1440, height / 664
 	button:SetWidth((button.hitSize or hit) * size * math.min(sx, sy)); button:SetHeight((button.hitSize or hit) * size * math.min(sx, sy))
 	button:ClearAllPoints(); button:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x * sx, height - y * sy)
 	if button.visual then
-		button.visual:SetWidth((button.iconSize or 64) * size * math.min(sx, sy)); button.visual:SetHeight((button.iconSize or 64) * size * math.min(sx, sy)); RealmDeckResize(button.visual)
+		button.visual:SetWidth(button.iconSize * size * math.min(sx, sy)); button.visual:SetHeight(button.iconSize * size * math.min(sx, sy)); RealmDeckResize(button.visual)
 	end
 end
 
-local function ringRadius(n, diameter)
-	local minimum = 36 + diameter / 2 + 6
+local function ringRadius(n)
+	local minimum = (centerSize + iconSize) / 2 + gap
 	if n <= 1 then return minimum end
-	return math.max(minimum, (diameter + 5) / (2 * math.sin(math.pi / n)))
+	return math.max(minimum, (iconSize + gap) / (2 * math.sin(math.pi / n)))
 end
 
-local function auxCenter(saved, scale)
-	local x, y = layoutCenterX, layoutCenterY
+local function auxPlacement()
+	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.aux
+	local scale = saved and saved[3] or DEFAULT_AUX_SCALE
+	local x, y = DEFAULT_AUX_X, DEFAULT_AUX_Y
 	if saved and saved[1] and saved[2] then x, y = saved[1], saved[2] end
-	if druid then return x, y end
 	local edge = layoutSpan * scale / 2
-	return math.max(edge, math.min(1440 - edge, x)), math.max(edge, math.min(664 - edge, y))
+	return math.max(edge, math.min(1440 - edge, x)), math.max(edge, math.min(664 - edge, y)), scale
 end
 
 local function layout(width, height)
 	if count == 0 and not RealmDeckTouchEditing then return end
 	local sx, sy = width / 1440, height / 664
-	local wheelX, wheelY = RealmDeckWheelX or 1294, RealmDeckWheelY or 507
-	local wheelScale = 1.86 * (RealmDeckWheelPercent or 100) / 100
-	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.aux
-	local scale = saved and saved[3] or 1
-	local radius, boundsRadius
-	if not druid then
-		radius = ringRadius(count, shaman and 64 or 50)
-		boundsRadius = radius + (petClass and 33 or hit / 2)
-		layoutSpan = boundsRadius * 2
-		local margin = boundsRadius * scale + 12
-		layoutCenterX = wheelX - 162 * wheelScale - margin
-		if layoutCenterX < margin then layoutCenterX = wheelX + 75 * wheelScale + margin end
-		layoutCenterY = math.max(margin, math.min(664 - margin, wheelY - 70))
-	else
-		local span = (count - 1) * pitch + hit
-		local left = math.max(12, math.min(1190, wheelX - 100) - span)
-		local top = wheelY - 162 * wheelScale
-		local y = top - hit / 2 - 8
-		local minY = 104
-		if y < minY then
-			local leftOfWheel = wheelX - 162 * wheelScale - span - 8
-			local rightOfWheel = wheelX + 75 * wheelScale + 8
-			if leftOfWheel >= 12 then left, y = math.min(left, leftOfWheel), minY
-			elseif rightOfWheel + span <= 1190 then left, y = rightOfWheel, minY
-			else
-				local maxY = 664 - hit / 2
-				y = math.min(maxY, wheelY + 73 * wheelScale + hit / 2 + 8)
-			end
-		end
-		layoutCenterX, layoutCenterY = left + span / 2, y
-		layoutSpan = span
-	end
-	local centerX, centerY = auxCenter(saved, scale)
-	local function at(x, y)
-		return centerX + x * scale, centerY + y * scale
-	end
+	local radius = ringRadius(count)
+	local boundsRadius = radius + hit / 2
+	layoutSpan = boundsRadius * 2
+	local centerX, centerY, scale = auxPlacement()
 	local i
-	if druid then
-		local span = (count - 1) * pitch
-		for i = 1, count do local x, y = at(-span / 2 + (i - 1) * pitch, 0); place(row[i], x, y, width, height, scale) end
-	elseif shaman then
-		for i = 1, 6 do
-			local angle = (i - 1) * math.pi / 3 - math.pi / 2
-			local x, y = at(math.cos(angle) * radius, math.sin(angle) * radius); place(row[i], x, y, width, height, scale)
-		end
-		row[7].iconSize = 72; local x, y = centerX, centerY; place(row[7], x, y, width, height, scale)
+	for i = 1, count do
+		local angle = (i - 1) * math.pi * 2 / count - math.pi / 2
+		place(row[i], centerX + math.cos(angle) * radius * scale, centerY + math.sin(angle) * radius * scale, width, height, scale)
+	end
+	local center = shaman and row[7] or row[0]
+	center.hitSize = centerSize
+	place(center, centerX, centerY, width, height, scale)
+	if shaman then
+		local x, y = centerX, centerY
 		if open then
 			local maxItems = 1
 			for i = 1, 5 do if totemGroupCounts[i] > maxItems then maxItems = totemGroupCounts[i] end end
@@ -404,22 +382,12 @@ local function layout(width, height)
 			local group
 			for group = 1, 5 do if choiceHeaders[group] then choiceHeaders[group]:Hide() end end
 		end
-	else
-		local portrait = row[0]
-		place(portrait, centerX, centerY, width, height, scale)
-		-- The pet portrait is a real portrait texture, independent of the decorated icon.
-		for i = 1, count do
-			if row[i] then
-				local angle = (i - 1) * math.pi * 2 / math.max(count, 1) - math.pi / 2
-				local px, py = at(math.cos(angle) * radius, math.sin(angle) * radius); place(row[i], px, py, width, height, scale)
-			end
-		end
 	end
 end
 
 if petClass then
 	local portrait = CreateFrame("Button", nil, controller)
-	portrait:Hide(); portrait:EnableMouse(false); portrait:SetWidth(72); portrait:SetHeight(72); portrait.hitSize = 72
+	portrait:Hide(); portrait:EnableMouse(false); portrait:SetWidth(centerSize); portrait:SetHeight(centerSize)
 	portrait.portrait = portrait:CreateTexture(nil, "ARTWORK"); portrait.portrait:SetAllPoints(portrait); row[0] = portrait
 end
 
@@ -428,11 +396,8 @@ local function updatePortrait()
 end
 
 local function auxBounds()
-	if count == 0 or not layoutCenterX then return nil end
-	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.aux
-	local scale = saved and saved[3] or 1
-	local x, y = auxCenter(saved, scale)
-	if druid then return x, y, layoutSpan * scale, hit * scale end
+	if count == 0 or not layoutSpan then return nil end
+	local x, y, scale = auxPlacement()
 	return x, y, layoutSpan * scale, layoutSpan * scale
 end
 local function auxPlace(x, y, scale)
@@ -444,7 +409,7 @@ local function auxRestore()
 	dirty = true; layoutDirty = true
 end
 RealmDeckTouchComponents = RealmDeckTouchComponents or {}
-RealmDeckTouchComponents.aux = { bounds = auxBounds, place = auxPlace, restore = auxRestore }
+RealmDeckTouchComponents.aux = { bounds = auxBounds, place = auxPlace, restore = auxRestore, defaultScale = DEFAULT_AUX_SCALE }
 
 controller:RegisterEvent("PLAYER_ENTERING_WORLD")
 local events
@@ -462,7 +427,7 @@ controller:SetScript("OnEvent", function(self, eventName, eventArg1)
 	dirty = true; layoutDirty = true
 end)
 
-local elapsed, lastWidth, lastHeight, lastWheelX, lastWheelY, lastWheelPercent = 0
+local elapsed, lastWidth, lastHeight = 0
 local lastEditing
 controller:SetScript("OnUpdate", function(self, delta)
 	if dragGhost and dragGhost:IsShown() then
@@ -489,8 +454,8 @@ controller:SetScript("OnUpdate", function(self, delta)
 		if druid then updateForms() elseif shaman then updateTotems() else updatePet() end
 		dirty = false; layoutDirty = true
 	end
-	if width ~= lastWidth or height ~= lastHeight or lastWheelX ~= RealmDeckWheelX or lastWheelY ~= RealmDeckWheelY or lastWheelPercent ~= RealmDeckWheelPercent then
-		lastWidth, lastHeight, lastWheelX, lastWheelY, lastWheelPercent = width, height, RealmDeckWheelX, RealmDeckWheelY, RealmDeckWheelPercent
+	if width ~= lastWidth or height ~= lastHeight then
+		lastWidth, lastHeight = width, height
 		layoutDirty = true
 	end
 	if layoutDirty then layout(width, height); layoutDirty = false end
@@ -506,7 +471,7 @@ controller:SetScript("OnUpdate", function(self, delta)
 			if show then button:Show() else button:Hide() end
 		end
 	end
-	if petClass and row[0] then
+	if row[0] then
 		if count > 0 then row[0]:Show() else row[0]:Hide() end
 	end
 	for i = 1, table.getn(choices) do choices[i]:SetAlpha(1); if shaman and open and i <= choiceCount then choices[i]:Show() else choices[i]:Hide() end end

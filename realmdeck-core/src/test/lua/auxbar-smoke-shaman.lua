@@ -52,13 +52,13 @@ local function choices(icon)
 end
 local function ring(c, scale)
   local out={}
-  scale=scale or 1
+  scale=scale or h.scale
   local cx,cy=c:GetCenter()
-  local radius=74*scale
+  local radius=67*scale
   for _, b in ipairs(h.buttons()) do
     local x,y=b:GetCenter()
     if b~=c and h.near(math.sqrt((x-cx)^2+(y-cy)^2),radius) then
-      assert(h.near(b.w,84*scale) and h.near(b.visual.w,64*scale))
+      assert(h.near(b.w,66*scale) and h.near(b.visual.w,50*scale))
       table.insert(out,b)
     end
   end
@@ -68,7 +68,7 @@ local function ring(c, scale)
       local nextIndex=i+1; if nextIndex>6 then nextIndex=1 end
       local x1,y1=out[i]:GetCenter(); local x2,y2=out[nextIndex]:GetCenter()
       local gap=math.sqrt((x1-x2)^2+(y1-y2)^2)
-      assert(gap>=69*scale-0.02 and gap<=radius+0.02, 'totem neighbors must be bounded, including wrap')
+      assert(gap>=56*scale-0.02 and gap<=radius+0.02, 'totem neighbors must be bounded, including wrap')
       if chord then assert(h.near(gap,chord), 'totem ring spacing must be uniform') else chord=gap end
     end
   end
@@ -99,13 +99,12 @@ end
 h.load(); h.tick(); assert(scans==0, 'spellbook must not be scanned before a scan event')
 h.signal('PLAYER_ENTERING_WORLD')
 local c=assert(center(),'initial emblem is missing')
-do local cx0,cy0=c:GetCenter(); assert(h.near(cx0,864.68) and h.near(cy0,664-437), 'default wheel sits left of the action wheel') end
 assert(table.getn(h.buttons())==1 and not (RealmDeckTouchLayout and RealmDeckTouchLayout.totems))
-assert((c.visual or c).w==72)
-RealmDeckTouchEditing=true; h.tick(); h.editor(232,232)
+assert(h.near(c.visual.w,72*h.scale) and h.near(c.w,72*h.scale))
+RealmDeckTouchEditing=true; h.tick(); h.editor(200,200)
 h.click(c); assert(table.getn(h.buttons())==1, 'editor must not open the selector')
 RealmDeckTouchEditing=false; h.tick()
-h.click(c); labels(146)
+h.click(c); h.defaults(c); labels(100*h.scale)
 local slots=ring(c); assert(table.getn(slots)==6 and table.getn(h.buttons())==12)
 local first,second,third,fourth=slots[1],slots[2],slots[3],slots[4]
 local a,b=choices(water):GetCenter(); h.cursor(a,b); h.run(choices(water),'OnDragStart')
@@ -164,17 +163,17 @@ RealmDeckTouchLayout.aux={1230,465,1.25}
 h.frames,h.textures,h.fonts={},{},{}
 h.load(); h.signal('PLAYER_ENTERING_WORLD')
 local x,y,w,height=RealmDeckTouchComponents.aux.bounds()
-assert(x==1230 and y==465 and h.near(w,290) and h.near(height,290))
+assert(x==1230 and y==465 and h.near(w,250) and h.near(height,250))
 local cx,cy=assert(center()):GetCenter(); assert(h.near(cx,1230) and h.near(cy,664-465))
 assert(table.getn(h.buttons())==4 and RealmDeckTouchLayout.totems==saved)
 local fireSlot=assert(button(icons..fire))
 local fx,fy=fireSlot:GetCenter()
-assert(h.near(math.sqrt((fx-cx)^2+(fy-cy)^2),92.5) and h.near(fireSlot.w,105))
+assert(h.near(math.sqrt((fx-cx)^2+(fy-cy)^2),67*1.25) and h.near(fireSlot.w,66*1.25))
 assert(fx-fireSlot.w/2>=0 and fx+fireSlot.w/2<=1440 and fy-fireSlot.w/2>=0 and fy+fireSlot.w/2<=664,
   'scaled saved totem slot must not clip')
 cast=nil; h.click(assert(button(icons..earth))); assert(cast==nil)
 h.click(fireSlot); assert(cast==9)
-h.click(center()); labels(182.5,true,true)
+h.click(center()); labels(125,true,true)
 drag(choices(water),fireSlot:GetCenter()); assert(fireSlot.texture==icons..water and cast==9)
 h.click(center()); assert(table.getn(h.buttons())==4 and has(water))
 assert(RealmDeckTouchLayout.aux[1]==1230 and RealmDeckTouchLayout.aux[2]==465 and RealmDeckTouchLayout.aux[3]==1.25)
@@ -206,6 +205,7 @@ for _, slot in ipairs(six) do
 end
 RealmDeckTouchComponents.aux.place(1,663,1.25); h.tick()
 local edgeX,edgeY=assert(center()):GetCenter()
-assert(h.near(edgeX,145) and h.near(edgeY,145), 'scaled saved wheel must clamp away from screen edges')
+assert(h.near(edgeX,125) and h.near(edgeY,125), 'scaled saved wheel must clamp away from screen edges')
+assert(RealmDeckTouchLayout.aux[1]==1 and RealmDeckTouchLayout.aux[2]==663)
 assert(table.getn(h.buttons())==7 and table.getn(ring(center(),1.25))==6)
 print('SHAMAN '..locale..': emblem, groups, tap, drag, exact resolution, ranks, persistence, editor, bags, lower edge and pending spellbook changes: OK')

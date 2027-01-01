@@ -56,7 +56,7 @@ The updater checks the latest GitHub release and only offers `.apk` assets with
 
 | Class | Auxiliary controls |
 | --- | --- |
-| Druid | Switch shapeshift forms from a horizontal row. |
+| Druid | Switch forms around a central emblem showing the active form or a neutral claw. |
 | Hunter or warlock | Up to ten pet actions fit evenly around the live portrait, skipping empty slots and showing autocast indicators and cooldowns. |
 | Shaman | Open the grouped picker beside the compact totem wheel by tapping its emblem. Assign totems to six slots by dragging or with two taps. Each slot casts the highest rank learned. |
 

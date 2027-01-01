@@ -94,17 +94,35 @@ function harness.gold(f)
   local border=f.visual._realmDeckBorder
   return border.r==1 and border.g>=0.5 and border.b<0.7
 end
+harness.scale=0.826446
+function harness.defaults(center)
+  local aux=RealmDeckTouchComponents.aux
+  assert(aux.defaultScale==harness.scale)
+  for _, size in ipairs({{1412,652},{1440,664}}) do
+    local w,h=size[1],size[2]
+    UIParent.w,UIParent.h=w,h; harness.tick()
+    local x,y,bw,bh=aux.bounds()
+    assert(x==1111.67 and y==162.50 and x-bw/2>=0 and x+bw/2<=1440 and y-bh/2>=0 and y+bh/2<=664)
+    local cx,cy=center:GetCenter()
+    assert(harness.near(cx,x*w/1440) and harness.near(cy,h-y*h/664))
+    for _, b in ipairs(harness.buttons()) do
+      local px,py=b:GetCenter()
+      assert(px>=b.w/2 and px+b.w/2<=w and py>=b.h/2 and py+b.h/2<=h, 'clipped AUX button')
+    end
+    assert(not (RealmDeckTouchLayout and RealmDeckTouchLayout.aux))
+  end
+end
 function harness.editor(width,height)
   local aux=assert(RealmDeckTouchComponents.aux)
   local bx,by,bw,bh=aux.bounds()
-  assert(harness.near(bw,width) and harness.near(bh,height), 'wrong default bounds')
-  aux.place(bx+40,by+20,1.1)
+  assert(harness.near(bw,width*harness.scale) and harness.near(bh,height*harness.scale), 'wrong default bounds')
+  aux.place(bx+40,by+20,harness.scale*1.1)
   local x,y,w,h=aux.bounds()
   assert(harness.near(x,bx+40) and harness.near(y,by+20), 'place must move bounds')
   assert(harness.near(w,bw*1.1) and harness.near(h,bh*1.1), 'place must scale bounds')
   harness.tick()
   local saved=assert(RealmDeckTouchLayout.aux)
-  assert(saved[1]==bx+40 and saved[2]==by+20 and saved[3]==1.1)
+  assert(saved[1]==bx+40 and saved[2]==by+20 and saved[3]==harness.scale*1.1)
   aux.restore(); harness.tick()
   x,y,w,h=aux.bounds()
   assert(harness.near(x,bx) and harness.near(y,by) and harness.near(w,bw) and harness.near(h,bh))
