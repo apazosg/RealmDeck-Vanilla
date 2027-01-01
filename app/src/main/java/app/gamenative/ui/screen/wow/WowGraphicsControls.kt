@@ -2,6 +2,7 @@ package app.gamenative.ui.screen.wow
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,29 +114,51 @@ internal fun WowGpuDriverControl(
                 Text(stringResource(R.string.cf_launcher_gpu_driver, family, selectedLabel), Modifier.weight(1f), color = Color(0xFFC69A48), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFFC69A48), modifier = Modifier.size(18.dp))
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.widthIn(min = 320.dp)) {
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.widthIn(min = 360.dp)) {
                 options.forEach { option ->
                     val optionLabel = when {
-                        option.automatic -> context.getString(R.string.cf_launcher_gpu_automatic, recommendedLabel)
-                        option.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER -> context.getString(R.string.cf_launcher_system_vulkan)
+                        option.automatic -> stringResource(R.string.cf_launcher_gpu_auto_title)
+                        option.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER -> stringResource(R.string.cf_launcher_system_vulkan)
                         else -> option.label
+                    }
+                    val version = option.panvkVersion
+                    val subtitle = when {
+                        version != null -> stringResource(R.string.cf_launcher_gpu_panvk_subtitle, version.releaseDate, version.mesaVersion)
+                        option.automatic -> recommendedLabel
+                        option.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER -> stringResource(R.string.cf_launcher_gpu_builtin)
+                        option.driver == WowGraphicsProfile.ADRENO_TEST_DRIVER && incompatibleAdreno ->
+                            stringResource(R.string.cf_launcher_adreno_compat_warning)
+                        option.driver == "Turnip-v27.0.0" -> "Adreno 6xx / 7xx"
+                        option.driver == WowGraphicsProfile.ADRENO_TEST_DRIVER -> "Adreno 740"
+                        else -> "Adreno 8xx"
                     }
                     DropdownMenuItem(
                         text = {
-                            Column(Modifier.padding(vertical = 6.dp)) {
-                                Text(optionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (!option.automatic && option.driver == recommended) {
-                                    Text(stringResource(R.string.cf_launcher_gpu_recommended_label), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        optionLabel, Modifier.weight(1f), fontSize = 14.sp, lineHeight = 18.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!option.automatic && option.driver == recommended) {
+                                        Text(
+                                            stringResource(R.string.cf_launcher_gpu_recommended_label),
+                                            Modifier.padding(start = 6.dp), color = Color(0xFFC69A48),
+                                            fontSize = 11.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
-                                option.panvkVersion?.let { version ->
-                                    Text(stringResource(R.string.cf_launcher_gpu_panvk_subtitle, version.releaseDate, version.mesaVersion), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                }
-                                if (option.driver == WowGraphicsProfile.ADRENO_TEST_DRIVER && incompatibleAdreno) {
-                                    Text(stringResource(R.string.cf_launcher_adreno_compat_warning), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                }
+                                Text(
+                                    subtitle, fontSize = 12.sp, lineHeight = 16.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         },
-                        trailingIcon = { if (option == selected) Icon(Icons.Default.Check, contentDescription = null) },
+                        trailingIcon = {
+                            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                                if (option == selected) Icon(Icons.Default.Check, contentDescription = null)
+                            }
+                        },
                         onClick = { expanded = false; onSelect(option) },
                     )
                 }

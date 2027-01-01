@@ -118,7 +118,9 @@
     <string name="cf_launcher_panvk_version">PanVK version: %1$s</string>
     <string name="cf_launcher_gpu_driver">%1$s / %2$s</string>
     <string name="cf_launcher_gpu_automatic">Automatic (%1$s)</string>
-    <string name="cf_launcher_gpu_recommended">%1$s (recommended)</string>
+    <string name="cf_launcher_gpu_auto_title">Automatic</string>
+    <string name="cf_launcher_gpu_builtin">Built into Android</string>
+    <string name="cf_launcher_gpu_recommended_label">Recommended</string>
     <string name="cf_launcher_adreno_compat_warning">Incompatible with Adreno 710, 720, 722 and 732</string>
     <string name="cf_launcher_system_vulkan">System Vulkan</string>
     <string name="cf_launcher_panvk_details">%1$s · %2$s\nMesa %3$s</string>
