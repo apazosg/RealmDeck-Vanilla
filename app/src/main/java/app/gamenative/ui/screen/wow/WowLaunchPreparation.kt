@@ -34,6 +34,9 @@ private const val DXVK_VERSION = "3.2-upstream-arm64-1011dd9"
 internal const val DEFAULT_CAMERA_ZOOM = 0.5f
 internal val CAMERA_ZOOM_RANGE = 0.25f..3.34f
 internal const val DEFAULT_RENDER_SCALE_PERCENT = 100
+internal const val VANILLA_FPS_LIMIT_ENABLED = "fps_limit_enabled"
+private const val FPS_LIMITER_ENABLED_EXTRA = "fpsLimiterEnabled"
+private const val FPS_LIMITER_TARGET_EXTRA = "fpsLimiterTarget"
 internal const val CAMERA_SENSITIVITY_PERCENT = "camera_sensitivity_percent"
 internal const val DEFAULT_CAMERA_SENSITIVITY_PERCENT = 100
 
@@ -252,11 +255,11 @@ internal suspend fun prepareVanillaLaunch(
     val config = vanillaContainerConfig(gpu, gameRoot, context.filesDir, mesaCache, dxvkCache)
     val manager = ContainerManager(context)
     if (diagnostics) app.gamenative.VanillaLaunchDiagnostics.breadcrumb("container_configuration")
-    val existing = manager.getContainerById(VANILLA_CONTAINER_ID)
-    if (existing == null) manager.createContainer(VANILLA_CONTAINER_ID, config)
-    else existing.loadData(config).also { existing.saveData() }
-    check(manager.hasContainer(VANILLA_CONTAINER_ID)) { "RealmDeck Vanilla container creation failed" }
+    val container = manager.getContainerById(VANILLA_CONTAINER_ID)?.apply { loadData(config) }
+        ?: checkNotNull(manager.createContainer(VANILLA_CONTAINER_ID, config)) { "RealmDeck Vanilla container creation failed" }
     val vanillaPrefs = context.getSharedPreferences("vanilla", Context.MODE_PRIVATE)
+    applyVanillaFpsLimiter(container, vanillaPrefs.getBoolean(VANILLA_FPS_LIMIT_ENABLED, true))
+    container.saveData()
     ensureVanillaConfig(gameRoot, effectiveScreenSize, vanillaPrefs.getString("graphics_quality", null))
     installRealmDeckVanillaAddon(
         context,
@@ -266,6 +269,11 @@ internal suspend fun prepareVanillaLaunch(
     )
     if (diagnostics) app.gamenative.VanillaLaunchDiagnostics.breadcrumb("addon_configuration_complete")
     return VANILLA_CONTAINER_ID
+}
+
+internal fun applyVanillaFpsLimiter(container: Container, enabled: Boolean) {
+    container.putExtra(FPS_LIMITER_ENABLED_EXTRA, enabled)
+    container.putExtra(FPS_LIMITER_TARGET_EXTRA, 60)
 }
 
 internal fun vanillaContainerConfig(

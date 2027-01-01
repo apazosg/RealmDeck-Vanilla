@@ -12,7 +12,11 @@ The Mali graphics configuration and data-only no-OpenGL control are adapted from
 [RealmDeck](https://github.com/apazosg/realmdeck-android), under GPL-3.0.
 The control's source is included as `tools/no_opengl_shim.c`.
 
-The optional bundled PanVK driver is obtained from
+The optional Zenith 27.0.0 driver comes from
+https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v27.0.0
+(Mesa 27.0.0-devel, patch series `521d5e60aa`).
+
+The optional PanVK beta.17 driver is obtained from
 https://github.com/zenithblue-oss/panvk-kbase-android, release
 `g615-v11-csf-v0.1.0-beta.17`, source revision
 `5a07217f034b3e50d8c7c7794f97a2df1742613b` as recorded in its producer metadata.

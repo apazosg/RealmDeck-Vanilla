@@ -22,6 +22,8 @@
 
 ## Configuración y lectura de compatibilidad
 
+**Implemented (static inspection).** Zenith 27.0.0 (`521d5e60aa`) is an optional Mali driver. The 26.3.1 reports above do not establish device compatibility or performance for this prerelease.
+
 **Implementado (inspección estática).** Variante Android `modern` declara API mínima 29, target 36 y ABI ARM64; perfiles detectan Mali por nombre del renderer y disponen de PanVK, mientras perfiles Adreno usan Turnip. Fuentes: [`app/build.gradle.kts`](../../app/build.gradle.kts#L81), [`WowGraphicsProfile`](../../app/src/main/java/app/gamenative/ui/screen/wow/WowGraphicsProfile.kt#L3). La configuración del perfil no certifica la matriz de dispositivos.
 
 **Seguimiento BL-003 (histórico):** se corrigió el README para describir staging en ambos modos y el entonces vigente scan automático al arrancar la sesión. El [plan de diagnóstico](../../.agents/planning/classic-forever-diagnosis-plan.md#carácter-histórico) conserva el estado original `in_progress` y sus reportes fechados, con una advertencia de que no describe el flujo vigente.

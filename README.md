@@ -88,6 +88,10 @@ manually in Settings. These are the automatic choices, with device exceptions fi
 | Adreno 800–849 (including Snapdragon 8 Elite) | Turnip V32 |
 | Other Adreno GPUs, including 710, 720, 722, 732, 740, 750, and 850–899 | System Vulkan |
 
+Mali users can also select **Zenith 27.0.0** (`521d5e60aa`, prerelease) manually. It does not replace Zenith 26.3.1 or change saved selections.
+
+To measure performance without the launcher's cap, turn off **60 FPS limit** in Vanilla Settings before starting the game.
+
 **Mali is the primary and most-tested graphics path.** Day-to-day testing uses
 a POCO X8 Pro Max (Mali) and a Pixel 10a. Users have also reported running the
 game on Pixel Fold, Pixel 10 Pro, Pixel 9a (intermittently), and Galaxy S21 Ultra.

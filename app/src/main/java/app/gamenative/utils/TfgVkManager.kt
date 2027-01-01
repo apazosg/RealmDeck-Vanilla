@@ -66,6 +66,12 @@ object TfgVkManager {
             .split(":", ",")
             .filter { it.isNotBlank() && it != LAYER_NAME }
 
+        // TFG paces original frames even when frame generation is off.
+        if (container.id == VANILLA_CONTAINER_ID && container.getExtra("fpsLimiterEnabled") == "false") {
+            envVars.put("VK_INSTANCE_LAYERS", existingLayers.joinToString(":"))
+            return false
+        }
+
         return try {
             val root = container.rootDir
             val layerDir = File(root, LAYER_RELATIVE_DIR)
@@ -87,6 +93,9 @@ object TfgVkManager {
 
             val dir = runtimeDir(container)
             dir.mkdirs()
+            if (container.id == VANILLA_CONTAINER_ID) {
+                writeControl(container, readControl(container).first, 60)
+            }
             File(dir, "stats").delete()
             envVars.put("REALMDECK_TFG_DIR", dir.absolutePath)
             val currentPath = envVars["VK_LAYER_PATH"]

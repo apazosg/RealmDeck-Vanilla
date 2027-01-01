@@ -1,6 +1,7 @@
 package app.gamenative.ui.screen.wow
 
 import app.gamenative.ui.screen.xserver.mergeXServerContainerEnvironment
+import app.gamenative.utils.TfgVkManager
 import com.winlator.container.Container
 import com.winlator.core.envvars.EnvVars
 import org.junit.Assert.assertEquals
@@ -74,6 +75,29 @@ class VanillaGraphicsLaunchTest {
         assertEquals("wrapper-gamenative", config.getString("graphicsDriver"))
         assertEquals("gl", config.getString("displayRendererMode"))
         assertTrue(config.getString("graphicsDriverConfig").contains("transcoder=gpu"))
+    }
+
+    @Test
+    fun persistedFpsLimitPreferenceIsAppliedToVanillaContainer() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE)
+        val container = Container(VANILLA_CONTAINER_ID).apply { loadData(configFor(mali)) }
+        assertTrue(TfgVkManager.isTarget(container))
+
+        assertTrue(prefs.getBoolean(VANILLA_FPS_LIMIT_ENABLED, true))
+        prefs.edit().putBoolean(VANILLA_FPS_LIMIT_ENABLED, false).commit()
+        applyVanillaFpsLimiter(container, prefs.getBoolean(VANILLA_FPS_LIMIT_ENABLED, true))
+        assertEquals("false", container.getExtra("fpsLimiterEnabled"))
+        assertEquals("60", container.getExtra("fpsLimiterTarget"))
+
+        val env = EnvVars().apply { put("VK_INSTANCE_LAYERS", "VK_LAYER_TFG_framegen:other") }
+        assertFalse(TfgVkManager.applyLaunchEnv(context, container, env))
+        assertEquals("other", env["VK_INSTANCE_LAYERS"])
+
+        prefs.edit().putBoolean(VANILLA_FPS_LIMIT_ENABLED, true).commit()
+        applyVanillaFpsLimiter(container, prefs.getBoolean(VANILLA_FPS_LIMIT_ENABLED, true))
+        assertEquals("true", container.getExtra("fpsLimiterEnabled"))
+        assertEquals("60", container.getExtra("fpsLimiterTarget"))
     }
 
     private fun configFor(profile: WowGraphicsProfile) = vanillaContainerConfig(

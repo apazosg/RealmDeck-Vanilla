@@ -15,6 +15,7 @@ internal data class WowGraphicsProfile(
 ) {
     companion object {
         const val PANVK_DRIVER = "PanVK-Mali-26.3.1"
+        const val PANVK_ZENITH_2700_DRIVER = "PanVK-Mali-27.0.0"
         const val PANVK_BETA_DRIVER = "PanVK-Mali-beta17"
         const val PANVK_JIMVULKAN_DRIVER = "PanVK-Mali-JimVulkan-1.6.0"
         const val SYSTEM_VULKAN_DRIVER = "System"
@@ -29,6 +30,7 @@ internal data class WowGraphicsProfile(
 
         val PANVK_VERSIONS = listOf(
             PanvkVersion(PANVK_DRIVER, "Zenith 26.3.1", "panvk-mali.zip", "26.3.0-devel", "2026-10-31"),
+            PanvkVersion(PANVK_ZENITH_2700_DRIVER, "Zenith 27.0.0", "panvk-mali-27.0.0.zip", "27.0.0-devel", "2026-12-26"),
             PanvkVersion(PANVK_BETA_DRIVER, "Zenith beta.17", "panvk-mali-beta17.zip", "26.3.0-devel", "2026-10-07"),
             PanvkVersion(PANVK_JIMVULKAN_DRIVER, "JimVulkan 1.6.0 (r10)", "panvk-mali-jimvulkan-1.6.0.zip", "27.0.0-devel", "2026-11-04"),
         )

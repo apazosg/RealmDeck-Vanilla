@@ -90,6 +90,16 @@ class WowGraphicsProfileTest {
     }
 
     @Test
+    fun bothZenithVersionsRemainSelectable() {
+        val optional = "PanVK-Mali-27.0.0"
+        val default = "PanVK-Mali-26.3.1"
+        assertEquals(default, WowGraphicsProfile.recommendedDriver("Other", "Mali-G610"))
+        assertEquals(default, WowGraphicsProfile.resolveSavedDriver(default, null, optional, false))
+        assertEquals(optional, WowGraphicsProfile.resolveSavedDriver(optional, null, default, false))
+        assertEquals("Zenith 27.0.0", WowGraphicsProfile.MALI_DRIVER_OPTIONS.single { it.driver == optional }.label)
+    }
+
+    @Test
     fun savedDriverResolutionSupportsAutoLegacyAndInvalidValues() {
         assertEquals("PanVK-Mali-26.3.1", WowGraphicsProfile.resolveSavedDriver(null, null, "PanVK-Mali-26.3.1", false))
         assertEquals("PanVK-Mali-JimVulkan-1.6.0", WowGraphicsProfile.resolveSavedDriver(null, "PanVK-Mali-JimVulkan-1.5.0", "PanVK-Mali-26.3.1", false))

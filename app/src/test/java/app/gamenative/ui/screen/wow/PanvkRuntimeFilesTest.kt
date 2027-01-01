@@ -12,10 +12,17 @@ class PanvkRuntimeFilesTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
 
     @Test
-    fun pinsMatchStagedPanvkAndNoGlAssets() {
+    fun zenith2700RequiresItsOwnRuntimeFiles() {
+        val driver = WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER
+        val dir = extractStagedDriver(WowGraphicsProfile.panvkVersion(driver).asset)
+        assertTrue(PanvkRuntimeFiles.isValidInstall(driver, dir))
+        assertFalse(PanvkRuntimeFiles.isValidInstall(WowGraphicsProfile.PANVK_DRIVER, dir))
+    }
+
+    private fun extractStagedDriver(asset: String): File {
         val archive = listOf(
-            File("../app/src/main/assets/bundled_components/panvk-mali.zip"),
-            File("app/src/main/assets/bundled_components/panvk-mali.zip"),
+            File("../app/src/main/assets/bundled_components/$asset"),
+            File("app/src/main/assets/bundled_components/$asset"),
         ).firstOrNull { it.isFile } ?: error("Run tools/fetch_mali_components.sh before the Mali runtime tests")
         val dir = temporaryFolder.newFolder("staged-panvk")
         ZipFile(archive).use { zip ->
@@ -27,6 +34,12 @@ class PanvkRuntimeFilesTest {
                 }
             }
         }
+        return dir
+    }
+
+    @Test
+    fun pinsMatchStagedPanvkAndNoGlAssets() {
+        val dir = extractStagedDriver("panvk-mali.zip")
         assertTrue(PanvkRuntimeFiles.isValidInstall(dir))
         val shim = File(dir, "no-opengl/libGL.so.1")
         val original = shim.readBytes()

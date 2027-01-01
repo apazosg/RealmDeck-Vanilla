@@ -141,6 +141,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
         mutableIntStateOf(settings.getInt(CAMERA_SENSITIVITY_PERCENT, DEFAULT_CAMERA_SENSITIVITY_PERCENT).coerceIn(25, 200))
     }
     var chat by remember { mutableStateOf(settings.getBoolean("chat_enabled", true)) }
+    var fpsLimitEnabled by remember { mutableStateOf(settings.getBoolean(VANILLA_FPS_LIMIT_ENABLED, true)) }
     var overlay by remember { mutableStateOf(settings.getString("overlay_access", "gesture")) }
     val adrenoDevice = remember { WowGraphicsProfile.isAdrenoDevice(context) }
     val recommendedDriver = remember { WowGraphicsProfile.recommendedDriver(context) }
@@ -462,6 +463,16 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                     Switch(checked = chat, onCheckedChange = {
                         chat = it
                         settings.edit().putBoolean("chat_enabled", it).apply()
+                    })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("60 FPS limit", color = gold)
+                        Text("Disable to measure performance without the frame-rate cap.", color = Color.White, fontSize = 11.sp)
+                    }
+                    Switch(checked = fpsLimitEnabled, onCheckedChange = {
+                        fpsLimitEnabled = it
+                        settings.edit().putBoolean(VANILLA_FPS_LIMIT_ENABLED, it).apply()
                     })
                 }
                 VanillaChoice("Overlay access", overlay, mapOf("gesture" to "Gesture", "button" to "Button")) {
