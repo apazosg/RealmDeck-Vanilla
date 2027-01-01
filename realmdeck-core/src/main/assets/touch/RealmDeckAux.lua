@@ -62,16 +62,16 @@ end
 
 local function updatePet()
 	if not on(PetHasActionBar()) then count, open, petActions = 0, false, {}; return end
-	petActions = {}
+	count, petActions = 0, {}
 	local slot
 	for slot = 1, 10 do
 		local name, subtext, texture, token, active, autoCastAllowed, autoCastEnabled = GetPetActionInfo(slot)
 		if name then
 			if on(token) and type(texture) == "string" then texture = getglobal(texture) end
-			petActions[slot] = { slot = slot, texture = texture, active = on(active) or on(autoCastEnabled) }
+			count = count + 1
+			petActions[count] = { slot = slot, texture = texture, active = on(active) or on(autoCastEnabled) }
 		end
 	end
-	count = 10
 	local i
 	for i = 1, count do
 		local action = petActions[i]
@@ -300,59 +300,69 @@ local function place(button, x, y, width, height, size)
 	end
 end
 
+local function ringRadius(n, diameter)
+	local minimum = 36 + diameter / 2 + 6
+	if n <= 1 then return minimum end
+	return math.max(minimum, (diameter + 5) / (2 * math.sin(math.pi / n)))
+end
+
+local function auxCenter(saved, scale)
+	local x, y = layoutCenterX, layoutCenterY
+	if saved and saved[1] and saved[2] then x, y = saved[1], saved[2] end
+	if druid then return x, y end
+	local edge = layoutSpan * scale / 2
+	return math.max(edge, math.min(1440 - edge, x)), math.max(edge, math.min(664 - edge, y))
+end
+
 local function layout(width, height)
 	if count == 0 and not RealmDeckTouchEditing then return end
 	local sx, sy = width / 1440, height / 664
-	local centerX, centerY
-	if shaman then
-		local wheelX, wheelY = RealmDeckWheelX or 1294, RealmDeckWheelY or 507
-		local wheelScale = 1.86 * (RealmDeckWheelPercent or 100) / 100
-		local ringRadius = 86 + 42
-		centerX = math.max(ringRadius + 12, wheelX - 162 * wheelScale - ringRadius - 12)
-		centerY = math.max(ringRadius + 12, math.min(664 - ringRadius - 12, wheelY - 70))
+	local wheelX, wheelY = RealmDeckWheelX or 1294, RealmDeckWheelY or 507
+	local wheelScale = 1.86 * (RealmDeckWheelPercent or 100) / 100
+	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.aux
+	local scale = saved and saved[3] or 1
+	local radius, boundsRadius
+	if not druid then
+		radius = ringRadius(count, shaman and 64 or 50)
+		boundsRadius = radius + (petClass and 33 or hit / 2)
+		layoutSpan = boundsRadius * 2
+		local margin = boundsRadius * scale + 12
+		layoutCenterX = wheelX - 162 * wheelScale - margin
+		if layoutCenterX < margin then layoutCenterX = wheelX + 75 * wheelScale + margin end
+		layoutCenterY = math.max(margin, math.min(664 - margin, wheelY - 70))
 	else
-		local wheelX, wheelY = RealmDeckWheelX or 1294, RealmDeckWheelY or 507
-		local wheelScale = 1.86 * (RealmDeckWheelPercent or 100) / 100
 		local span = (count - 1) * pitch + hit
 		local left = math.max(12, math.min(1190, wheelX - 100) - span)
 		local top = wheelY - 162 * wheelScale
 		local y = top - hit / 2 - 8
-		local minY = druid and 104 or 190
-		local choiceOffset = -pitch
+		local minY = 104
 		if y < minY then
 			local leftOfWheel = wheelX - 162 * wheelScale - span - 8
 			local rightOfWheel = wheelX + 75 * wheelScale + 8
 			if leftOfWheel >= 12 then left, y = math.min(left, leftOfWheel), minY
 			elseif rightOfWheel + span <= 1190 then left, y = rightOfWheel, minY
 			else
-				choiceOffset = pitch
-				local maxY = 664 - hit / 2 - (druid and 0 or pitch)
+				local maxY = 664 - hit / 2
 				y = math.min(maxY, wheelY + 73 * wheelScale + hit / 2 + 8)
 			end
 		end
-		centerX, centerY = left + span / 2, y
+		layoutCenterX, layoutCenterY = left + span / 2, y
+		layoutSpan = span
 	end
-	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.aux
-	local scale = saved and saved[3] or 1
-	local radius = druid and 0 or shaman and 86 or 116
-	local boundsRadius = radius + (petClass and 33 or shaman and 42 or 42)
-	layoutCenterX, layoutCenterY = centerX, centerY
-	layoutSpan = boundsRadius * 2
+	local centerX, centerY = auxCenter(saved, scale)
 	local function at(x, y)
-		if saved and saved[1] and saved[2] then return saved[1] + (x - centerX) * scale, saved[2] + (y - centerY) * scale end
-		return x, y
+		return centerX + x * scale, centerY + y * scale
 	end
 	local i
 	if druid then
 		local span = (count - 1) * pitch
-		layoutSpan = span + hit; layoutCenterX = centerX
-		for i = 1, count do local x, y = at(centerX - span / 2 + (i - 1) * pitch, centerY); place(row[i], x, y, width, height, scale) end
+		for i = 1, count do local x, y = at(-span / 2 + (i - 1) * pitch, 0); place(row[i], x, y, width, height, scale) end
 	elseif shaman then
 		for i = 1, 6 do
 			local angle = (i - 1) * math.pi / 3 - math.pi / 2
-			local x, y = at(centerX + math.cos(angle) * radius, centerY + math.sin(angle) * radius); place(row[i], x, y, width, height, scale)
+			local x, y = at(math.cos(angle) * radius, math.sin(angle) * radius); place(row[i], x, y, width, height, scale)
 		end
-		row[7].iconSize = 72; local x, y = at(centerX, centerY); place(row[7], x, y, width, height, scale)
+		row[7].iconSize = 72; local x, y = centerX, centerY; place(row[7], x, y, width, height, scale)
 		if open then
 			local maxItems = 1
 			for i = 1, 5 do if totemGroupCounts[i] > maxItems then maxItems = totemGroupCounts[i] end end
@@ -396,12 +406,12 @@ local function layout(width, height)
 		end
 	else
 		local portrait = row[0]
-		local x, y = at(centerX, centerY); place(portrait, x, y, width, height, scale)
+		place(portrait, centerX, centerY, width, height, scale)
 		-- The pet portrait is a real portrait texture, independent of the decorated icon.
 		for i = 1, count do
 			if row[i] then
 				local angle = (i - 1) * math.pi * 2 / math.max(count, 1) - math.pi / 2
-				local px, py = at(centerX + math.cos(angle) * radius, centerY + math.sin(angle) * radius); place(row[i], px, py, width, height, scale)
+				local px, py = at(math.cos(angle) * radius, math.sin(angle) * radius); place(row[i], px, py, width, height, scale)
 			end
 		end
 	end
@@ -421,8 +431,7 @@ local function auxBounds()
 	if count == 0 or not layoutCenterX then return nil end
 	local saved = RealmDeckTouchLayout and RealmDeckTouchLayout.aux
 	local scale = saved and saved[3] or 1
-	local x, y = layoutCenterX, layoutCenterY
-	if saved and saved[1] and saved[2] then x, y = saved[1], saved[2] end
+	local x, y = auxCenter(saved, scale)
 	if druid then return x, y, layoutSpan * scale, hit * scale end
 	return x, y, layoutSpan * scale, layoutSpan * scale
 end

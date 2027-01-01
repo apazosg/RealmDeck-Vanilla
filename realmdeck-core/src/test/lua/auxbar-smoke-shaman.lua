@@ -50,16 +50,29 @@ local function choices(icon)
   end
   return assert(found,'missing choice: '..icon)
 end
-local function ring(c)
+local function ring(c, scale)
   local out={}
+  scale=scale or 1
   local cx,cy=c:GetCenter()
+  local radius=74*scale
   for _, b in ipairs(h.buttons()) do
     local x,y=b:GetCenter()
-    if b~=c and h.near(math.sqrt((x-cx)^2+(y-cy)^2),86) then
-      assert(b.w==84 and b.visual.w==64)
+    if b~=c and h.near(math.sqrt((x-cx)^2+(y-cy)^2),radius) then
+      assert(h.near(b.w,84*scale) and h.near(b.visual.w,64*scale))
       table.insert(out,b)
     end
   end
+  if table.getn(out)==6 then
+    local chord
+    for i=1,6 do
+      local nextIndex=i+1; if nextIndex>6 then nextIndex=1 end
+      local x1,y1=out[i]:GetCenter(); local x2,y2=out[nextIndex]:GetCenter()
+      local gap=math.sqrt((x1-x2)^2+(y1-y2)^2)
+      assert(gap>=69*scale-0.02 and gap<=radius+0.02, 'totem neighbors must be bounded, including wrap')
+      if chord then assert(h.near(gap,chord), 'totem ring spacing must be uniform') else chord=gap end
+    end
+  end
+  assert(radius/scale<86, 'compact totem ring must be smaller than the legacy radius')
   return out
 end
 local function labels(radius, above, forgottenEarth)
@@ -86,10 +99,10 @@ end
 h.load(); h.tick(); assert(scans==0, 'spellbook must not be scanned before a scan event')
 h.signal('PLAYER_ENTERING_WORLD')
 local c=assert(center(),'initial emblem is missing')
-do local cx0,cy0=c:GetCenter(); assert(h.near(cx0,852.68) and h.near(cy0,664-437), 'default wheel sits left of the action wheel') end
+do local cx0,cy0=c:GetCenter(); assert(h.near(cx0,864.68) and h.near(cy0,664-437), 'default wheel sits left of the action wheel') end
 assert(table.getn(h.buttons())==1 and not (RealmDeckTouchLayout and RealmDeckTouchLayout.totems))
 assert((c.visual or c).w==72)
-RealmDeckTouchEditing=true; h.tick(); h.editor(256,256)
+RealmDeckTouchEditing=true; h.tick(); h.editor(232,232)
 h.click(c); assert(table.getn(h.buttons())==1, 'editor must not open the selector')
 RealmDeckTouchEditing=false; h.tick()
 h.click(c); labels(146)
@@ -151,12 +164,14 @@ RealmDeckTouchLayout.aux={1230,465,1.25}
 h.frames,h.textures,h.fonts={},{},{}
 h.load(); h.signal('PLAYER_ENTERING_WORLD')
 local x,y,w,height=RealmDeckTouchComponents.aux.bounds()
-assert(x==1230 and y==465 and h.near(w,320) and h.near(height,320))
+assert(x==1230 and y==465 and h.near(w,290) and h.near(height,290))
 local cx,cy=assert(center()):GetCenter(); assert(h.near(cx,1230) and h.near(cy,664-465))
 assert(table.getn(h.buttons())==4 and RealmDeckTouchLayout.totems==saved)
 local fireSlot=assert(button(icons..fire))
 local fx,fy=fireSlot:GetCenter()
-assert(h.near(math.sqrt((fx-cx)^2+(fy-cy)^2),107.5) and h.near(fireSlot.w,105))
+assert(h.near(math.sqrt((fx-cx)^2+(fy-cy)^2),92.5) and h.near(fireSlot.w,105))
+assert(fx-fireSlot.w/2>=0 and fx+fireSlot.w/2<=1440 and fy-fireSlot.w/2>=0 and fy+fireSlot.w/2<=664,
+  'scaled saved totem slot must not clip')
 cast=nil; h.click(assert(button(icons..earth))); assert(cast==nil)
 h.click(fireSlot); assert(cast==9)
 h.click(center()); labels(182.5,true,true)
@@ -178,4 +193,19 @@ h.signal('SPELLS_CHANGED')
 h.cursor(fireSlot:GetCenter()); h.run(dragged,'OnDragStop'); h.tick(); h.click(center())
 assert(fireSlot.texture==icons..water and not has(other), 'forgotten drag must not overwrite an assignment')
 cast=nil; h.click(fireSlot); assert(cast==10)
+
+-- Six saved assignments must occupy six uniformly spaced compact positions.
+saved[4],saved[5],saved[6]=icons..fire,icons..fire,icons..earth
+h.signal('SPELLS_CHANGED'); h.tick()
+local six=ring(assert(center()),1.25); assert(table.getn(six)==6, 'all six totem slots must be visible')
+assert(table.getn(h.buttons())==7, 'closed wheel must show only its center and six assigned totems')
+for _, slot in ipairs(six) do
+  local sx,sy=slot:GetCenter()
+  assert(sx-slot.w/2>=0 and sx+slot.w/2<=1440 and sy-slot.w/2>=0 and sy+slot.w/2<=664,
+    'scaled saved totem slot must not clip')
+end
+RealmDeckTouchComponents.aux.place(1,663,1.25); h.tick()
+local edgeX,edgeY=assert(center()):GetCenter()
+assert(h.near(edgeX,145) and h.near(edgeY,145), 'scaled saved wheel must clamp away from screen edges')
+assert(table.getn(h.buttons())==7 and table.getn(ring(center(),1.25))==6)
 print('SHAMAN '..locale..': emblem, groups, tap, drag, exact resolution, ranks, persistence, editor, bags, lower edge and pending spellbook changes: OK')
