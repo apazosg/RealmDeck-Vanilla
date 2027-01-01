@@ -685,6 +685,8 @@ internal fun portalOf(root: File) =
 internal fun installBundledComponents(context: Context, gpu: WowGraphicsProfile, onStatus: (String) -> Unit) {
     installDriver(context, "Turnip-WoW-scheduler-test", "turnip-wow-scheduler-test.zip", onStatus)
     installDriver(context, "Turnip-V32-RP6sched", "turnip-V32-RP6sched.zip", onStatus)
+    installDriver(context, "Turnip-v27.0.0", "Turnip-v27.0.0-20270101.zip", onStatus)
+    installDriver(context, "Turnip-v27.0.0-A8xx", "Turnip-v27.0.0-20270101-A8xx.zip", onStatus)
     if (gpu.mali && gpu.driver != WowGraphicsProfile.SYSTEM_VULKAN_DRIVER) {
         installDriver(context, gpu.driver, WowGraphicsProfile.panvkVersion(gpu.driver).asset, onStatus)
     }

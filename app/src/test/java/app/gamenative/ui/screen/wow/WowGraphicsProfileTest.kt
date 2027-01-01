@@ -15,7 +15,7 @@ class WowGraphicsProfileTest {
     @Test
     fun maliDetectionIsCaseInsensitiveAndTakesPriorityOverAdrenoHardware() {
         val profile = WowGraphicsProfile.detect("mali-G610", adreno8xx = true)
-        assertEquals(WowGraphicsProfile.PANVK_DRIVER, profile.driver)
+        assertEquals(WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, profile.driver)
         assertTrue(profile.mali)
         assertEquals("1280x720", profile.screenSize)
     }
@@ -71,42 +71,57 @@ class WowGraphicsProfileTest {
         listOf(740, 750).forEach { number ->
             assertEquals("Adreno $number", WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, recommend("Other", "Adreno $number"))
         }
-        assertEquals(WowGraphicsProfile.PANVK_DRIVER, recommend("Other", "Mali-G610"))
+        assertEquals(WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, recommend("Other", "Mali-G610"))
     }
 
     @Test
     fun recommendsJimVulkanOnlyForTheVanillaGalaxyS21UltraMaliModel() {
         val automatic = WowGraphicsProfile.recommendedDriver("sm-g998b", "Mali-G78")
         assertEquals(
-            if (BuildConfig.VANILLA_CLIENT) WowGraphicsProfile.PANVK_JIMVULKAN_DRIVER else WowGraphicsProfile.PANVK_DRIVER,
+            if (BuildConfig.VANILLA_CLIENT) WowGraphicsProfile.PANVK_JIMVULKAN_DRIVER else WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER,
             automatic,
         )
         assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, WowGraphicsProfile.recommendedDriver("SM-G998B", "PowerVR DXT"))
         assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, WowGraphicsProfile.recommendedDriver("SM-G998B", "Adreno 660"))
         assertEquals(WowGraphicsProfile.ADRENO_8XX_DRIVER, WowGraphicsProfile.recommendedDriver("SM-G998B", "Adreno 830"))
-        assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.recommendedDriver("SM-G998U", "Mali-G78"))
+        assertEquals(WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, WowGraphicsProfile.recommendedDriver("SM-G998U", "Mali-G78"))
         assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, WowGraphicsProfile.recommendedDriver("Pixel 6", "Mali-G78"))
         assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver(WowGraphicsProfile.PANVK_DRIVER, null, automatic, false))
     }
 
     @Test
     fun bothZenithVersionsRemainSelectable() {
-        val optional = "PanVK-Mali-27.0.0"
-        val default = "PanVK-Mali-26.3.1"
-        assertEquals(default, WowGraphicsProfile.recommendedDriver("Other", "Mali-G610"))
-        assertEquals(default, WowGraphicsProfile.resolveSavedDriver(default, null, optional, false))
-        assertEquals(optional, WowGraphicsProfile.resolveSavedDriver(optional, null, default, false))
-        assertEquals("Zenith 27.0.0", WowGraphicsProfile.MALI_DRIVER_OPTIONS.single { it.driver == optional }.label)
+        val automatic = WowGraphicsProfile.recommendedDriver("Other", "Mali-G610")
+        assertEquals("PanVK-Mali-27.0.0", WowGraphicsProfile.resolveSavedDriver(null, null, automatic, false))
+        for (id in listOf("PanVK-Mali-26.3.1", "PanVK-Mali-27.0.0")) {
+            assertEquals(id, WowGraphicsProfile.normalizedGpuDriverSelection(id, null, false))
+            assertEquals(id, WowGraphicsProfile.resolveSavedDriver(null, id, automatic, false))
+        }
+    }
+
+    @Test
+    fun bothJimVulkanPreferenceKeysResolveOldVersionsToR11() {
+        val current = "PanVK-Mali-JimVulkan-1.7.0"
+        for (id in listOf("PanVK-Mali-JimVulkan-1.5.0", "PanVK-Mali-JimVulkan-1.6.0")) {
+            assertEquals(current, WowGraphicsProfile.normalizedGpuDriverSelection(id, null, false))
+            assertEquals(current, WowGraphicsProfile.normalizedGpuDriverSelection(null, id, false))
+            assertEquals(current, WowGraphicsProfile.panvkVersion(id).driver)
+        }
+    }
+
+    @Test
+    fun bannerVariantsAreSelectableOnlyOnAdreno() {
+        for (id in listOf("Turnip-v27.0.0", "Turnip-v27.0.0-A8xx")) {
+            assertEquals(id, WowGraphicsProfile.normalizedGpuDriverSelection(id, null, true))
+            assertEquals(null, WowGraphicsProfile.normalizedGpuDriverSelection(id, null, false))
+        }
     }
 
     @Test
     fun savedDriverResolutionSupportsAutoLegacyAndInvalidValues() {
-        assertEquals("PanVK-Mali-26.3.1", WowGraphicsProfile.resolveSavedDriver(null, null, "PanVK-Mali-26.3.1", false))
-        assertEquals("PanVK-Mali-JimVulkan-1.6.0", WowGraphicsProfile.resolveSavedDriver(null, "PanVK-Mali-JimVulkan-1.5.0", "PanVK-Mali-26.3.1", false))
         assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, WowGraphicsProfile.resolveSavedDriver(null, "System", WowGraphicsProfile.PANVK_DRIVER, false))
         assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver(null, "unknown", WowGraphicsProfile.PANVK_DRIVER, false))
         assertEquals(null, WowGraphicsProfile.normalizedGpuDriverSelection(null, "unknown", false))
-        assertEquals(WowGraphicsProfile.PANVK_JIMVULKAN_DRIVER, WowGraphicsProfile.normalizedGpuDriverSelection(null, "PanVK-Mali-JimVulkan-1.5.0", false))
         assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.normalizedGpuDriverSelection(null, WowGraphicsProfile.PANVK_DRIVER, false))
         assertEquals(WowGraphicsProfile.ADRENO_TEST_DRIVER, WowGraphicsProfile.resolveSavedDriver("auto", null, WowGraphicsProfile.ADRENO_TEST_DRIVER, true))
         assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver("bogus", null, WowGraphicsProfile.PANVK_DRIVER, false))

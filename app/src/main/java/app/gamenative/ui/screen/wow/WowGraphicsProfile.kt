@@ -17,7 +17,7 @@ internal data class WowGraphicsProfile(
         const val PANVK_DRIVER = "PanVK-Mali-26.3.1"
         const val PANVK_ZENITH_2700_DRIVER = "PanVK-Mali-27.0.0"
         const val PANVK_BETA_DRIVER = "PanVK-Mali-beta17"
-        const val PANVK_JIMVULKAN_DRIVER = "PanVK-Mali-JimVulkan-1.6.0"
+        const val PANVK_JIMVULKAN_DRIVER = "PanVK-Mali-JimVulkan-1.7.0"
         const val SYSTEM_VULKAN_DRIVER = "System"
         const val ADRENO_TEST_DRIVER = "Turnip-WoW-scheduler-test"
         const val ADRENO_8XX_DRIVER = "Turnip-V32-RP6sched"
@@ -32,7 +32,7 @@ internal data class WowGraphicsProfile(
             PanvkVersion(PANVK_DRIVER, "Zenith 26.3.1", "panvk-mali.zip", "26.3.0-devel", "2026-10-31"),
             PanvkVersion(PANVK_ZENITH_2700_DRIVER, "Zenith 27.0.0", "panvk-mali-27.0.0.zip", "27.0.0-devel", "2026-12-26"),
             PanvkVersion(PANVK_BETA_DRIVER, "Zenith beta.17", "panvk-mali-beta17.zip", "26.3.0-devel", "2026-10-07"),
-            PanvkVersion(PANVK_JIMVULKAN_DRIVER, "JimVulkan 1.6.0 (r10)", "panvk-mali-jimvulkan-1.6.0.zip", "27.0.0-devel", "2026-11-04"),
+            PanvkVersion(PANVK_JIMVULKAN_DRIVER, "JimVulkan 1.7.0 (r11)", "panvk-mali-jimvulkan-1.7.0.zip", "27.0.0-devel", "2026-12-16"),
         )
 
         val MALI_DRIVER_OPTIONS = PANVK_VERSIONS.sortedByDescending { it.releaseDate }.map { GpuDriverOption(it.driver, it.label, it) } +
@@ -41,10 +41,17 @@ internal data class WowGraphicsProfile(
             GpuDriverOption(SYSTEM_VULKAN_DRIVER, "System Vulkan", null),
             GpuDriverOption(ADRENO_TEST_DRIVER, "Turnip · WoW scheduler (test)", null),
             GpuDriverOption(ADRENO_8XX_DRIVER, "Turnip · V32 RP6sched", null),
+            GpuDriverOption("Turnip-v27.0.0", "Turnip v27.0.0 · Standard", null),
+            GpuDriverOption("Turnip-v27.0.0-A8xx", "Turnip v27.0.0 · A8xx", null),
         )
 
+        private fun currentDriverId(driver: String): String = when (driver) {
+            "PanVK-Mali-JimVulkan-1.5.0", "PanVK-Mali-JimVulkan-1.6.0" -> PANVK_JIMVULKAN_DRIVER
+            else -> driver
+        }
+
         fun panvkVersion(driver: String): PanvkVersion {
-            val currentDriver = if (driver == "PanVK-Mali-JimVulkan-1.5.0") PANVK_JIMVULKAN_DRIVER else driver
+            val currentDriver = currentDriverId(driver)
             return PANVK_VERSIONS.firstOrNull { it.driver == currentDriver } ?: PANVK_VERSIONS.first()
         }
 
@@ -69,7 +76,7 @@ internal data class WowGraphicsProfile(
                 }
             }
             if (BuildConfig.VANILLA_CLIENT && model.equals("SM-G998B", ignoreCase = true)) return PANVK_JIMVULKAN_DRIVER
-            return PANVK_DRIVER
+            return PANVK_ZENITH_2700_DRIVER
         }
 
         fun recommendedDriver(context: Context): String = recommendedDriver(Build.MODEL, GPUInformation.getRenderer(context))
@@ -88,7 +95,7 @@ internal data class WowGraphicsProfile(
 
         fun normalizedGpuDriverSelection(saved: String?, legacy: String?, adreno: Boolean): String? {
             val stored = saved ?: legacy?.takeUnless { adreno } ?: return null
-            val normalized = if (!adreno && stored == "PanVK-Mali-JimVulkan-1.5.0") PANVK_JIMVULKAN_DRIVER else stored
+            val normalized = if (adreno) stored else currentDriverId(stored)
             val options = if (adreno) ADRENO_DRIVER_OPTIONS else MALI_DRIVER_OPTIONS
             return options.firstOrNull { it.driver == normalized }?.driver
         }
@@ -122,7 +129,7 @@ internal data class WowGraphicsProfile(
 
         fun detect(renderer: String, adreno8xx: Boolean): WowGraphicsProfile {
             if (renderer.contains("Mali", ignoreCase = true)) {
-                return WowGraphicsProfile(PANVK_DRIVER, "", "1280x720", "Mali", "Mali / PanVK", mali = true)
+                return WowGraphicsProfile(PANVK_ZENITH_2700_DRIVER, "", "1280x720", "Mali", "Mali / PanVK", mali = true)
             }
             return if (adreno8xx) {
                 WowGraphicsProfile(ADRENO_8XX, "noconform,sysmem", "1280x720", "Adreno 8xx", "Snapdragon 8 Elite / Adreno 8xx")

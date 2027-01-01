@@ -83,12 +83,14 @@ manually in Settings. These are the automatic choices, with device exceptions fi
 | Device or GPU | Default driver |
 | --- | --- |
 | Google Pixel devices or PowerVR GPUs | System Vulkan |
-| Galaxy S21 Ultra (SM-G998B) | PanVK JimVulkan 1.6.0 |
-| Other Mali devices | PanVK Zenith 26.3.1 |
+| Galaxy S21 Ultra (SM-G998B) | PanVK JimVulkan 1.7.0 (r11) |
+| Other Mali devices | PanVK Zenith 27.0.0 |
 | Adreno 800–849 (including Snapdragon 8 Elite) | Turnip V32 |
 | Other Adreno GPUs, including 710, 720, 722, 732, 740, 750, and 850–899 | System Vulkan |
 
-Mali users can also select **Zenith 27.0.0** (`521d5e60aa`, prerelease) manually. It does not replace Zenith 26.3.1 or change saved selections.
+Automatic follows the table. An explicit Zenith 26.3.1 selection stays on that version. Saved JimVulkan 1.5.0 and 1.6.0 selections now use 1.7.0.
+
+Adreno users can also select Turnip v27.0.0 · Standard (6xx/7xx) or Turnip v27.0.0 · A8xx (8 Elite) manually.
 
 To measure performance without the launcher's cap, turn off **60 FPS limit** in Vanilla Settings before starting the game.
 

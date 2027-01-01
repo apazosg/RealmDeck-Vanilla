@@ -11,6 +11,8 @@ FILES=(
     dxvk-3.2-upstream-arm64-1011dd9.wcp
     turnip-wow-scheduler-test.zip
     turnip-V32-RP6sched.zip
+    Turnip-v27.0.0-20270101.zip
+    Turnip-v27.0.0-20270101-A8xx.zip
 )
 
 mkdir -p "$DEST"
@@ -23,6 +25,8 @@ for f in "${FILES[@]}"; do
     else
         if [ "$f" = "turnip-V32-RP6sched.zip" ]; then
             curl -fL --retry 3 -o "$DEST/$f.part" "https://raw.githubusercontent.com/arusiasotto/wow-forever-a840/main/driver/turnip-V32-RP6sched.zip"
+        elif [ "$f" = "Turnip-v27.0.0-20270101.zip" ] || [ "$f" = "Turnip-v27.0.0-20270101-A8xx.zip" ]; then
+            curl -fL --retry 3 -o "$DEST/$f.part" "https://github.com/The412Banner/Banners-Turnip/releases/download/v27.0.0-20270101/$f"
         elif [ "$f" = "DroidDeck-proton-11.0-14.1-arm64ec.wcp" ]; then
             curl -fL --retry 3 -o "$DEST/$f.part" "https://github.com/The412Banner/proton-wine/releases/download/build-bionic-layers-20261124-v18/$f"
         elif [ "$f" = "dxvk-3.1.1-upstream-arm64-c6f453f.wcp" ]; then
