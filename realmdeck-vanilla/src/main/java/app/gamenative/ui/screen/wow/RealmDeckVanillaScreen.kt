@@ -483,6 +483,16 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                     settings.edit().putString("launcher_background", it).apply()
                 }
                 VanillaUpdates(availableUpdate, checkingUpdate) { availableUpdate = it }
+
+                var linkFailed by remember { mutableStateOf(false) }
+                fun openLink(url: String) {
+                    linkFailed = runCatching { uriHandler.openUri(url) }.isFailure
+                }
+
+                Text("Links", color = gold, fontWeight = FontWeight.Bold)
+                if (linkFailed) Text("Could not open link.", color = Color.White, fontSize = 12.sp)
+                WowLauncherButton(onClick = { openLink("https://realmdeck.fyi") }) { Text("Website · realmdeck.fyi") }
+                WowLauncherButton(onClick = { openLink("https://ko-fi.com/realmdeck") }) { Text("Support on Ko-fi") }
             },
         )
     }

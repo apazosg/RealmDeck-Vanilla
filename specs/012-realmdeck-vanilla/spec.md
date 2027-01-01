@@ -17,6 +17,8 @@ Characterize the RealmDeck Vanilla build, separate from Realmdeck (WoW Forever),
 
 ## Launcher and settings
 
+- **Links.** Below updates, `Website · realmdeck.fyi` opens https://realmdeck.fyi and `Support on Ko-fi` opens https://ko-fi.com/realmdeck. If Android cannot open a link, Settings stays open and shows a brief error.
+
 - **Launcher controls.** Use 48 dp buttons with 5 dp corners and a 1 dp gold (`#C69A48`) outline throughout the launcher and its dialogs. Primary actions use gold fill and dark text; secondary actions use gold text on `#171B1F`. Keep space between adjacent actions.
 - **Selectors.** GPU (including the shared Mali picker), resolution, graphics quality, overlay access and background share a single-line, ellipsized secondary button with a dropdown arrow. Settings dims the launcher; a centered modal above Settings dims it again. Use a gold frame, `#23292F` surface, 12 dp shadow, title and Close action above a bounded scrolling list. Show two lines per option, thin separators and gold driver group boundaries. Highlight and check only the current value: Automatic remains selected even when its subtitle names the recommended driver. The gold recommendation label is not a selection indicator. Closing without choosing leaves the value unchanged.
 
