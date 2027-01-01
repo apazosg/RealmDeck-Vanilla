@@ -27,9 +27,8 @@ En los ensayos de esa configuración se reportó un error fatal CSF de Mali, `VK
 
 | Perfil | Base | Parches declarados por el proveedor |
 |---|---|---|
-| `Turnip-WoW-scheduler-test` — Adreno 740 | Mesa `fe067b17d9` | Corrección del scheduler barycentric: limita las esperas al bloque actual. |
 | `Turnip-V32-RP6sched` — Adreno 8xx | `whitebelyash/mesa-unified`, `turnip/gen8` v32 | Corrección del scheduler barycentric y exports ICD. |
-| `Turnip-v27.0.0` (Standard, 6xx/7xx) and `Turnip-v27.0.0-A8xx` (8 Elite) | [Banners-Turnip v27.0.0-20270101](https://github.com/The412Banner/Banners-Turnip/releases/tag/v27.0.0-20270101), Mesa main 2026-12-31, Vulkan 1.4.370 | Manual only. Automatic keeps V32 on Adreno 800–849 and System Vulkan on other Adreno models. |
+| `Turnip-v27.0.0-r2` — all Adreno GPUs | [Banners-AIO r2](https://github.com/The412Banner/Banners-Turnip/releases/tag/v27.0.0-20270101-r2) | Manual only. The new ID prevents an existing `meta.json` from skipping extraction. Automatic keeps V32 on Adreno 800–849 and System Vulkan on other Adreno models. |
 
 Procedencia: [README](../../README.md#credits-and-how-it-works). Estos perfiles no forman parte de la configuración Mali indicada arriba.
 

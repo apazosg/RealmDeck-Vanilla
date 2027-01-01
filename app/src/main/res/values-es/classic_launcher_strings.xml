@@ -55,7 +55,7 @@
     <string name="cf_launcher_gpu_auto_title">Automático</string>
     <string name="cf_launcher_gpu_builtin">Integrado en Android</string>
     <string name="cf_launcher_gpu_recommended_label">Recomendado</string>
-    <string name="cf_launcher_adreno_compat_warning">Incompatible con Adreno 710, 720, 722 y 732</string>
+    <string name="cf_launcher_all_adreno">Todos los Adreno</string>
     <string name="cf_launcher_system_vulkan">Vulkan del sistema</string>
     <string name="cf_launcher_panvk_details">%1$s · %2$s\nMesa %3$s</string>
     <string name="cf_launcher_gpu_order">Automático sigue la recomendación para este dispositivo.</string>

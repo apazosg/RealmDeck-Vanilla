@@ -192,11 +192,7 @@ internal fun containerConfig(context: Context, gameRoot: File, gpu: WowGraphicsP
 
 internal fun profileWithDriver(detected: WowGraphicsProfile, adreno: Boolean, chosen: String): WowGraphicsProfile {
     val family = if (adreno) "Adreno" else "Mali"
-    val tuDebug = if (adreno) when (chosen) {
-        WowGraphicsProfile.ADRENO_TEST_DRIVER -> "noconform"
-        WowGraphicsProfile.ADRENO_8XX_DRIVER -> "noconform,sysmem"
-        else -> ""
-    } else ""
+    val tuDebug = if (adreno && chosen == WowGraphicsProfile.ADRENO_8XX_DRIVER) "noconform,sysmem" else ""
     return detected.copy(driver = chosen, tuDebug = tuDebug, label = family, edition = "$family / $chosen", mali = !adreno)
 }
 
@@ -683,10 +679,8 @@ internal fun portalOf(root: File) =
         ?: WowClientDownloader.readBuildInfo(File(root, BUILD_INFO))?.get("Branch")?.takeIf { it.isNotBlank() }?.uppercase() ?: "US"
 
 internal fun installBundledComponents(context: Context, gpu: WowGraphicsProfile, onStatus: (String) -> Unit) {
-    installDriver(context, "Turnip-WoW-scheduler-test", "turnip-wow-scheduler-test.zip", onStatus)
     installDriver(context, "Turnip-V32-RP6sched", "turnip-V32-RP6sched.zip", onStatus)
-    installDriver(context, "Turnip-v27.0.0", "Turnip-v27.0.0-20270101.zip", onStatus)
-    installDriver(context, "Turnip-v27.0.0-A8xx", "Turnip-v27.0.0-20270101-A8xx.zip", onStatus)
+    installDriver(context, WowGraphicsProfile.ADRENO_AIO_DRIVER, "Turnip-v27.0.0-20270101-r2-Banners-AIO.zip", onStatus)
     if (gpu.mali && gpu.driver != WowGraphicsProfile.SYSTEM_VULKAN_DRIVER) {
         installDriver(context, gpu.driver, WowGraphicsProfile.panvkVersion(gpu.driver).asset, onStatus)
     }

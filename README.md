@@ -90,7 +90,7 @@ manually in Settings. These are the automatic choices, with device exceptions fi
 
 Automatic follows the table. An explicit Zenith 26.3.1 selection stays on that version. Saved JimVulkan 1.5.0 and 1.6.0 selections now use 1.7.0.
 
-Adreno users can also select Turnip v27.0.0 · Standard (6xx/7xx) or Turnip v27.0.0 · A8xx (8 Elite) manually.
+Adreno users can manually select System Vulkan, Turnip · V32 RP6sched or Turnip v27.0.0 (Banners-AIO r2 for all Adreno GPUs).
 
 To measure performance without the launcher's cap, turn off **60 FPS limit** in Vanilla Settings before starting the game.
 

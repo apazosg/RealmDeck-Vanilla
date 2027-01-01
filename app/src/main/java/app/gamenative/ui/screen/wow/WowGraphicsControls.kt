@@ -96,8 +96,6 @@ internal fun WowGpuDriverControl(
     onSelect: (GpuDriverOption) -> Unit,
 ) {
     val context = LocalContext.current
-    val renderer = remember { com.winlator.core.GPUInformation.getRenderer(context) }
-    val incompatibleAdreno = WowGraphicsProfile.hasAdrenoSchedulerWarning(renderer)
     val recommendedLabel = options.firstOrNull { it.driver == recommended }?.let {
         if (it.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER) context.getString(R.string.cf_launcher_system_vulkan) else it.label
     } ?: recommended
@@ -117,9 +115,7 @@ internal fun WowGpuDriverControl(
             version != null -> context.getString(R.string.cf_launcher_gpu_panvk_subtitle, version.releaseDate, version.mesaVersion)
             option.automatic -> recommendedLabel
             option.driver == WowGraphicsProfile.SYSTEM_VULKAN_DRIVER -> context.getString(R.string.cf_launcher_gpu_builtin)
-            option.driver == WowGraphicsProfile.ADRENO_TEST_DRIVER && incompatibleAdreno -> context.getString(R.string.cf_launcher_adreno_compat_warning)
-            option.driver == "Turnip-v27.0.0" -> "Adreno 6xx / 7xx"
-            option.driver == WowGraphicsProfile.ADRENO_TEST_DRIVER -> "Adreno 740"
+            option.driver == WowGraphicsProfile.ADRENO_AIO_DRIVER -> context.getString(R.string.cf_launcher_all_adreno)
             else -> "Adreno 8xx"
         }
         WowSelectorOption(

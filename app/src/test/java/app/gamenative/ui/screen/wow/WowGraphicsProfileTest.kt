@@ -123,9 +123,17 @@ class WowGraphicsProfileTest {
     }
 
     @Test
-    fun bannerVariantsAreSelectableOnlyOnAdreno() {
-        for (id in listOf("Turnip-v27.0.0", "Turnip-v27.0.0-A8xx")) {
-            assertEquals(id, WowGraphicsProfile.normalizedGpuDriverSelection(id, null, true))
+    fun adrenoOffersOnlySystemV32AndAio() {
+        assertEquals(
+            listOf("System" to "System Vulkan", "Turnip-V32-RP6sched" to "Turnip · V32 RP6sched", "Turnip-v27.0.0-r2" to "Turnip v27.0.0"),
+            WowGraphicsProfile.ADRENO_DRIVER_OPTIONS.map { it.driver to it.label },
+        )
+    }
+
+    @Test
+    fun retiredTurnipSelectionsMigrateToAioOnlyOnAdreno() {
+        for (id in listOf("Turnip-v27.0.0", "Turnip-v27.0.0-A8xx", "Turnip-WoW-scheduler-test")) {
+            assertEquals("Turnip-v27.0.0-r2", WowGraphicsProfile.normalizedGpuDriverSelection(id, null, true))
             assertEquals(null, WowGraphicsProfile.normalizedGpuDriverSelection(id, null, false))
         }
     }
@@ -136,7 +144,7 @@ class WowGraphicsProfileTest {
         assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver(null, "unknown", WowGraphicsProfile.PANVK_DRIVER, false))
         assertEquals(null, WowGraphicsProfile.normalizedGpuDriverSelection(null, "unknown", false))
         assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.normalizedGpuDriverSelection(null, WowGraphicsProfile.PANVK_DRIVER, false))
-        assertEquals(WowGraphicsProfile.ADRENO_TEST_DRIVER, WowGraphicsProfile.resolveSavedDriver("auto", null, WowGraphicsProfile.ADRENO_TEST_DRIVER, true))
+        assertEquals(WowGraphicsProfile.ADRENO_8XX_DRIVER, WowGraphicsProfile.resolveSavedDriver("auto", null, WowGraphicsProfile.ADRENO_8XX_DRIVER, true))
         assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver("bogus", null, WowGraphicsProfile.PANVK_DRIVER, false))
         assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver(null, WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.PANVK_DRIVER, true))
         assertEquals(null, WowGraphicsProfile.normalizedGpuDriverSelection(null, "System", true))

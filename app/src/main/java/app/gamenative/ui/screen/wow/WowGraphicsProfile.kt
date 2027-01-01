@@ -19,7 +19,7 @@ internal data class WowGraphicsProfile(
         const val PANVK_BETA_DRIVER = "PanVK-Mali-beta17"
         const val PANVK_JIMVULKAN_DRIVER = "PanVK-Mali-JimVulkan-1.7.0"
         const val SYSTEM_VULKAN_DRIVER = "System"
-        const val ADRENO_TEST_DRIVER = "Turnip-WoW-scheduler-test"
+        const val ADRENO_AIO_DRIVER = "Turnip-v27.0.0-r2"
         const val ADRENO_8XX_DRIVER = "Turnip-V32-RP6sched"
         const val GPU_DRIVER_PREFERENCE = "gpu_driver"
         const val MALI_GRAPHICS_OPTIONS = "resourceType=ahb,bcnEmulationType=software,bcnEmulation=none,bcnEmulationCache=0"
@@ -39,13 +39,12 @@ internal data class WowGraphicsProfile(
             GpuDriverOption(SYSTEM_VULKAN_DRIVER, "System Vulkan", null)
         val ADRENO_DRIVER_OPTIONS = listOf(
             GpuDriverOption(SYSTEM_VULKAN_DRIVER, "System Vulkan", null),
-            GpuDriverOption(ADRENO_TEST_DRIVER, "Turnip · WoW scheduler (test)", null),
             GpuDriverOption(ADRENO_8XX_DRIVER, "Turnip · V32 RP6sched", null),
-            GpuDriverOption("Turnip-v27.0.0", "Turnip v27.0.0 · Standard", null),
-            GpuDriverOption("Turnip-v27.0.0-A8xx", "Turnip v27.0.0 · A8xx", null),
+            GpuDriverOption(ADRENO_AIO_DRIVER, "Turnip v27.0.0", null),
         )
 
         private fun currentDriverId(driver: String): String = when (driver) {
+            "Turnip-v27.0.0", "Turnip-v27.0.0-A8xx", "Turnip-WoW-scheduler-test" -> ADRENO_AIO_DRIVER
             "PanVK-Mali-JimVulkan-1.5.0", "PanVK-Mali-JimVulkan-1.6.0" -> PANVK_JIMVULKAN_DRIVER
             else -> driver
         }
@@ -62,8 +61,6 @@ internal data class WowGraphicsProfile(
 
         private fun adrenoModel(renderer: String): Int? =
             adrenoModelPattern.find(renderer)?.groupValues?.get(1)?.toIntOrNull()
-
-        fun hasAdrenoSchedulerWarning(renderer: String): Boolean = adrenoModel(renderer) in incompatibleAdrenoModels
 
         fun recommendedDriver(model: String, renderer: String): String {
             if (model.startsWith("Pixel", ignoreCase = true) || renderer.contains("PowerVR", ignoreCase = true)) return SYSTEM_VULKAN_DRIVER
@@ -95,7 +92,7 @@ internal data class WowGraphicsProfile(
 
         fun normalizedGpuDriverSelection(saved: String?, legacy: String?, adreno: Boolean): String? {
             val stored = saved ?: legacy?.takeUnless { adreno } ?: return null
-            val normalized = if (adreno) stored else currentDriverId(stored)
+            val normalized = currentDriverId(stored)
             val options = if (adreno) ADRENO_DRIVER_OPTIONS else MALI_DRIVER_OPTIONS
             return options.firstOrNull { it.driver == normalized }?.driver
         }

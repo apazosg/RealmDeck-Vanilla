@@ -16,14 +16,14 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = android.app.Application::class)
 class VanillaGraphicsLaunchTest {
-    private val wowTurnip = "Turnip-WoW-scheduler-test"
+    private val aio = "Turnip-v27.0.0-r2"
     private val v32 = "Turnip-V32-RP6sched"
     private val adreno = WowGraphicsProfile.detect("Adreno 710", false)
     private val mali = WowGraphicsProfile.detect("Mali-G720", false)
 
     @Test
     fun profileAppliesDriverAndPreservesFamily() {
-        for ((driver, flags) in listOf("System" to "", wowTurnip to "noconform", v32 to "noconform,sysmem")) {
+        for ((driver, flags) in listOf("System" to "", aio to "", v32 to "noconform,sysmem")) {
             val profile = profileWithDriver(adreno, true, driver)
             assertEquals(driver, profile.driver)
             assertEquals(flags, profile.tuDebug)
@@ -42,7 +42,7 @@ class VanillaGraphicsLaunchTest {
     @Test
     fun reusedContainerReplacesTurnipConfigAndFlagsWhenSwitchingThroughSystem() {
         val container = Container("test")
-        for ((driver, flags) in listOf(wowTurnip to "noconform", "System" to "", v32 to "noconform,sysmem")) {
+        for ((driver, flags) in listOf(v32 to "noconform,sysmem", "System" to "", aio to "")) {
             container.loadData(configFor(profileWithDriver(adreno, true, driver)))
             assertEquals("Wrapper", container.graphicsDriver)
             assertEquals("vulkan", container.displayRenderer)
