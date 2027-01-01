@@ -651,6 +651,8 @@
     <string name="lsfg_flow_scale_desc">Lower is more stable; higher is smoother but can artifact.</string>
     <string name="lsfg_performance_mode">Performance mode</string>
     <string name="lsfg_present_mode">Present mode</string>
+    <string name="cf_launcher_gpu_recommended_label">Recommended</string>
+    <string name="cf_launcher_gpu_panvk_subtitle">%1$s · Mesa %2$s</string>
     <string name="lsfg_present_mode_desc">Mailbox is recommended. FIFO also works when the output frame rate (fps cap × multiplier) matches the screen refresh rate; below the refresh rate FIFO can look shaky.</string>
     <string name="lsfg_backend">Backend</string>
     <string name="lsfg_backend_desc">Legacy runs the lsfg-vk layer inside the game; Native runs frame generation in the app renderer</string>

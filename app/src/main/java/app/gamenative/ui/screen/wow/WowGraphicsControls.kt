@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -28,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import app.gamenative.ui.component.focusHighlight
@@ -107,10 +109,10 @@ internal fun WowGpuDriverControl(
             ) {
                 Icon(Icons.Default.Settings, contentDescription = null, tint = Color(0xFFC69A48), modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.cf_launcher_gpu_driver, family, selectedLabel), Modifier.weight(1f), color = Color(0xFFC69A48), fontSize = 12.sp)
+                Text(stringResource(R.string.cf_launcher_gpu_driver, family, selectedLabel), Modifier.weight(1f), color = Color(0xFFC69A48), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFFC69A48), modifier = Modifier.size(18.dp))
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.widthIn(min = 320.dp)) {
                 options.forEach { option ->
                     val optionLabel = when {
                         option.automatic -> context.getString(R.string.cf_launcher_gpu_automatic, recommendedLabel)
@@ -119,15 +121,16 @@ internal fun WowGpuDriverControl(
                     }
                     DropdownMenuItem(
                         text = {
-                            Column {
-                                Text(if (!option.automatic && option.driver == recommended) {
-                                    stringResource(R.string.cf_launcher_gpu_recommended, optionLabel)
-                                } else optionLabel)
+                            Column(Modifier.padding(vertical = 6.dp)) {
+                                Text(optionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (!option.automatic && option.driver == recommended) {
+                                    Text(stringResource(R.string.cf_launcher_gpu_recommended_label), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                                 option.panvkVersion?.let { version ->
-                                    Text(stringResource(R.string.cf_launcher_panvk_details, version.label, version.releaseDate, version.mesaVersion), fontSize = 12.sp)
+                                    Text(stringResource(R.string.cf_launcher_gpu_panvk_subtitle, version.releaseDate, version.mesaVersion), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (option.driver == WowGraphicsProfile.ADRENO_TEST_DRIVER && incompatibleAdreno) {
-                                    Text(stringResource(R.string.cf_launcher_adreno_compat_warning), fontSize = 12.sp)
+                                    Text(stringResource(R.string.cf_launcher_adreno_compat_warning), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         },
