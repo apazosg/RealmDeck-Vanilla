@@ -99,7 +99,7 @@ manually in Settings. These are the automatic choices, with device exceptions fi
 | Adreno 800–849 (including Snapdragon 8 Elite) | Turnip V32 |
 | Other Adreno GPUs, including 710, 720, 722, 732, 740, 750, and 850–899 | System Vulkan |
 
-Automatic follows the table. An explicit Zenith 26.3.1 selection stays on that version. Saved JimVulkan 1.5.0 and 1.6.0 selections now use 1.7.0.
+Automatic follows the table. On Mali, you can also select System Vulkan, Zenith 27.0.0 or JimVulkan 1.7.0 (r11). Saved Zenith 26.3.1 and beta.17 selections now use Zenith 27.0.0. Saved JimVulkan 1.5.0 and 1.6.0 selections use 1.7.0.
 
 Adreno users can manually select System Vulkan, Turnip · V32 RP6sched or Turnip v27.0.0 (Banners-AIO r2 for all Adreno GPUs).
 

@@ -124,6 +124,11 @@ android {
         jvmTarget = "17"
     }
 
+    androidResources {
+        // Previously staged ZIPs are untracked and may still exist in older checkouts.
+        ignoreAssetsPatterns.addAll(listOf("panvk-mali.zip", "panvk-mali-beta17.zip"))
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

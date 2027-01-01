@@ -186,12 +186,6 @@ public class AdrenotoolsManager {
     }
 
     public void setDriverById(EnvVars envVars, ImageFs imagefs, String adrenotoolsDriverId) {
-        if ("PanVK-Mali-beta17".equals(adrenotoolsDriverId)) {
-            File panvkDir = new File(adrenotoolsContentDir, adrenotoolsDriverId);
-            if (!new File(panvkDir, "meta.json").isFile() || !new File(panvkDir, "libvulkan_panfrost.so").isFile()) {
-                throw new IllegalStateException(app.gamenative.utils.LocaleHelper.INSTANCE.localize("Private Mali PanVK driver is missing or incomplete: " + panvkDir, "El controlador privado Mali PanVK falta o está incompleto: " + panvkDir));
-            }
-        }
         if (extractDriverFromResources(adrenotoolsDriverId) || enumarateInstalledDrivers().contains(adrenotoolsDriverId)) {
             String driverPath = adrenotoolsContentDir.getAbsolutePath() + "/" + adrenotoolsDriverId + "/";
             if (!getLibraryName(adrenotoolsDriverId).equals("")) {

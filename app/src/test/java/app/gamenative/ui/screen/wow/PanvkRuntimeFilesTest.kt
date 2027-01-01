@@ -12,11 +12,11 @@ class PanvkRuntimeFilesTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
 
     @Test
-    fun zenith2700RequiresItsOwnRuntimeFiles() {
-        val driver = WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER
+    fun jimVulkanRequiresItsOwnRuntimeFiles() {
+        val driver = WowGraphicsProfile.PANVK_JIMVULKAN_DRIVER
         val dir = extractStagedDriver(WowGraphicsProfile.panvkVersion(driver).asset)
         assertTrue(PanvkRuntimeFiles.isValidInstall(driver, dir))
-        assertFalse(PanvkRuntimeFiles.isValidInstall(WowGraphicsProfile.PANVK_DRIVER, dir))
+        assertFalse(PanvkRuntimeFiles.isValidInstall(WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, dir))
     }
 
     private fun extractStagedDriver(asset: String): File {
@@ -39,7 +39,7 @@ class PanvkRuntimeFilesTest {
 
     @Test
     fun pinsMatchStagedPanvkAndNoGlAssets() {
-        val dir = extractStagedDriver("panvk-mali.zip")
+        val dir = extractStagedDriver("panvk-mali-27.0.0.zip")
         assertTrue(PanvkRuntimeFiles.isValidInstall(dir))
         val shim = File(dir, "no-opengl/libGL.so.1")
         val original = shim.readBytes()
@@ -54,7 +54,7 @@ class PanvkRuntimeFilesTest {
     @Test
     fun metadataFirstPartialExtractionIsInvalidAndCanBeRetried() {
         val dir = temporaryFolder.newFolder("panvk")
-        File(dir, "meta.json").writeText("{\"name\": \"PanVK-Mali-beta17\", \"libraryName\": \"libvulkan_panfrost.so\"}")
+        File(dir, "meta.json").writeText("{\"name\": \"PanVK-Mali-27.0.0\", \"libraryName\": \"libvulkan_panfrost.so\"}")
         assertFalse(PanvkRuntimeFiles.isValidInstall(dir))
 
         File(dir, "libvulkan_panfrost.so").writeBytes(ByteArray(16))
@@ -71,7 +71,7 @@ class PanvkRuntimeFilesTest {
         File(dir, "no-opengl/libGL.so.1").writeBytes(byteArrayOf(0))
         assertFalse(PanvkRuntimeFiles.isValidInstall(dir))
 
-        File(dir, "meta.json").writeText("{\"name\": \"PanVK-Mali-beta17\", \"libraryName\": \"libvulkan_panfrost.so\"}")
+        File(dir, "meta.json").writeText("{\"name\": \"PanVK-Mali-27.0.0\", \"libraryName\": \"libvulkan_panfrost.so\"}")
         assertFalse(PanvkRuntimeFiles.isValidInstall(dir))
     }
 

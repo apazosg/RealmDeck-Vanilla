@@ -99,16 +99,24 @@ class WowGraphicsProfileTest {
         assertEquals(WowGraphicsProfile.ADRENO_8XX_DRIVER, WowGraphicsProfile.recommendedDriver("SM-G998B", "Adreno 830"))
         assertEquals(WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, WowGraphicsProfile.recommendedDriver("SM-G998U", "Mali-G78"))
         assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, WowGraphicsProfile.recommendedDriver("Pixel 6", "Mali-G78"))
-        assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver(WowGraphicsProfile.PANVK_DRIVER, null, automatic, false))
+        assertEquals(WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, WowGraphicsProfile.resolveSavedDriver(WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, null, automatic, false))
     }
 
     @Test
-    fun bothZenithVersionsRemainSelectable() {
-        val automatic = WowGraphicsProfile.recommendedDriver("Other", "Mali-G610")
-        assertEquals("PanVK-Mali-27.0.0", WowGraphicsProfile.resolveSavedDriver(null, null, automatic, false))
-        for (id in listOf("PanVK-Mali-26.3.1", "PanVK-Mali-27.0.0")) {
-            assertEquals(id, WowGraphicsProfile.normalizedGpuDriverSelection(id, null, false))
-            assertEquals(id, WowGraphicsProfile.resolveSavedDriver(null, id, automatic, false))
+    fun maliOptionsContainOnlySystemAndTheTwoBundledDrivers() {
+        assertEquals(
+            listOf("System Vulkan", "Zenith 27.0.0", "JimVulkan 1.7.0 (r11)"),
+            WowGraphicsProfile.MALI_DRIVER_OPTIONS.map { it.label },
+        )
+    }
+
+    @Test
+    fun bothZenithPreferenceKeysResolveRetiredVersionsTo2700() {
+        val current = "PanVK-Mali-27.0.0"
+        for (id in listOf("PanVK-Mali-26.3.1", "PanVK-Mali-beta17")) {
+            assertEquals(current, WowGraphicsProfile.normalizedGpuDriverSelection(id, null, false))
+            assertEquals(current, WowGraphicsProfile.normalizedGpuDriverSelection(null, id, false))
+            assertEquals(current, WowGraphicsProfile.panvkVersion(id).driver)
         }
     }
 
@@ -140,13 +148,13 @@ class WowGraphicsProfileTest {
 
     @Test
     fun savedDriverResolutionSupportsAutoLegacyAndInvalidValues() {
-        assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, WowGraphicsProfile.resolveSavedDriver(null, "System", WowGraphicsProfile.PANVK_DRIVER, false))
-        assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver(null, "unknown", WowGraphicsProfile.PANVK_DRIVER, false))
+        assertEquals(WowGraphicsProfile.SYSTEM_VULKAN_DRIVER, WowGraphicsProfile.resolveSavedDriver(null, "System", WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, false))
+        assertEquals(WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, WowGraphicsProfile.resolveSavedDriver(null, "unknown", WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, false))
         assertEquals(null, WowGraphicsProfile.normalizedGpuDriverSelection(null, "unknown", false))
-        assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.normalizedGpuDriverSelection(null, WowGraphicsProfile.PANVK_DRIVER, false))
+        assertEquals(WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, WowGraphicsProfile.normalizedGpuDriverSelection(null, WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, false))
         assertEquals(WowGraphicsProfile.ADRENO_8XX_DRIVER, WowGraphicsProfile.resolveSavedDriver("auto", null, WowGraphicsProfile.ADRENO_8XX_DRIVER, true))
-        assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver("bogus", null, WowGraphicsProfile.PANVK_DRIVER, false))
-        assertEquals(WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.resolveSavedDriver(null, WowGraphicsProfile.PANVK_DRIVER, WowGraphicsProfile.PANVK_DRIVER, true))
+        assertEquals(WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, WowGraphicsProfile.resolveSavedDriver("bogus", null, WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, false))
+        assertEquals(WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, WowGraphicsProfile.resolveSavedDriver(null, WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, true))
         assertEquals(null, WowGraphicsProfile.normalizedGpuDriverSelection(null, "System", true))
     }
 
@@ -154,7 +162,7 @@ class WowGraphicsProfileTest {
     fun selectingAutomaticClearsCurrentAndLegacyPreferences() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("vanilla", Context.MODE_PRIVATE)
-        prefs.edit().putString("gpu_driver", "System").putString("panvk_driver", "PanVK-Mali-26.3.1").commit()
+        prefs.edit().putString("gpu_driver", "System").putString("panvk_driver", WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER).commit()
         WowGraphicsProfile.saveGpuDriver(context, null)
         assertFalse(prefs.contains("gpu_driver"))
         assertFalse(prefs.contains("panvk_driver"))

@@ -8,8 +8,7 @@ Actualizado: **2026-12-02**. Configuración actual observada en fuentes de la ra
 |---|---|---|---|
 | Proton/Wine | `proton-11.0-14.1-arm64ec`, código `18`; WCP `DroidDeck-proton-11.0-14.1-arm64ec.wcp` | [The412Banner/proton-wine, `build-bionic-layers-20261124-v18`](https://github.com/The412Banner/proton-wine/releases/tag/build-bionic-layers-20261124-v18), fijado en [`fetch_components.sh`](../../tools/fetch_components.sh#L26-L27) | SHA-256 del WCP: `bf94176180e96584185835f9e80b168666f9fa752aa9583cfedb8fe493134ff6` ([manifiesto](../../tools/components.sha256)). |
 | DXVK | `3.2-upstream-arm64-1011dd9` | [doitsujin/dxvk, `1011dd97474a1c8c2608f3466429e4df45b36b7c`](https://github.com/doitsujin/dxvk/tree/1011dd97474a1c8c2608f3466429e4df45b36b7c), versión por defecto de [`build_dxvk_upstream.sh`](../../tools/build_dxvk_upstream.sh#L16-L17) | **Sin parches de fuente.** Compilación Windows ARM64 y empaquetado WCP propios; SHA-256 `c1a22ad24fbe03ff115a0061e080829ef70d3656b09cc91514b230b4d2c4ea57` ([manifiesto](../../tools/components.sha256)). |
-| PanVK Mali (default) | Zenith `27.0.0` (`521d5e60aa`), Mesa `27.0.0-devel`, 2026-12-26 | [panvk-kbase-v27.0.0](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v27.0.0) | Prerelease `universal-v6-v14`, `minApi=35`. `panvk-mali-27.0.0.zip` contains the unmodified driver and the same no-OpenGL shim as Zenith 26.3.1. |
-| PanVK Mali (manual) | Zenith `26.3.1`, revision `795ca7ff3e8` | [panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v26.3.1) | Repackaged without binary changes, `minApi=35`. Explicit selections stay on this version. |
+| PanVK Mali (default) | Zenith `27.0.0` (`521d5e60aa`), Mesa `27.0.0-devel`, 2026-12-26 | [panvk-kbase-v27.0.0](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v27.0.0) | Prerelease `universal-v6-v14`, `minApi=35`. Saved Zenith 26.3.1 and beta.17 selections resolve to `PanVK-Mali-27.0.0`. |
 | PanVK Mali (SM-G998B default) | JimVulkan `1.7.0` (r11), Mesa `27.0.0-devel`, 2026-12-16 | [mali-panvk v1.7.0](https://github.com/JimVulkan/mali-panvk/releases/tag/v1.7.0) | Saved 1.5.0 and 1.6.0 selections resolve to `PanVK-Mali-JimVulkan-1.7.0` so r10 files are not reused. Upstream reports fixes for D3D9 memory leaks, placed mappings in 32-bit Wine, exact BC7 decoding and MediaTek coherency. |
 | Wrapper Vulkan | GameNative `wrapper.tzst`; versión y commit de fuente no identificados | [Paquete GameNative](https://downloads.gamenative.app/graphics_driver/wrapper.tzst) | Se usa el binario del proveedor. Sus parches de fuente no están identificados; no se puede clasificar como upstream sin cambios. |
 | Hooks | `libmain_hook.so`, `libhook_impl.so`; sin versión identificada | Mismo paquete GameNative | Integración externa conservada sin cambios locales. |
@@ -31,6 +30,15 @@ En los ensayos de esa configuración se reportó un error fatal CSF de Mali, `VK
 | `Turnip-v27.0.0-r2` — all Adreno GPUs | [Banners-AIO r2](https://github.com/The412Banner/Banners-Turnip/releases/tag/v27.0.0-20270101-r2) | Manual only. The new ID prevents an existing `meta.json` from skipping extraction. Automatic keeps V32 on Adreno 800–849 and System Vulkan on other Adreno models. |
 
 Procedencia: [README](../../README.md#credits-and-how-it-works). Estos perfiles no forman parte de la configuración Mali indicada arriba.
+
+## Bundled Mali drivers
+
+System Vulkan uses no bundled driver. Both PanVK archives include the no-OpenGL shim. Installation checks the following SHA-256 hashes of `libvulkan_panfrost.so`, not the ZIP files:
+
+| Driver | Asset | SHA-256 |
+|---|---|---|
+| Zenith 27.0.0 | `panvk-mali-27.0.0.zip` | `96529f74c4e7d2eb0200c557e50c887157823b50ef68b264abf36a5c70f63388` |
+| JimVulkan 1.7.0 (r11) | `panvk-mali-jimvulkan-1.7.0.zip` | `7ec4ffa9cfd141f3e38f9b1999a9ed8e17d4acce4fa0cce88edb1567fe926482` |
 
 ## Identidad histórica de los binarios (2026-11-17)
 

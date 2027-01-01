@@ -14,9 +14,7 @@ internal data class WowGraphicsProfile(
     val mali: Boolean = false,
 ) {
     companion object {
-        const val PANVK_DRIVER = "PanVK-Mali-26.3.1"
         const val PANVK_ZENITH_2700_DRIVER = "PanVK-Mali-27.0.0"
-        const val PANVK_BETA_DRIVER = "PanVK-Mali-beta17"
         const val PANVK_JIMVULKAN_DRIVER = "PanVK-Mali-JimVulkan-1.7.0"
         const val SYSTEM_VULKAN_DRIVER = "System"
         const val ADRENO_AIO_DRIVER = "Turnip-v27.0.0-r2"
@@ -29,14 +27,12 @@ internal data class WowGraphicsProfile(
         private const val ADRENO_8XX = ADRENO_8XX_DRIVER
 
         val PANVK_VERSIONS = listOf(
-            PanvkVersion(PANVK_DRIVER, "Zenith 26.3.1", "panvk-mali.zip", "26.3.0-devel", "2026-10-31"),
             PanvkVersion(PANVK_ZENITH_2700_DRIVER, "Zenith 27.0.0", "panvk-mali-27.0.0.zip", "27.0.0-devel", "2026-12-26"),
-            PanvkVersion(PANVK_BETA_DRIVER, "Zenith beta.17", "panvk-mali-beta17.zip", "26.3.0-devel", "2026-10-07"),
             PanvkVersion(PANVK_JIMVULKAN_DRIVER, "JimVulkan 1.7.0 (r11)", "panvk-mali-jimvulkan-1.7.0.zip", "27.0.0-devel", "2026-12-16"),
         )
 
-        val MALI_DRIVER_OPTIONS = PANVK_VERSIONS.sortedByDescending { it.releaseDate }.map { GpuDriverOption(it.driver, it.label, it) } +
-            GpuDriverOption(SYSTEM_VULKAN_DRIVER, "System Vulkan", null)
+        val MALI_DRIVER_OPTIONS = listOf(GpuDriverOption(SYSTEM_VULKAN_DRIVER, "System Vulkan", null)) +
+            PANVK_VERSIONS.map { GpuDriverOption(it.driver, it.label, it) }
         val ADRENO_DRIVER_OPTIONS = listOf(
             GpuDriverOption(SYSTEM_VULKAN_DRIVER, "System Vulkan", null),
             GpuDriverOption(ADRENO_8XX_DRIVER, "Turnip · V32 RP6sched", null),
@@ -45,6 +41,7 @@ internal data class WowGraphicsProfile(
 
         private fun currentDriverId(driver: String): String = when (driver) {
             "Turnip-v27.0.0", "Turnip-v27.0.0-A8xx", "Turnip-WoW-scheduler-test" -> ADRENO_AIO_DRIVER
+            "PanVK-Mali-26.3.1", "PanVK-Mali-beta17" -> PANVK_ZENITH_2700_DRIVER
             "PanVK-Mali-JimVulkan-1.5.0", "PanVK-Mali-JimVulkan-1.6.0" -> PANVK_JIMVULKAN_DRIVER
             else -> driver
         }

@@ -136,7 +136,7 @@ class VanillaSentryInitializerTest {
 
         assertTrue(quota().tryAcquire("PanVK-Mali-27.0.0"))
         assertFalse(quota().tryAcquire("PanVK-Mali-27.0.0"))
-        assertTrue(quota().tryAcquire("PanVK-Mali-26.3.1"))
+        assertTrue(quota().tryAcquire("PanVK-Mali-JimVulkan-1.7.0"))
         assertTrue(quota().tryAcquire("System"))
         assertTrue(quota().tryAcquire(null))
         assertFalse(quota().tryAcquire("fifth"))
