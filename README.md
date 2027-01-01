@@ -4,11 +4,11 @@ RealmDeck Vanilla is an independent Android launcher for [OctoWoW](https://octow
 It downloads the Windows World of Warcraft 1.12 client, sets up the game, and adds
 controls designed for a touchscreen. No root access is required.
 
-[Download v0.4.1](https://github.com/apazosg/RealmDeck-Vanilla/releases/tag/v0.4.1) ·
+[Download latest release](https://github.com/apazosg/RealmDeck-Vanilla/releases/latest) ·
 [Website](https://realmdeck.fyi) · [GitHub Issues](https://github.com/apazosg/RealmDeck-Vanilla/issues) ·
 [Support on Ko-fi](https://ko-fi.com/realmdeck)
 
-**0.4.1** · 31 December 2026 · `app.realmdeck.vanilla` · version code `261`
+**In development: 0.5.0-beta.1** · `app.realmdeck.vanilla` · version code `271`
 
 ## Install and play
 
@@ -16,8 +16,7 @@ You'll need an ARM64 device running Android 10 or later, an OctoWoW account,
 and about 10 GB of free space for the client in addition to the app. Use Wi-Fi
 for the first download. Neither the APK nor this repository includes game files.
 
-1. Download [RealmDeck-Vanilla-0.4.1.apk](https://github.com/apazosg/RealmDeck-Vanilla/releases/download/v0.4.1/RealmDeck-Vanilla-0.4.1.apk) (about 198 MB) from GitHub Releases or the website.
-   The release also includes a [SHA-256 checksum](https://github.com/apazosg/RealmDeck-Vanilla/releases/download/v0.4.1/RealmDeck-Vanilla-0.4.1.apk.sha256).
+1. Download the APK from [GitHub Releases](https://github.com/apazosg/RealmDeck-Vanilla/releases/latest) or the website. The release includes a SHA-256 checksum.
 2. Install the APK and open RealmDeck Vanilla.
 3. Grant **All files access** when prompted so the launcher can manage the client folder.
 4. Tap **DOWNLOAD**. A foreground service shows progress in a notification.
@@ -72,6 +71,18 @@ come from recent whispers, your target, online friends, and nearby players.
 Turn off **Chat** in Settings if you prefer the game's chat interface.
 
 ## Graphics and devices
+
+In 0.5.0-beta.1, open **Settings → Game → Graphics → HD graphics (OctoWoW)**
+for optional textures. Choose **Standard** (~10 GB) or **Ultra HD** (~11.6 GB),
+then **Download** and **Apply**. The launcher checks free space, downloads from
+[the official sources](https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/index.html)
+and verifies each file. No packs ship in the APK. After cancellation or a network
+failure, use **Download** again to resume.
+
+**Check** compares the selected set with the live files in `Data` and reports
+missing, damaged or extra patches. **Off** restores the original files and keeps
+the downloads. **Remove** restores originals and deletes managed downloads.
+Changes take effect on the next launch, independently of the GPU driver.
 
 Choose a quality preset, fit 720p or 1080p to your display, or use a fixed
 1280 × 720 resolution. Render scale ranges from 33% to 200% and affects the

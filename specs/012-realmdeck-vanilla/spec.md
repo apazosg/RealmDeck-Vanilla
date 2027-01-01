@@ -103,3 +103,12 @@ For executed touch phases keep integer `*_avg_us`, `*_max_ms` and `*_count`. `ca
 - **Auxiliary bar change set (`60f9a47` through `3ebe04d`, including `9a29b9b`):** changed [`RealmDeckAux.lua`](../../realmdeck-core/src/main/assets/touch/RealmDeckAux.lua), added [`AuxTotemEmblem.tga`](../../realmdeck-core/src/main/assets/touch/AuxTotemEmblem.tga) and added three Lua test files: [`auxbar-harness.lua`](../../realmdeck-core/src/test/lua/auxbar-harness.lua), [`auxbar-smoke.lua`](../../realmdeck-core/src/test/lua/auxbar-smoke.lua) and [`auxbar-smoke-shaman.lua`](../../realmdeck-core/src/test/lua/auxbar-smoke-shaman.lua). `Touch.lua` was not changed by this series. To inspect the file list: `git diff --name-status 60f9a47^ 3ebe04d`.
 - **Verified in execution (auxiliary bar change set):** Lua 5.0.3 smokes passed for `DRUID`, `HUNTER` and `WARLOCK` (`/tmp/opencode/auxbar-smoke.lua`) and for shamans in `esES` and `enUS` (`/tmp/opencode/auxbar-smoke-shaman.lua`). `./gradlew :realmdeck-vanilla:testModernDebugUnitTest -q` also passed. The Lua smokes use mocked client APIs.
 - **Pending:** hands-on touch verification of the auxiliary bar in the real Vanilla client, including totem dragging and AUX editor gestures. Device validation remains pending for the other touch flows, auto login, live catalog/updates, camera, AutoLoot, bags and chat. General device compatibility and OctoWoW server behavior are not established.
+
+## HD graphics (OctoWoW v1.2.7)
+
+- HD1: In 0.5.0-beta.1 (271), an optional entry under Game → Graphics opens a modal offering Off, Standard (~10 GB) and Ultra HD (~11.6 GB) through the shared selector, with download percentage, applied mode and free space.
+- HD2: Download from the official hosts only. Check space first, resume cancelled or interrupted files with Range, and verify exact length and SHA-256 before promotion. Failures must not change the live set.
+- HD3: Apply swaps T and adds U/V for Ultra. Off restores originals and retains disabled packs; Remove also clears managed downloads. Changes take effect next launch without modifying spec 011.
+- HD4: Check reports missing, corrupt and unexpected patch archives in Data without modifying them.
+
+The 0.5.0 preparation also includes the consolidated Turnip choices and Banners-AIO r2 from `c9b6c83`. The Poco (Mali G925) result of 60 FPS at High is user-reported, not a launcher test. See [design](design.md) and [verification](tasks.md).

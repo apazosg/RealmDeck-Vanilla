@@ -427,6 +427,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                     quality = it
                     settings.edit().putString("graphics_quality", it).apply()
                 }
+                VanillaHdSettings(gamePath, !busy)
                 Text("Camera distance: ${if (customCamera) camera.roundToInt().toString() else "Client default"}", color = gold)
                 Slider(value = camera, valueRange = 1f..50f, onValueChange = {
                     camera = it.roundToInt().toFloat()

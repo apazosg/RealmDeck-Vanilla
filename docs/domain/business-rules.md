@@ -14,3 +14,7 @@ Todas las reglas siguientes llevan la etiqueta **Implementado (inspección está
 **Reportado.** Documentos históricos y notas de usuario contienen impresiones de uso/dispositivos que no deben generalizarse ni elevarse a reglas de producto.
 
 **Pendiente.** Las especificaciones existentes son baseline documental; no hay aquí confirmación de que se hayan aprobado como requisitos de producto, ni se establece jerarquía normativa frente al código o los reportes. Esta documentación no resuelve esos asuntos ni propone cambios funcionales. Véanse [especificaciones](../../specs/001-client-installation-update/spec.md) y [compatibility-evidence.md](compatibility-evidence.md).
+
+## Optional Vanilla graphics (0.5.0-beta.1, code 271)
+
+HD is off by default. Selecting a pack does not install it. Standard uses 15 MPQs; Ultra replaces T and adds U and V. Download progress measures bytes, not integrity. Apply verifies the selected set first. Check compares exact filenames, lengths and SHA-256 against live `Data` and flags unexpected nonnumeric `patch-*.mpq` files, not stock numbered patches. Off and Remove restore displaced files including `patch-A.mpq`; only Remove discards staged downloads. Driver selection (including Turnip Banners-AIO r2) and graphics quality are independent of packs.

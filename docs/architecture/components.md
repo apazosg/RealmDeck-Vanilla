@@ -19,3 +19,7 @@
 **Implementado (inspección estática).** Hilt aparece en la aplicación y la actividad; estado de UI se distribuye además entre Compose, `ViewModel`, `PrefManager` y preferencias Android. No se encontró entidad Room en los componentes revisados; no debe inferirse una base relacional. La pantalla grande no implica una arquitectura modular por capas que el código no defina explícitamente.
 
 La relación de inicio y capas de gráficos está en [overview.md](overview.md) y [runtime-native.md](runtime-native.md). Contratos de servicio y fallos observados: [integrations.md](integrations.md).
+
+## Vanilla HD graphics
+
+`VanillaHdSettings` opens the shared `WowChoiceDialog` from Graphics and uses `WowChoice` and `WowLauncherButton`. `VanillaHdManifest` pins official v1.2.7 URLs, exact HTTP lengths and SHA-256 values. `VanillaHdDownload` resumes `.part` files with Range, restarting on HTTP 200. Only verified files become `.disabled` under `Data/.realmdeck-hd`. Digest keys distinguish both T variants. `HdManager` renames files on the same volume, preserves original names under `backup`, reverses completed moves on exceptions and records the applied mode with a marker. No change to ClassicAPI, `dlls.txt` or startup. See [spec 012](../../specs/012-realmdeck-vanilla/spec.md).

@@ -141,7 +141,7 @@ internal fun WowGpuDriverControl(
 }
 
 @Composable
-private fun WowChoiceDialog(title: String, onDismiss: () -> Unit, options: @Composable () -> Unit) {
+internal fun WowChoiceDialog(title: String, onDismiss: () -> Unit, options: @Composable () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier.padding(12.dp).widthIn(max = 440.dp).fillMaxWidth(),
