@@ -1,5 +1,13 @@
 # Sentry issue triage — realmdeck / realmdeck-vanilla
 
+## REALMDECK-VANILLA-5 — 0.5.0 fix (2027-01-01)
+
+Most of the 99 events in 24 hours had exit 0 and `last_phase = launch_ready`. That phase precedes `onLaunch`, so only exit 0 **after the first frame** suppresses `launch_returned_to_launcher`. Eligible sessions still emit `vanilla_perf`.
+
+Unexpected returns before rendering (even exit 0), nonzero exits and missing status still report an error. Bionic and glibc supply `guest_exit_status` (129–192 also set `guest_signal = status - 128`); guest exec failure retains `launch_failed`. The missing-container and XServer no-process paths have no status, not an implied zero. Explicitly requested exits remain excluded.
+
+## Historical snapshot
+
 Estado a 30-dic-2026 13:30 UTC. Revisar con `sentry issue list realmdeck/realmdeck-vanilla --period 24h` y
 `sentry events REALMDECK-VANILLA-<n> --json`.
 

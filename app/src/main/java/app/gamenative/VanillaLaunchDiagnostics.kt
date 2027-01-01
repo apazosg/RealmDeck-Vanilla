@@ -25,7 +25,7 @@ internal object VanillaLaunchDiagnostics {
 
     private val lock = Any()
     private var active = false
-    private var launchFailureReported = false
+    private var launchOutcomeHandled = false
     private var startedAt = 0L
     private var launchId = ""
     private var phase = "idle"
@@ -109,7 +109,7 @@ internal object VanillaLaunchDiagnostics {
 
     internal fun begin(data: Map<String, Any>) = synchronized(lock) {
         active = true
-        launchFailureReported = false
+        launchOutcomeHandled = false
         startedAt = now()
         launchId = UUID.randomUUID().toString().take(8)
         generation++
@@ -230,8 +230,8 @@ internal object VanillaLaunchDiagnostics {
                     emitPendingDegradationLocked()
                     if (launchPendingLocked() && status == -1)
                         capture(IllegalStateException("guest exec failed"), "launch_failed", status)
-                    else if (active && !exiting && !launchFailureReported && status != -1)
-                        capture(null, "launch_returned_to_launcher", status)
+                    else if (status != -1)
+                        reportReturnLocked(status)
                     if (pendingDegradation) {
                         pendingDegradation = false
                         capture(null, "graphics_degraded_exit", status)
@@ -244,7 +244,7 @@ internal object VanillaLaunchDiagnostics {
         }
     }
 
-    private fun launchPendingLocked() = active && !firstFrameSeen && !launchFailureReported
+    private fun launchPendingLocked() = active && !firstFrameSeen && !launchOutcomeHandled
 
     internal fun isPending(): Boolean = synchronized(lock) { launchPendingLocked() }
 
@@ -257,7 +257,7 @@ internal object VanillaLaunchDiagnostics {
 
     internal fun preparationFailed(error: Throwable) = synchronized(lock) {
         if (!launchPendingLocked()) return@synchronized
-        launchFailureReported = true
+        launchOutcomeHandled = true
         capture(error, "launch_failed", null)
     }
 
@@ -657,9 +657,15 @@ internal object VanillaLaunchDiagnostics {
 
     internal fun returned(exitStatus: Int? = null) = synchronized(lock) {
         finishPerfLocked()
-        if (exiting || launchFailureReported || !active) return@synchronized
-        if (!firstFrameSeen && !launchPendingLocked()) return@synchronized
-        launchFailureReported = true
+        reportReturnLocked(exitStatus)
+    }
+
+    private fun reportReturnLocked(exitStatus: Int?) {
+        if (exiting || launchOutcomeHandled || !active) return
+        launchOutcomeHandled = true
+        // launch_ready precedes guest startup. Only rendering proves startup succeeded;
+        // a missing status from the UI is not evidence of a clean exit.
+        if (exitStatus == 0 && firstFrameSeen) return
         capture(null, "launch_returned_to_launcher", exitStatus)
     }
 

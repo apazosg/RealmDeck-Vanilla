@@ -74,7 +74,7 @@ Characterize the RealmDeck Vanilla build, separate from Realmdeck (WoW Forever),
 | ID | Scenario | Expected behavior |
 |---|---|---|
 | V012-D1 | A Vanilla launch fails during preparation or guest startup | `launch_failed` reports the exception or failure status and last phase. When available, include the effective guest configuration, driver fingerprints and recent startup logs. |
-| V012-D2 | The game returns to the launcher before a first frame or world entry | `launch_returned_to_launcher` reports the early return once, with elapsed time, last status, effective configuration and available startup logs. Do not report a normal exit after rendering. |
+| V012-D2 | The game unexpectedly returns to the launcher | Report `launch_returned_to_launcher` once with elapsed time, last status, effective configuration and available startup logs. Only exit 0 after the first frame is normal: keep `vanilla_perf` but omit the error. Report pre-frame exits, nonzero exits and unknown returns; guest exec failure remains `launch_failed`. |
 | V012-D3 | Building Vanilla with or without a Sentry upload token | Both builds work; only the token-enabled build uploads the R8 mapping. No source context or native symbols are uploaded. |
 | V012-D4 | Using a Sentry-configured Vanilla build | Send errors, anonymous sessions and sampled traces, without account data, screenshots or view hierarchies. Forever does not initialize or package Sentry. |
 | V012-D5 | Launching Turnip on Adreno 710/720/732 with a saved `TU_DEBUG` | The final guest environment retains other options (for example `noconform`) but uses `gmem` instead of `sysmem`. Unaffected devices and drivers retain their normal settings. |
@@ -111,4 +111,4 @@ For executed touch phases keep integer `*_avg_us`, `*_max_ms` and `*_count`. `ca
 - HD3: Apply swaps T and adds U/V for Ultra. Off restores originals and retains disabled packs; Remove also clears managed downloads. Changes take effect next launch without modifying spec 011.
 - HD4: Check reports missing, corrupt and unexpected patch archives in Data without modifying them.
 
-The 0.5.0 preparation also includes the consolidated Turnip choices and Banners-AIO r2 from `c9b6c83`. The Poco (Mali G925) result of 60 FPS at High is user-reported, not a launcher test. See [design](design.md) and [verification](tasks.md).
+The 0.5.0 scope includes consolidated Turnip choices and Banners-AIO r2 (`c9b6c83`), optional HD graphics (`4ae04f5`) and the normal-exit Sentry fix (V012-D2, REALMDECK-VANILLA-5). The Poco (Mali G925) result of 60 FPS at High is user-reported, not a launcher test. See [design](design.md) and [verification](tasks.md).

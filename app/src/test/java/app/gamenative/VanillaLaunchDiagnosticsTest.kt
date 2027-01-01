@@ -76,6 +76,34 @@ class VanillaLaunchDiagnosticsTest {
     }
 
     @Test
+    fun cleanExitsAfterRenderingAreSilentButUnknownReturnStillReports() {
+        VanillaLaunchDiagnostics.reporter = testReporter
+        val appFiles = createTempDir()
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        VanillaLaunchDiagnostics.breadcrumb("launch_ready")
+        val guest = VanillaLaunchDiagnostics.prepareGuest(EnvVars(), appFiles)!!
+        VanillaLaunchDiagnostics.frameUpdate()
+        guest.terminated(0)
+        VanillaLaunchDiagnostics.returned()
+        appFiles.deleteRecursively()
+
+        VanillaLaunchDiagnostics.begin(emptyMap())
+        VanillaLaunchDiagnostics.frameUpdate()
+        VanillaLaunchDiagnostics.returned(0)
+        VanillaLaunchDiagnostics.returned()
+
+        // The serial reporter must deliver this next session's return first.
+        VanillaLaunchDiagnostics.begin(mapOf("session" to "unknown"))
+        VanillaLaunchDiagnostics.frameUpdate()
+        VanillaLaunchDiagnostics.returned()
+        val outcome = awaitOutcome()
+        assertEquals("launch_returned_to_launcher", outcome.event)
+        assertFalse(outcome.data.containsKey("guest_exit_status"))
+        assertEquals("unknown", outcome.data["session"])
+        assertEquals(1, outcomes.size)
+    }
+
+    @Test
     fun launchIdIsAvailableAndIncludedInBreadcrumbs() {
         val ids = mutableListOf<String?>()
         VanillaLaunchDiagnostics.reporter = object : VanillaLaunchDiagnostics.Reporter {
@@ -135,6 +163,8 @@ class VanillaLaunchDiagnosticsTest {
         guest.terminated(0)
 
         val outcome = awaitOutcome()
+        assertEquals("launch_returned_to_launcher", outcome.event)
+        assertEquals(0, outcome.data["guest_exit_status"])
         assertEquals("noconform,gmem", outcome.data["TU_DEBUG"])
         val log = outcome.data["_launch_log"] as String
         assertTrue(log.toByteArray(Charsets.UTF_8).size <= 64 * 1024)
@@ -169,6 +199,7 @@ class VanillaLaunchDiagnosticsTest {
         val current = VanillaLaunchDiagnostics.prepareGuest(EnvVars(), appFiles)!!
         stale.terminated(9)
         current.started(42)
+        VanillaLaunchDiagnostics.frameUpdate()
         current.line("token=abc123 /data/user/0/app/private Vulkan error")
         current.terminated(139)
 
@@ -583,7 +614,7 @@ class VanillaLaunchDiagnosticsTest {
             clock += 2_000L
             VanillaLaunchDiagnostics.watchdogTick()
         }
-        VanillaLaunchDiagnostics.returned()
+        VanillaLaunchDiagnostics.returned(0)
         assertTrue(latch.await(5, TimeUnit.SECONDS))
         val data = synchronized(reports) { reports.single() }
         assertEquals(60_000L, data["active_duration_ms"])
