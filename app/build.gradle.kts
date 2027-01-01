@@ -57,8 +57,8 @@ android {
                 .asText.map(String::trim).getOrElse("")
         }
 
-        versionCode = 269
-        versionName = "0.4.2-beta.8"
+        versionCode = 270
+        versionName = "0.4.2"
 
         buildConfigField("boolean", "GOLD", "false")
         val iconValue = if (vanillaClient) "@mipmap/ic_launcher" else "@mipmap/ic_launcher_alt"
