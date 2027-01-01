@@ -31,6 +31,9 @@ object TfgVkManager {
                 (container.graphicsDriverVersion.equals("System", ignoreCase = true) &&
                     container.graphicsDriver.equals("wrapper-gamenative", ignoreCase = true)))
 
+    internal fun pacingEnabled(container: Container): Boolean =
+        container.id != VANILLA_CONTAINER_ID || container.getExtra("fpsLimiterEnabled") != "false"
+
     private fun runtimeDir(container: Container) = File(container.rootDir, ".config/tfg")
 
     private val currentTarget = MutableStateFlow<Int?>(null)
@@ -67,7 +70,7 @@ object TfgVkManager {
             .filter { it.isNotBlank() && it != LAYER_NAME }
 
         // TFG paces original frames even when frame generation is off.
-        if (container.id == VANILLA_CONTAINER_ID && container.getExtra("fpsLimiterEnabled") == "false") {
+        if (!pacingEnabled(container)) {
             envVars.put("VK_INSTANCE_LAYERS", existingLayers.joinToString(":"))
             return false
         }

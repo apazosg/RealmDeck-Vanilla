@@ -83,6 +83,7 @@ internal object VanillaLaunchDiagnostics {
     private var perfLastAt = 0L
     private var perfLastRendererFrames = 0L
     private var perfLastWindowUpdates = 0L
+    private var perfWindowUpdates = 0L
     private var perfTotalFrames = 0L
     private var perfActiveDuration = 0L
     private var perfSampleCount = 0
@@ -143,6 +144,7 @@ internal object VanillaLaunchDiagnostics {
         perfLastAt = 0L
         perfLastRendererFrames = 0L
         perfLastWindowUpdates = 0L
+        perfWindowUpdates = 0L
         perfTotalFrames = 0L
         perfActiveDuration = 0L
         perfSampleCount = 0
@@ -283,6 +285,10 @@ internal object VanillaLaunchDiagnostics {
         }
     }
 
+    internal fun displayRefreshChanged(hz: Int) = synchronized(lock) {
+        if (active && !exiting) extras["display_refresh_hz"] = hz
+    }
+
     internal fun rendererFrameUpdate() = synchronized(lock) {
         if (!active || exiting || !foreground || suspended || mappedWindowIds.isEmpty()) return@synchronized
         rendererFrames++
@@ -383,6 +389,7 @@ internal object VanillaLaunchDiagnostics {
         if (elapsed <= 0L) return
         advancePerfHudLocked(at)
         val delta = activeDelta(rendererFrames - perfLastRendererFrames, windowUpdates - perfLastWindowUpdates)
+        perfWindowUpdates += windowUpdates - perfLastWindowUpdates
         perfTotalFrames += delta
         val fps = delta * 1_000.0 / elapsed
         perfSampleCount++
@@ -410,7 +417,8 @@ internal object VanillaLaunchDiagnostics {
                 accumulated >= rank
             }.key * 10).roundToLong()
         }
-        val contextKeys = setOf("model", "container_driver", "container_resolution", "display_renderer", "render_scale_percent")
+        val contextKeys = setOf("model", "container_driver", "container_resolution", "display_renderer", "render_scale_percent",
+            "fps_limit_enabled", "display_refresh_hz")
         val data = LinkedHashMap<String, Any>()
         for (key in contextKeys) extras[key]?.let { data[key] = it }
         extras["screen_size"]?.takeUnless { it == data["container_resolution"] }?.let { data["screen_size"] = it }
@@ -418,6 +426,7 @@ internal object VanillaLaunchDiagnostics {
         data["active_duration_ms"] = perfActiveDuration
         addFrameContextLocked(data, perf = true)
         data["sample_count"] = perfSampleCount
+        data["window_updates_avg_x10"] = (perfWindowUpdates * 10_000.0 / perfActiveDuration).roundToLong()
         data["fps_avg_x10"] = (perfTotalFrames * 10_000.0 / perfActiveDuration).roundToLong()
         data["fps_p10_x10"] = percentileX10(10)
         data["fps_p50_x10"] = percentileX10(50)

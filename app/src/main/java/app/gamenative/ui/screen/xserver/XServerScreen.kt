@@ -484,8 +484,27 @@ fun XServerScreen(
         ContainerUtils.getContainer(context, appId)
     }
     val activity = remember(context) { BrightnessManager.findActivity(context) }
-    if (activity != null && TfgVkManager.isTarget(container)) {
+    if (activity != null && TfgVkManager.isTarget(container) && TfgVkManager.pacingEnabled(container)) {
         TfgDisplayPreference(container, view, activity.window)
+    }
+
+    if (BuildConfig.VANILLA_CLIENT && appId == VANILLA_CONTAINER_ID) {
+        DisposableEffect(view) {
+            val manager = context.getSystemService(DisplayManager::class.java)
+            fun recordRefresh() {
+                view.display?.refreshRate?.takeIf { it > 0f }?.let {
+                    app.gamenative.VanillaLaunchDiagnostics.displayRefreshChanged(it.roundToInt())
+                }
+            }
+            val listener = object : DisplayManager.DisplayListener {
+                override fun onDisplayAdded(displayId: Int) = Unit
+                override fun onDisplayRemoved(displayId: Int) = Unit
+                override fun onDisplayChanged(displayId: Int) = recordRefresh()
+            }
+            manager?.registerDisplayListener(listener, null)
+            recordRefresh()
+            onDispose { manager?.unregisterDisplayListener(listener) }
+        }
     }
 
     DisposableEffect(activity) {
@@ -4174,6 +4193,7 @@ private fun setupXEnvironment(
             "display_renderer" to if (container.graphicsDriver == "virgl" || container.displayRenderer.equals("gl", true)) "gl" else "vulkan",
             "container_resolution" to xServer.screenInfo.toString(),
             "container_driver" to container.graphicsDriverVersion,
+            "fps_limit_enabled" to if (initialFpsLimiterEnabled(container)) 1 else 0,
         ))
     }
     guestProgramLauncherComponent.envVars = EnvVars().apply { putAll(envVars) }

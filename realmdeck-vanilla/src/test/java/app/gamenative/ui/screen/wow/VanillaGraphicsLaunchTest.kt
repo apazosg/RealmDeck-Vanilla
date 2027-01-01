@@ -90,12 +90,14 @@ class VanillaGraphicsLaunchTest {
         assertEquals("false", container.getExtra("fpsLimiterEnabled"))
         assertEquals("60", container.getExtra("fpsLimiterTarget"))
 
+        assertFalse(TfgVkManager.pacingEnabled(container))
         val env = EnvVars().apply { put("VK_INSTANCE_LAYERS", "VK_LAYER_TFG_framegen:other") }
         assertFalse(TfgVkManager.applyLaunchEnv(context, container, env))
         assertEquals("other", env["VK_INSTANCE_LAYERS"])
 
         prefs.edit().putBoolean(VANILLA_FPS_LIMIT_ENABLED, true).commit()
         applyVanillaFpsLimiter(container, prefs.getBoolean(VANILLA_FPS_LIMIT_ENABLED, true))
+        assertTrue(TfgVkManager.pacingEnabled(container))
         assertEquals("true", container.getExtra("fpsLimiterEnabled"))
         assertEquals("60", container.getExtra("fpsLimiterTarget"))
     }

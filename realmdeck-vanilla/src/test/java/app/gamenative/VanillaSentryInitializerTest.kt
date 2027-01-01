@@ -62,7 +62,8 @@ class VanillaSentryInitializerTest {
             breadcrumbs = listOf(Breadcrumb())
             extras = mapOf("log" to "excluded")
             contexts["device"] = mapOf("id" to "device-id")
-            contexts["vanilla_perf"] = mapOf("fps_avg_x10" to 530L, "touch_failure_dist" to mapOf("copy" to 2), "path" to "excluded")
+            contexts["vanilla_perf"] = mapOf("fps_avg_x10" to 530L, "fps_limit_enabled" to 0,
+                "display_refresh_hz" to 120, "window_updates_avg_x10" to 1500L, "touch_failure_dist" to mapOf("copy" to 2), "path" to "excluded")
         }
         val attachment = Attachment(byteArrayOf(1), "excluded")
         val hint = Hint.withAttachment(attachment).apply { screenshot = attachment }
@@ -75,7 +76,8 @@ class VanillaSentryInitializerTest {
         assertTrue(event.breadcrumbs.isNullOrEmpty())
         assertTrue(event.extras.isNullOrEmpty())
         assertEquals(1, event.contexts.size())
-        assertEquals(mapOf("fps_avg_x10" to 530L, "touch_failure_dist" to mapOf("copy" to 2)), event.contexts["vanilla_perf"])
+        assertEquals(mapOf("fps_avg_x10" to 530L, "fps_limit_enabled" to 0,
+                "display_refresh_hz" to 120, "window_updates_avg_x10" to 1500L, "touch_failure_dist" to mapOf("copy" to 2)), event.contexts["vanilla_perf"])
         assertEquals(SentryLevel.INFO, event.level)
         assertEquals(listOf("vanilla_perf"), event.fingerprints)
         assertTrue(hint.attachments.isEmpty())
@@ -126,18 +128,22 @@ class VanillaSentryInitializerTest {
     @Test
     fun perfQuotaPersistsAcrossReporterInstancesAndReopensAtOneHour() {
         var now = 0L
-        var last = -1L
+        var last = emptyMap<String, Long>()
         fun quota() = VanillaPerfQuota({ now }, { last }) {
             last = it
             true
         }
 
-        assertTrue(quota().tryAcquire())
-        assertFalse(quota().tryAcquire())
+        assertTrue(quota().tryAcquire("PanVK-Mali-27.0.0"))
+        assertFalse(quota().tryAcquire("PanVK-Mali-27.0.0"))
+        assertTrue(quota().tryAcquire("PanVK-Mali-26.3.1"))
+        assertTrue(quota().tryAcquire("System"))
+        assertTrue(quota().tryAcquire(null))
+        assertFalse(quota().tryAcquire("fifth"))
         now = 3_599_999L
-        assertFalse(quota().tryAcquire())
+        assertFalse(quota().tryAcquire("PanVK-Mali-27.0.0"))
         now++
-        assertTrue(quota().tryAcquire())
-        assertFalse(quota().tryAcquire())
+        assertTrue(quota().tryAcquire("PanVK-Mali-27.0.0"))
+        assertFalse(quota().tryAcquire("PanVK-Mali-27.0.0"))
     }
 }

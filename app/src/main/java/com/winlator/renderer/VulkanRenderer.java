@@ -1,5 +1,6 @@
 package com.winlator.renderer;
 
+import app.gamenative.BuildConfig;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -941,7 +942,7 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
     public float getMagnifierZoom() { return magnifierZoom; }
     public void setUnviewableWMClasses(String... classes) { this.unviewableWMClasses = classes; }
     private int fpsLimit = 0;
-    private int refreshRateLimit = 60;
+    private int refreshRateLimit = BuildConfig.VANILLA_CLIENT ? 0 : 60;
     private int     pendingPresentMode    = 2;
     private int     pendingFilterMode     = 0;
     private boolean pendingSwapRB         = false;
@@ -960,7 +961,7 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
         this.fpsLimit = limit;
         if (android.os.Build.VERSION.SDK_INT >= 30 && scanoutGameSC != null) {
             float targetFps = limit > 0 ? (float)limit
-                : xServerView.getDisplay() != null
+                : BuildConfig.VANILLA_CLIENT ? 0f : xServerView.getDisplay() != null
                     ? xServerView.getDisplay().getRefreshRate() : 60f;
             new android.view.SurfaceControl.Transaction()
                 .setFrameRate(scanoutGameSC, targetFps,
@@ -977,7 +978,7 @@ public class VulkanRenderer implements WindowManager.OnWindowModificationListene
     private void applyScanoutFrameRateHint() {
         if (android.os.Build.VERSION.SDK_INT < 30 || scanoutGameSC == null) return;
         float targetFps = refreshRateLimit > 0 ? (float)refreshRateLimit
-            : xServerView.getDisplay() != null
+            : BuildConfig.VANILLA_CLIENT ? 0f : xServerView.getDisplay() != null
                 ? xServerView.getDisplay().getRefreshRate() : 60f;
         new android.view.SurfaceControl.Transaction()
             .setFrameRate(scanoutGameSC, targetFps,

@@ -656,13 +656,15 @@ class VanillaLaunchDiagnosticsTest {
         VanillaLaunchDiagnostics.reporter = perfReporter(latch, reports)
         var clock = 1_000L
         VanillaLaunchDiagnostics.clockMillis = { clock }
-        VanillaLaunchDiagnostics.begin(mapOf("screen_size" to "1412x652", "container_resolution" to "1412x652"))
+        VanillaLaunchDiagnostics.begin(mapOf("screen_size" to "1412x652", "container_resolution" to "1412x652", "fps_limit_enabled" to 0))
+        VanillaLaunchDiagnostics.displayRefreshChanged(120)
         VanillaLaunchDiagnostics.gameWindowMapped(1)
         VanillaLaunchDiagnostics.rendererFrameUpdate()
         VanillaLaunchDiagnostics.touchSample("decode_signature", 5, 1, 1, null)
         VanillaLaunchDiagnostics.touchSample("pixel_copy_failed", 6, null, null, null)
         repeat(30) {
             repeat(121) { VanillaLaunchDiagnostics.rendererFrameUpdate() }
+            repeat(300) { VanillaLaunchDiagnostics.frameUpdate() }
             clock += 2_001L
             VanillaLaunchDiagnostics.watchdogTick()
         }
@@ -670,6 +672,7 @@ class VanillaLaunchDiagnosticsTest {
         assertTrue(latch.await(5, TimeUnit.SECONDS))
         val data = synchronized(reports) { reports.single() }
         assertEquals(setOf(
+            "window_updates_avg_x10", "display_refresh_hz", "fps_limit_enabled",
             "container_resolution", "launch_id", "release", "build", "frames_source", "sample_count", "active_duration_ms",
             "fps_avg_x10", "fps_p10_x10", "fps_p50_x10", "fps_p90_x10", "intervals_below_30_fps", "fps_samples_x10",
             "hud_acquired", "hud_active_ms", "hud_missing_ms", "hud_last_sample_age_ms", "hud_advance", "hud_frozen_ms", "hud_frees",
@@ -677,6 +680,9 @@ class VanillaLaunchDiagnosticsTest {
             "calibrate_avg_us", "calibrate_max_ms", "calibrate_count", "touch_failure_dist",
         ), data.keys)
         assertEquals("renderer", data["frames_source"])
+        assertEquals(0, data["fps_limit_enabled"])
+        assertEquals(120, data["display_refresh_hz"])
+        assertEquals(1499L, data["window_updates_avg_x10"])
         assertEquals(List(10) { 605L }, data["fps_samples_x10"])
         assertEquals(5_500L, data["pixelCopy_avg_us"])
         assertEquals(mapOf("pixel_copy_failed" to 1), data["touch_failure_dist"])

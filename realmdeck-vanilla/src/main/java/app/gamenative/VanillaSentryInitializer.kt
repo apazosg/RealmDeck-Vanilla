@@ -54,8 +54,12 @@ class VanillaSentryInitializer : ContentProvider() {
             VanillaLaunchDiagnostics.reporter = LaunchReporter(
                 VanillaPerfQuota(
                     nowMs = System::currentTimeMillis,
-                    readLastMs = { perfPrefs.getLong("last_report_ms", -1L) },
-                    writeLastMs = { perfPrefs.edit().putLong("last_report_ms", it).commit() },
+                    readReports = { perfPrefs.all.filterKeys { it.startsWith("driver:") }.mapValues { it.value as Long } },
+                    writeReports = { reports ->
+                        val editor = perfPrefs.edit().clear()
+                        reports.forEach { (key, time) -> editor.putLong(key, time) }
+                        editor.commit()
+                    },
                 ),
             )
             VanillaTouchDiagnostics.reporter = { type, data ->
@@ -84,7 +88,7 @@ class VanillaSentryInitializer : ContentProvider() {
 
     private class LaunchReporter(private val perfQuota: VanillaPerfQuota) : VanillaLaunchDiagnostics.Reporter {
         override fun capturePerf(data: Map<String, Any>) {
-            if (BuildConfig.VANILLA_CLIENT && Sentry.isEnabled() && perfQuota.tryAcquire()) {
+            if (BuildConfig.VANILLA_CLIENT && Sentry.isEnabled() && perfQuota.tryAcquire(data["container_driver"] as? String)) {
                 Sentry.getGlobalScope().captureVanillaPerf(data)
             }
         }
@@ -148,6 +152,7 @@ internal fun IScope.captureVanillaPerf(data: Map<String, Any>) {
 
 private val perfFields = setOf(
     "fps_avg_x10", "fps_p10_x10", "fps_p50_x10", "fps_p90_x10", "intervals_below_30_fps",
+    "fps_limit_enabled", "display_refresh_hz", "window_updates_avg_x10",
     "sample_count", "active_duration_ms", "frames_source",
     "container_driver", "gpu_renderer", "display_renderer", "container_resolution", "screen_size",
     "render_scale_percent", "model", "release", "build", "launch_id", "hud_acquired", "hud_active_ms", "hud_missing_ms",
@@ -160,15 +165,16 @@ private val perfFields = setOf(
 
 internal class VanillaPerfQuota(
     private val nowMs: () -> Long,
-    private val readLastMs: () -> Long,
-    private val writeLastMs: (Long) -> Boolean,
+    private val readReports: () -> Map<String, Long>,
+    private val writeReports: (Map<String, Long>) -> Boolean,
 ) {
     @Synchronized
-    fun tryAcquire(): Boolean {
+    fun tryAcquire(driver: String?): Boolean {
         val now = nowMs()
-        val last = readLastMs()
-        if (last >= 0 && now - last < PERF_HOUR_MS) return false
-        return writeLastMs(now)
+        val recent = readReports().filterValues { now - it < PERF_HOUR_MS }
+        val key = "driver:${driver.orEmpty().trim().lowercase()}"
+        if (key in recent || recent.size >= 4) return false
+        return writeReports(recent + (key to now))
     }
 }
 
