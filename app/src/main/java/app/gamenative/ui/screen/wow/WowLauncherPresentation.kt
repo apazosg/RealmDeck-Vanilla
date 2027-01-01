@@ -14,14 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -86,6 +84,30 @@ internal fun wowLauncherQuickWidth(maxWidth: Dp, compact: Boolean): Dp =
     (maxWidth * 0.25f).coerceAtMost(if (compact) 190.dp else 210.dp)
 
 @Composable
+internal fun WowLauncherButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val style = WowForeverDialogStyle
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(48.dp).focusHighlight(style.shape),
+        shape = style.shape,
+        border = BorderStroke(1.dp, style.border.copy(alpha = if (enabled) 1f else 0.38f)),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (primary) style.border else style.background,
+            contentColor = if (primary) style.ink else style.border,
+        ),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
+        content = content,
+    )
+}
+
+@Composable
 internal fun WowLauncherActionRow(
     primaryLabel: String,
     primaryEnabled: Boolean,
@@ -94,35 +116,25 @@ internal fun WowLauncherActionRow(
     onFiles: () -> Unit,
     primaryIcon: androidx.compose.ui.graphics.vector.ImageVector,
 ) {
-    Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-        Button(
-            onClick = onPrimary,
-            enabled = primaryEnabled,
-            modifier = Modifier.weight(1f).fillMaxSize().focusHighlight(RoundedCornerShape(5.dp)),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8A5728)),
-            shape = RoundedCornerShape(5.dp),
-        ) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        WowLauncherButton(onClick = onPrimary, enabled = primaryEnabled, primary = true, modifier = Modifier.weight(1f)) {
             Icon(primaryIcon, null, modifier = Modifier.size(18.dp))
             androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp))
             Text(primaryLabel, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 1, fontSize = 11.sp)
         }
         androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
-        OutlinedButton(
-            onClick = onFiles,
-            modifier = Modifier.width(122.dp).fillMaxSize().focusHighlight(RoundedCornerShape(5.dp)),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            shape = RoundedCornerShape(5.dp),
-        ) { Text(filesLabel, color = Color(0xFFC69A48), fontSize = 10.sp, maxLines = 1) }
+        WowLauncherButton(onClick = onFiles, modifier = Modifier.width(122.dp)) {
+            Text(filesLabel, fontSize = 10.sp, maxLines = 1)
+        }
     }
 }
 
 @Composable
 internal fun WowLauncherSettingsButton(onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().height(56.dp).background(Color(0xD9161A1D), RoundedCornerShape(5.dp)).focusHighlight(RoundedCornerShape(5.dp)), shape = RoundedCornerShape(5.dp)) {
-        Icon(Icons.Default.Settings, contentDescription = null, tint = WowGold)
+    WowLauncherButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Default.Settings, contentDescription = null)
         androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
-        Text(stringResource(R.string.cf_launcher_settings), color = WowGold)
+        Text(stringResource(R.string.cf_launcher_settings))
     }
 }
 
@@ -142,9 +154,9 @@ internal fun WowLauncherSettingsContent(
                 color = WowForeverDialogStyle.background,
             ) {
                 Column(Modifier.padding(20.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.cf_launcher_settings), Modifier.weight(1f), color = WowGold, style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
-                        if (showClose) TextButton(onClick = onDismiss, modifier = Modifier.focusHighlight(androidx.compose.material3.ButtonDefaults.textShape), colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = WowGold)) { Text(stringResource(R.string.cf_launcher_close)) }
+                        if (showClose) WowLauncherButton(onClick = onDismiss) { Text(stringResource(R.string.cf_launcher_close)) }
                     }
                     HorizontalDivider(color = WowForeverDialogStyle.border)
                     androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
@@ -168,7 +180,7 @@ internal fun WowLauncherSettingsContent(
 @Composable
 internal fun WowLauncherHeader(content: @Composable RowScope.() -> Unit) {
     Row(
-        Modifier.fillMaxWidth().height(52.dp).background(Color(0xB3101215)).padding(start = 12.dp, top = 12.dp, end = 12.dp),
+        Modifier.fillMaxWidth().height(56.dp).background(Color(0xB3101215)).padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) { content() }
 }
@@ -176,7 +188,7 @@ internal fun WowLauncherHeader(content: @Composable RowScope.() -> Unit) {
 @Composable
 internal fun WowLauncherFooter(content: @Composable RowScope.() -> Unit) {
     Row(
-        Modifier.fillMaxWidth().height(44.dp).background(Color(0xB3101215)).padding(start = 32.dp, end = 32.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().height(56.dp).background(Color(0xB3101215)).padding(start = 32.dp, end = 32.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) { content() }
 }

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,15 +18,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,7 +44,7 @@ import androidx.compose.ui.window.DialogProperties
 import app.gamenative.ui.component.ControllerModalInput
 import app.gamenative.ui.component.ControllerNavigation
 import app.gamenative.ui.component.ControllerNavigationLegend
-import app.gamenative.ui.component.focusHighlight
+import app.gamenative.ui.screen.wow.WowLauncherButton
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
 import app.gamenative.ui.screen.wow.installBundledQuestie
@@ -310,15 +306,12 @@ internal fun VanillaAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
         Surface(Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.94f).frameBorder(), shape = WowForeverDialogStyle.shape,
             color = WowForeverDialogStyle.background, contentColor = Color(0xFFF1E8D2), tonalElevation = 8.dp) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 40.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
                     Text("Vanilla 1.12 Addons", Modifier.weight(1f), color = VanillaGold,
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
-                        enabled = !busy, modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
-                        colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Import ZIP") }
-                    if (!ControllerNavigation.isController) TextButton(onClick = onDismiss,
-                        modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
-                        colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Close") }
+                    WowLauncherButton(onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                        enabled = !busy) { Text("Import ZIP") }
+                    if (!ControllerNavigation.isController) WowLauncherButton(onClick = onDismiss) { Text("Close") }
                 }
                 androidx.compose.material3.HorizontalDivider(color = WowForeverDialogStyle.border)
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -337,28 +330,25 @@ internal fun VanillaAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                             Text("${addon.version ?: "Unknown version"} · ${addon.folders.joinToString()}",
                                 color = VanillaMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (addon.manageable && addon.folders.none { it.equals("RealmDeckVanilla", true) }) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(if (addon.enabled) "Enabled" else "Disabled", Modifier.weight(1f), color = VanillaMuted,
                                         style = MaterialTheme.typography.bodySmall)
                                     Switch(addon.enabled, enabled = !busy, onCheckedChange = { enabled -> operation {
                                         withContext(Dispatchers.IO) { ForeverAddons.Store(root).setEnabled(addon.id, enabled) }
                                     } }, colors = SwitchDefaults.colors(checkedThumbColor = VanillaInk, checkedTrackColor = VanillaGold))
-                                    TextButton(enabled = !busy, onClick = { uninstall(addon) }, modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
-                                        colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Remove") }
+                                    WowLauncherButton(enabled = !busy, onClick = { uninstall(addon) }) { Text("Remove") }
                                 }
                             } else Text("Manually managed folder", color = VanillaMuted, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     Text("OctoWoW catalog · ${catalog.size} addons", color = VanillaGold,
                         style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         BasicTextField(query, { query = it }, Modifier.weight(1f).background(VanillaCard, RoundedCornerShape(8.dp)).padding(10.dp),
                             singleLine = true, textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
                             decorationBox = { inner -> if (query.isEmpty()) Text("Search addons", color = VanillaMuted); inner() })
-                        TextButton(onClick = { sortByStars = !sortByStars }, modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
-                            colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text(if (sortByStars) "Sort: stars" else "Sort: updated") }
-                        TextButton(enabled = !busy, onClick = ::refresh, modifier = Modifier.focusHighlight(ButtonDefaults.textShape),
-                            colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Refresh") }
+                        WowLauncherButton(onClick = { sortByStars = !sortByStars }) { Text(if (sortByStars) "Sort: stars" else "Sort: updated") }
+                        WowLauncherButton(enabled = !busy, onClick = ::refresh) { Text("Refresh") }
                     }
                     val filtered = catalog.filter { it.name.contains(query, true) || it.description.contains(query, true) }
                         .sortedWith(if (sortByStars) compareByDescending<VanillaAddonCatalogEntry> { it.stars ?: -1 }.thenBy { it.name.lowercase() }
@@ -374,12 +364,10 @@ internal fun VanillaAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                                 color = Color(0xFFE8DFC9), style = MaterialTheme.typography.bodySmall)
                             Text("${entry.stars?.let { "$it stars · " }.orEmpty()}Updated ${entry.lastUpdated ?: "unknown"} · ${entry.branch}",
                                 color = VanillaMuted, style = MaterialTheme.typography.labelSmall)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { runCatching { uriHandler.openUri(entry.projectUrl) } },
-                                    modifier = Modifier.focusHighlight(ButtonDefaults.textShape), colors = ButtonDefaults.textButtonColors(contentColor = VanillaGold)) { Text("Project") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                WowLauncherButton(onClick = { runCatching { uriHandler.openUri(entry.projectUrl) } }) { Text("Project") }
                                 Spacer(Modifier.weight(1f))
-                                Button(enabled = !busy && (!installed || changed), onClick = { installCatalog(entry, installed) }, modifier = Modifier.focusHighlight(ButtonDefaults.shape),
-                                    colors = ButtonDefaults.buttonColors(containerColor = VanillaGold, contentColor = VanillaInk)) {
+                                WowLauncherButton(primary = true, enabled = !busy && (!installed || changed), onClick = { installCatalog(entry, installed) }) {
                                     Text(if (installed) if (changed) "Update" else "Installed" else "Install")
                                 }
                             }
@@ -393,10 +381,9 @@ internal fun VanillaAddonsScreen(gamePath: String, onDismiss: () -> Unit) {
                         val stored = sources[entry.git]?.commit
                         stored != null && rememberCommit(entry, stored)
                     }
-                    if (updateEntries.isNotEmpty()) Button(enabled = !busy, onClick = {
+                    if (updateEntries.isNotEmpty()) WowLauncherButton(primary = true, enabled = !busy, onClick = {
                         operation { updateEntries.forEach { entry -> installCatalogWork(entry, true) } }
-                    }, modifier = Modifier.focusHighlight(ButtonDefaults.shape),
-                        colors = ButtonDefaults.buttonColors(containerColor = VanillaGold, contentColor = VanillaInk)) { Text("Update all (${updateEntries.size})") }
+                    }) { Text("Update all (${updateEntries.size})") }
                     if (catalog.isEmpty() && !busy) Text("No catalog loaded.", color = VanillaMuted)
                 }
                 ControllerNavigationLegend()

@@ -13,6 +13,19 @@ import app.gamenative.BuildConfig
 @RunWith(RobolectricTestRunner::class)
 class WowGraphicsProfileTest {
     @Test
+    fun automaticSelectionIsDistinctFromExplicitRecommendedDriver() {
+        for (adreno in listOf(false, true)) {
+            val options = WowGraphicsProfile.gpuDriverOptions(adreno)
+            val recommended = WowGraphicsProfile.recommendedDriver("Other", if (adreno) "Adreno 740" else "Mali-G610")
+            val automatic = options.single { it.automatic }
+            assertEquals(automatic, options.first())
+            assertFalse(options.single { it.driver == recommended }.automatic)
+            assertEquals(recommended, WowGraphicsProfile.normalizedGpuDriverSelection(recommended, null, adreno))
+            assertEquals(null, WowGraphicsProfile.normalizedGpuDriverSelection(null, null, adreno))
+        }
+    }
+
+    @Test
     fun maliDetectionIsCaseInsensitiveAndTakesPriorityOverAdrenoHardware() {
         val profile = WowGraphicsProfile.detect("mali-G610", adreno8xx = true)
         assertEquals(WowGraphicsProfile.PANVK_ZENITH_2700_DRIVER, profile.driver)

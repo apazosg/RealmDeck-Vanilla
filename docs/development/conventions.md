@@ -9,6 +9,10 @@ Guía breve basada en la configuración versionada, no en preferencias supuestas
 - La app compila contra SDK 36, apunta a Java/Kotlin 17 y la variante `modern` filtra `arm64-v8a` (minSdk 29, targetSdk 36). Los `.so` empaquetados se mantienen bajo `app/src/main/jniLibs/arm64-v8a/` y `app/src/modern/jniLibs/arm64-v8a/`.
 - La configuración de lint excluye `ExtraTranslation`; no elimines ni amplíes esa excepción sin un cambio deliberado y evidencia de configuración.
 
+### UI/Compose
+
+- **Criterio permanente de estilo visual:** los componentes similares (selectores y desplegables, botones, diálogos, tarjetas y campos de texto) comparten un estilo y un único composable reutilizable por tipo, con el mismo radio, borde, altura, colores, tipografía y tratamiento de capas y superposiciones. Extrae o amplía el componente compartido en vez de crear variantes aisladas. Documenta cualquier patrón visual nuevo e intencionado en la especificación afectada.
+
 ## Backend TypeScript
 
 - `services/backend/package.json` define ES modules y los comandos `typecheck`, `build` y `test`; `tsconfig.json` activa `strict`, `exactOptionalPropertyTypes` y `noUncheckedIndexedAccess`.

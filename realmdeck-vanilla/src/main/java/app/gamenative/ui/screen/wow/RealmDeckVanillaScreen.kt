@@ -2,11 +2,8 @@ package app.gamenative.ui.screen.wow
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,28 +19,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import app.gamenative.ui.screen.wow.addons.VanillaAddonsScreen
 import app.gamenative.BuildConfig
-import app.gamenative.ui.component.focusHighlight
 import app.gamenative.utils.AppUpdater
 import kotlin.math.roundToInt
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -290,15 +278,15 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                 Spacer(Modifier.width(10.dp))
                 Text("VANILLA", color = gold, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, fontSize = 11.sp)
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { if (gamePath.isBlank()) chooseFolder() else showAddons = true }) { Text("ADDONS", color = gold) }
+                WowLauncherButton(onClick = { if (gamePath.isBlank()) chooseFolder() else showAddons = true }) { Text("ADDONS") }
                 Spacer(Modifier.width(12.dp))
-                TextButton(onClick = { uriHandler.openUri("https://octowow.st/") }) {
-                    Text("OCTOWOW ↗", color = gold, fontFamily = FontFamily.Serif, letterSpacing = 1.5.sp, fontSize = 11.sp)
+                WowLauncherButton(onClick = { uriHandler.openUri("https://octowow.st/") }) {
+                    Text("OCTOWOW ↗", fontFamily = FontFamily.Serif, letterSpacing = 1.5.sp, fontSize = 11.sp)
                 }
         },
         content = { compact, contentWidth, quickWidth ->
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Bottom) {
-                Column(Modifier.width(contentWidth).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
+                Column(Modifier.width(contentWidth).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
                     Text("WORLD OF WARCRAFT", color = gold, fontFamily = FontFamily.Serif, letterSpacing = 2.sp, fontSize = 12.sp)
                     Text(stringResource(R.string.vanilla_title), color = Color(0xFFFFF0D0), fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = if (compact) 25.sp else 32.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("OctoWoW · Vanilla", color = Color(0xFFF1E7D5), fontFamily = FontFamily.Serif, fontSize = 15.sp)
@@ -309,16 +297,16 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                         Text(if (launching) status.ifEmpty { "Preparing OctoWoW…" } else "OctoWoW · Vanilla · ${onlinePlayers?.let { "$it online" } ?: "—"}", Modifier.weight(1f), color = Color(0xFFE4D5B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth().height(36.dp).border(1.dp, gold, RoundedCornerShape(5.dp)).background(panel).clickable {
+                    WowLauncherButton(onClick = {
                         val saved = BattleNetSignIn.loadVanilla(context)
                         account = saved?.account.orEmpty()
                         password = saved?.password.orEmpty()
                         showAutoLogin = true
-                    }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("AUTOLOGIN", color = gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("AUTOLOGIN", fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (hasAutoLogin) "Configured" else "Configure", Modifier.weight(1f), color = Color(0xFFF1E7D5), fontSize = 10.sp)
-                        Text("›", color = gold, fontSize = 18.sp)
+                        Text(if (hasAutoLogin) "Configured" else "Configure", Modifier.weight(1f), fontSize = 10.sp)
+                        Text("›", fontSize = 18.sp)
                     }
                     Spacer(Modifier.height(8.dp))
                     WowLauncherActionRow(
@@ -329,9 +317,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                             else -> stringResource(R.string.vanilla_play)
                         },
                         primaryEnabled = !busy,
-                        onPrimary = {
-                            if (gamePath.isBlank()) chooseFolder(start = true) else continueWithFolder()
-                        },
+                        onPrimary = { if (gamePath.isBlank()) chooseFolder(start = true) else continueWithFolder() },
                         filesLabel = "FILES", onFiles = { chooseFolder() }, primaryIcon = Icons.Default.PlayArrow,
                     )
                     if (progress.isNotEmpty()) {
@@ -345,17 +331,18 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
         },
         footer = {
                 Text("RealmDeck Vanilla  |  OctoWoW", Modifier.weight(1f), color = Color(0xFFE9DCC6), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TextButton(
+                WowLauncherButton(
                     onClick = { showFeedback = true },
-                    modifier = Modifier.height(30.dp).focusHighlight(ButtonDefaults.textShape),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                ) { Text(stringResource(R.string.feedback_button), color = Color(0xFFF1E7D5), fontSize = 11.sp) }
+                ) { Text(stringResource(R.string.feedback_button), fontSize = 11.sp) }
         },
     )
     if (showAddons) VanillaAddonsScreen(gamePath) { showAddons = false }
     if (showFeedback) FeedbackIssueDialog(context = context, onDismiss = { showFeedback = false })
     if (showUpdate && !busy && !showAddons && !showAutoLogin && !showSettings) {
         AlertDialog(
+            modifier = Modifier.border(1.dp, WowForeverDialogStyle.border, WowForeverDialogStyle.shape),
+            shape = WowForeverDialogStyle.shape,
+            containerColor = WowForeverDialogStyle.background,
             onDismissRequest = { showUpdate = false },
             title = { Text("RealmDeck Vanilla ${availableUpdate?.version} is available") },
             text = {
@@ -370,11 +357,14 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                     VanillaUpdates(availableUpdate, false) { availableUpdate = it }
                 }
             },
-            confirmButton = { TextButton(onClick = { showUpdate = false }) { Text("Later") } },
+            confirmButton = { WowLauncherButton(onClick = { showUpdate = false }) { Text("Later") } },
         )
     }
     if (showAutoLogin) {
         AlertDialog(
+            modifier = Modifier.border(1.dp, WowForeverDialogStyle.border, WowForeverDialogStyle.shape),
+            shape = WowForeverDialogStyle.shape,
+            containerColor = WowForeverDialogStyle.background,
             onDismissRequest = { showAutoLogin = false },
             title = { Text("OctoWoW Auto Login") },
             text = {
@@ -385,8 +375,9 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(
+                WowLauncherButton(
                     enabled = account.isNotBlank() && password.isNotEmpty(),
+                    primary = true,
                     onClick = {
                         BattleNetSignIn.saveVanilla(context, BattleNetSignIn.VanillaLogin(account.trim(), password))
                         hasAutoLogin = true
@@ -397,7 +388,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
             dismissButton = {
                 Row {
                     if (hasAutoLogin) {
-                        TextButton(onClick = {
+                        WowLauncherButton(onClick = {
                             BattleNetSignIn.forgetVanilla(context)
                             hasAutoLogin = false
                             account = ""
@@ -405,7 +396,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                             showAutoLogin = false
                         }) { Text("Remove") }
                     }
-                    TextButton(onClick = { showAutoLogin = false }) { Text("Cancel") }
+                    WowLauncherButton(onClick = { showAutoLogin = false }) { Text("Cancel") }
                 }
             },
         )
@@ -432,7 +423,7 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                     context.getSharedPreferences("vanilla", android.content.Context.MODE_PRIVATE)
                         .edit().putString("resolution", it.name).apply()
                 }
-                VanillaChoice("Graphics quality", quality, mapOf("client" to "Client", "low" to "Low", "medium" to "Medium", "high" to "High")) {
+                WowChoice("Graphics quality", quality, mapOf("client" to "Client", "low" to "Low", "medium" to "Medium", "high" to "High")) {
                     quality = it
                     settings.edit().putString("graphics_quality", it).apply()
                 }
@@ -451,8 +442,8 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
             appSettings = {
                 Text("Vanilla Client", color = gold, fontWeight = FontWeight.Bold)
                 Text("Folder: ${gamePath.ifBlank { "Not selected" }}", color = Color.White, fontSize = 12.sp)
-                OutlinedButton(enabled = !busy, onClick = { chooseFolder() }) { Text("Choose folder") }
-                OutlinedButton(onClick = {
+                WowLauncherButton(enabled = !busy, onClick = { chooseFolder() }) { Text("Choose folder") }
+                WowLauncherButton(onClick = {
                     val saved = BattleNetSignIn.loadVanilla(context)
                     account = saved?.account.orEmpty()
                     password = saved?.password.orEmpty()
@@ -475,11 +466,11 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
                         settings.edit().putBoolean(VANILLA_FPS_LIMIT_ENABLED, it).apply()
                     })
                 }
-                VanillaChoice("Overlay access", overlay, mapOf("gesture" to "Gesture", "button" to "Button")) {
+                WowChoice("Overlay access", overlay, mapOf("gesture" to "Gesture", "button" to "Button")) {
                     overlay = it
                     settings.edit().putString("overlay_access", it).apply()
                 }
-                VanillaChoice("Background", background.preferenceValue, LauncherBackground.entries.associate {
+                WowChoice("Background", background.preferenceValue, LauncherBackground.entries.associate {
                     it.preferenceValue to when (it) {
                         LauncherBackground.ORIGINAL -> "Original"
                         LauncherBackground.ORGRIMMAR -> "Orgrimmar"
@@ -497,26 +488,13 @@ private fun VanillaLauncher(onLaunch: (String) -> Unit) {
 }
 
 @Composable
-private fun VanillaChoice(label: String, current: String?, choices: Map<String, String>, select: (String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton(onClick = { expanded = true }) { Text("$label: ${choices[current]} ▾") }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            choices.forEach { (key, name) ->
-                DropdownMenuItem(text = { Text(name) }, onClick = { select(key); expanded = false })
-            }
-        }
-    }
-}
-
-@Composable
 private fun VanillaUpdates(release: AppUpdater.Release?, checking: Boolean, onRelease: (AppUpdater.Release?) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     Text("RealmDeck Vanilla · ${BuildConfig.VERSION_NAME}", fontSize = 12.sp)
-    OutlinedButton(enabled = !busy && !checking, onClick = {
+    WowLauncherButton(enabled = !busy && !checking, onClick = {
         val target = release
         busy = true
         scope.launch {
@@ -547,6 +525,6 @@ private fun VanillaUpdates(release: AppUpdater.Release?, checking: Boolean, onRe
                 message = "Couldn't complete the update."
             } finally { busy = false }
         }
-    }) { Text(if (checking) "Checking for updates…" else if (release == null) "Check for updates" else "Update Vanilla") }
+    }, primary = release != null) { Text(if (checking) "Checking for updates…" else if (release == null) "Check for updates" else "Update Vanilla") }
     if (message.isNotEmpty()) Text(message, fontSize = 12.sp)
 }

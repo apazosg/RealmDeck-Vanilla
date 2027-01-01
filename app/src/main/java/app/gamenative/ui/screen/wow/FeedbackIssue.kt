@@ -16,15 +16,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,7 +46,6 @@ import app.gamenative.BuildConfig
 import app.gamenative.Diagnostics
 import app.gamenative.R
 import app.gamenative.ui.component.ControllerModalInput
-import app.gamenative.ui.component.focusHighlight
 import app.gamenative.ui.screen.wow.WowForeverDialogStyle.frameBorder
 import app.gamenative.ui.theme.WowError
 
@@ -139,15 +133,9 @@ internal fun FeedbackIssueDialog(context: Context, onDismiss: () -> Unit) {
                     )
                 }
                 val kindPicker: @Composable (Modifier) -> Unit = { modifier ->
-                    SingleChoiceSegmentedButtonRow(modifier) {
-                        FeedbackKind.entries.forEachIndexed { index, option ->
-                            val shape = SegmentedButtonDefaults.itemShape(index, FeedbackKind.entries.size)
-                            SegmentedButton(
-                                selected = false,
-                                onClick = { kind = option },
-                                shape = shape,
-                                modifier = Modifier.focusHighlight(shape),
-                            ) {
+                    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FeedbackKind.entries.forEach { option ->
+                            WowLauncherButton(onClick = { kind = option }, modifier = Modifier.weight(1f)) {
                                 val label = if (option == FeedbackKind.BUG) R.string.feedback_bug else R.string.feedback_suggestion
                                 Text(stringResource(label))
                             }
@@ -175,18 +163,13 @@ internal fun FeedbackIssueDialog(context: Context, onDismiss: () -> Unit) {
                 }
                 val actions: @Composable () -> Unit = {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.focusHighlight(style.shape),
-                            shape = style.shape,
-                        ) {
+                        WowLauncherButton(onClick = onDismiss) {
                             Text(stringResource(R.string.cancel))
                         }
                         if (editing) {
-                            Button(
+                            WowLauncherButton(
                                 enabled = description.isNotBlank(),
-                                modifier = Modifier.focusHighlight(style.shape),
-                                shape = style.shape,
+                                primary = true,
                                 onClick = ::send,
                             ) {
                                 Text(stringResource(R.string.feedback_send))

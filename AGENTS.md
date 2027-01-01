@@ -36,6 +36,7 @@ From `services/backend/`: `npm ci`, `npm run typecheck`, `npm run build`. These 
 ## Conventions and architectural boundaries
 
 - **Permanent RealmDeck criterion:** Forever and Classic (Vanilla) should share a single codebase as much as possible. Implement the launcher, touch UI, settings, chat, addons, and other shared logic once. Reuse existing code in both clients; separate only what real client differences require (startup, Lua API, CVars). This criterion also applies to existing code.
+- **Permanent UI style criterion:** Similar UI components (selectors/dropdowns, buttons, dialogs, cards, text fields) share one style and one reusable composable per component type (same radius, border, height, colors, typography and overlay/layer treatment). Extract or extend a shared component instead of creating one-off variants; document any intentional new visual pattern in the affected spec.
 - Follow the [configured conventions](docs/development/conventions.md), `.editorconfig`, and patterns in the affected area; make minimal changes without unrelated refactors, tools, or dependencies.
 - Distinguish the APK, game files, and runtime components. Gradle packages prebuilt JNI; it is not configured to rebuild CMake or Rust automatically.
 - Do not confuse the Android/XServer renderer with the game's Vulkan driver, or the Classic Forever patcher with the graphics driver.
