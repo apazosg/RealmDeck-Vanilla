@@ -497,7 +497,7 @@ class VanillaLaunchDiagnosticsTest {
     }
 
     @Test
-    fun perfSummaryUsesWeightedSamplesHistogramMinimumAndSingleClose() {
+    fun perfSummaryUsesWeightedSamplesPercentilesAndSingleClose() {
         val reports = mutableListOf<Map<String, Any>>()
         val latch = CountDownLatch(1)
         VanillaLaunchDiagnostics.reporter = perfReporter(latch, reports)
@@ -517,9 +517,11 @@ class VanillaLaunchDiagnosticsTest {
         assertTrue(latch.await(5, TimeUnit.SECONDS))
         val data = synchronized(reports) { reports.single() }
         assertEquals("window", data["frames_source"])
-        assertEquals(53.0, data["fps_avg"])
-        assertEquals(30.0, data["fps_p10"])
-        assertEquals(0.0, data["fps_min"])
+        assertEquals(530L, data["fps_avg_x10"])
+        assertEquals(300L, data["fps_p10_x10"])
+        assertEquals(1, data["intervals_below_30_fps"])
+        assertEquals(600L, data["fps_p50_x10"])
+        assertEquals(600L, data["fps_p90_x10"])
         assertEquals(30, data["sample_count"])
         assertEquals("device", data["model"])
         assertEquals("turnip", data["container_driver"])
@@ -530,7 +532,7 @@ class VanillaLaunchDiagnosticsTest {
     }
 
     @Test
-    fun perfDistinguishesHalfFpsFromRealZero() {
+    fun perfCountsStartupAndPreservesHalfFps() {
         var clock = 1_000L
         VanillaLaunchDiagnostics.clockMillis = { clock }
 
@@ -552,11 +554,11 @@ class VanillaLaunchDiagnosticsTest {
         }
 
         val withZero = report(0)
-        assertEquals(0.5, withZero["fps_p10"])
-        assertEquals(0.0, withZero["fps_min"])
+        assertEquals(5L, withZero["fps_p10_x10"])
+        assertEquals(3, withZero["intervals_below_30_fps"])
 
-        val withoutZero = report(1)
-        assertEquals(0.5, withoutZero["fps_min"])
+        val atThreshold = report(60)
+        assertEquals(2, atThreshold["intervals_below_30_fps"])
     }
 
     @Test
@@ -610,8 +612,8 @@ class VanillaLaunchDiagnosticsTest {
         assertEquals("renderer", data["frames_source"])
         assertEquals(540_000L, data["active_duration_ms"])
         assertEquals(270, data["sample_count"])
-        assertEquals(60.0, data["fps_avg"])
-        assertEquals(115L, data["hud_recalibrations"])
+        assertEquals(600L, data["fps_avg_x10"])
+        assertEquals(115L, data["calibrate_count"])
     }
 
     @Test
@@ -644,7 +646,42 @@ class VanillaLaunchDiagnosticsTest {
         assertEquals(true, data["hud_acquired"])
         assertEquals(3_750L, data["hud_active_ms"])
         assertEquals(56_250L, data["hud_missing_ms"])
-        assertEquals(3_481 / 60.0, data["fps_avg"] as Double, 0.0001)
+        assertEquals(580L, data["fps_avg_x10"])
+    }
+
+    @Test
+    fun perfPayloadIsCompactAndIntegralBeforeSentry() {
+        val reports = mutableListOf<Map<String, Any>>()
+        val latch = CountDownLatch(1)
+        VanillaLaunchDiagnostics.reporter = perfReporter(latch, reports)
+        var clock = 1_000L
+        VanillaLaunchDiagnostics.clockMillis = { clock }
+        VanillaLaunchDiagnostics.begin(mapOf("screen_size" to "1412x652", "container_resolution" to "1412x652"))
+        VanillaLaunchDiagnostics.gameWindowMapped(1)
+        VanillaLaunchDiagnostics.rendererFrameUpdate()
+        VanillaLaunchDiagnostics.touchSample("decode_signature", 5, 1, 1, null)
+        VanillaLaunchDiagnostics.touchSample("pixel_copy_failed", 6, null, null, null)
+        repeat(30) {
+            repeat(121) { VanillaLaunchDiagnostics.rendererFrameUpdate() }
+            clock += 2_001L
+            VanillaLaunchDiagnostics.watchdogTick()
+        }
+        VanillaLaunchDiagnostics.dismiss()
+        assertTrue(latch.await(5, TimeUnit.SECONDS))
+        val data = synchronized(reports) { reports.single() }
+        assertEquals(setOf(
+            "container_resolution", "launch_id", "release", "build", "frames_source", "sample_count", "active_duration_ms",
+            "fps_avg_x10", "fps_p10_x10", "fps_p50_x10", "fps_p90_x10", "intervals_below_30_fps", "fps_samples_x10",
+            "hud_acquired", "hud_active_ms", "hud_missing_ms", "hud_last_sample_age_ms", "hud_advance", "hud_frozen_ms", "hud_frees",
+            "pixelCopy_avg_us", "pixelCopy_max_ms", "pixelCopy_count", "decode_avg_us", "decode_max_ms", "decode_count",
+            "calibrate_avg_us", "calibrate_max_ms", "calibrate_count", "touch_failure_dist",
+        ), data.keys)
+        assertEquals("renderer", data["frames_source"])
+        assertEquals(List(10) { 605L }, data["fps_samples_x10"])
+        assertEquals(5_500L, data["pixelCopy_avg_us"])
+        assertEquals(mapOf("pixel_copy_failed" to 1), data["touch_failure_dist"])
+        val metadata = setOf("container_resolution", "launch_id", "release", "frames_source", "hud_acquired", "fps_samples_x10", "touch_failure_dist")
+        assertTrue((data - metadata).values.all { it is Long || it is Int })
     }
 
     @Test
@@ -666,11 +703,11 @@ class VanillaLaunchDiagnosticsTest {
         VanillaLaunchDiagnostics.dismiss()
         assertTrue(latch.await(5, TimeUnit.SECONDS))
         val data = synchronized(reports) { reports.single() }
-        assertEquals(0.0, data["pixelCopy_avg_ms"])
+        assertEquals(0L, data["pixelCopy_avg_us"])
         assertEquals(0L, data["pixelCopy_max_ms"])
         assertEquals(1L, data["pixelCopy_count"])
-        assertEquals(0.0, data["calibrate_avg_ms"])
-        assertEquals(1L, data["calibration_count"])
+        assertEquals(0L, data["calibrate_avg_us"])
+        assertEquals(1L, data["calibrate_count"])
         assertEquals(mapOf("copy_error" to 1), data["touch_failure_dist"])
     }
 

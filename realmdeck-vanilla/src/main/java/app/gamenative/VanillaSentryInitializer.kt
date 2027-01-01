@@ -147,13 +147,14 @@ internal fun IScope.captureVanillaPerf(data: Map<String, Any>) {
 }
 
 private val perfFields = setOf(
-    "fps_avg", "fps_p10", "fps_min", "sample_count", "active_duration_ms", "frames_source",
+    "fps_avg_x10", "fps_p10_x10", "fps_p50_x10", "fps_p90_x10", "intervals_below_30_fps",
+    "sample_count", "active_duration_ms", "frames_source",
     "container_driver", "gpu_renderer", "display_renderer", "container_resolution", "screen_size",
     "render_scale_percent", "model", "release", "build", "launch_id", "hud_acquired", "hud_active_ms", "hud_missing_ms",
-    "hud_last_sample_age_ms", "hud_advance", "hud_frozen_ms", "hud_frees", "hud_recalibrations",
-    "renderer_delta", "window_delta", "pixelCopy_avg_ms", "pixelCopy_max_ms", "decode_avg_ms", "decode_max_ms",
-    "calibrate_avg_ms", "calibrate_max_ms", "sampleInterval_avg_ms", "sampleInterval_max_ms", "calibration_count",
-    "touch_failure_dist", "renderer_delta_samples", "window_delta_samples", "fps_samples",
+    "hud_last_sample_age_ms", "hud_advance", "hud_frozen_ms", "hud_frees",
+    "pixelCopy_avg_us", "pixelCopy_max_ms", "decode_avg_us", "decode_max_ms",
+    "calibrate_avg_us", "calibrate_max_ms", "sampleInterval_avg_us", "sampleInterval_max_ms",
+    "touch_failure_dist", "fps_samples_x10",
     "pixelCopy_count", "decode_count", "calibrate_count", "sampleInterval_count",
 )
 
