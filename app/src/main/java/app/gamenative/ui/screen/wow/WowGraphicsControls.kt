@@ -1,5 +1,6 @@
 package app.gamenative.ui.screen.wow
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -118,7 +119,14 @@ internal fun WowGpuDriverControl(
                 Text(stringResource(R.string.cf_launcher_gpu_driver, family, selectedLabel), Modifier.weight(1f), color = Color(0xFFC69A48), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFFC69A48), modifier = Modifier.size(18.dp))
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.widthIn(min = 360.dp)) {
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier.widthIn(min = 360.dp),
+                shape = WowForeverDialogStyle.shape,
+                containerColor = WowForeverDialogStyle.background,
+                border = BorderStroke(1.dp, WowForeverDialogStyle.border),
+            ) {
                 val accent = Color(0xFFC69A48)
                 options.forEachIndexed { index, option ->
                     if (index > 0) {
