@@ -1,6 +1,6 @@
 # 009 — Web pública Realmdeck
 
-Estado: implementada, publicada en https://realmdeck.fyi. Actualizada el 31 de diciembre de 2026 para anunciar RealmDeck Vanilla 0.4.1 tras su release: deployment `https://realmdeck-website-dar1lgw1y-pelele.vercel.app`, `READY`, HTML SHA-256 `ad102040…`.
+Estado: implementada, publicada en https://realmdeck.fyi. Actualizada el 1 de enero de 2027 para anunciar RealmDeck Vanilla 0.4.2 tras su release: deployment `https://realmdeck-website-3mvsovvhf-pelele.vercel.app`, `READY`, HTML SHA-256 `c9fee320…`.
 
 ## Objetivo y alcance
 
