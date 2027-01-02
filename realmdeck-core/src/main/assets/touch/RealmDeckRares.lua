@@ -8,6 +8,7 @@ local function loadSettings()
 	settings = RealmDeckRareAlerts
 	if settings.enabled == nil then settings.enabled = true end
 	if settings.sound == nil then settings.sound = true end
+	if settings.timeout == nil then settings.timeout = 0 end
 end
 
 local combat, attacking = false, false
@@ -128,7 +129,7 @@ local function showAlert(name, classification, level, test)
 	if level and level > 0 then detail = detail .. " · nivel " .. tostring(level) end
 	card.detailText:SetText(detail)
 	card.testOnly = test
-	card.expires = GetTime() + 11
+	card.shownAt = GetTime()
 	card:Show()
 	if settings.sound and PlaySound then PlaySound("TellMessage") end
 end
@@ -213,6 +214,15 @@ local function command(message)
 	elseif action == "sound" and (value == "on" or value == "off") then
 		rares:SetSound(value == "on")
 		DEFAULT_CHAT_FRAME:AddMessage("RealmDeck rare sound: " .. value)
+	elseif action == "timeout" then
+		local seconds = value == "off" and 0 or tonumber(value)
+		if not seconds or seconds < 0 then
+			DEFAULT_CHAT_FRAME:AddMessage("/rdrare timeout off|<segundos>")
+			return
+		end
+		settings.timeout = seconds
+		if card and card:IsShown() then card.shownAt = GetTime() end
+		DEFAULT_CHAT_FRAME:AddMessage("RealmDeck autocierre: " .. (seconds > 0 and seconds .. " s" or "off"))
 	elseif action == "status" then
 		if not settings then loadSettings() end
 		DEFAULT_CHAT_FRAME:AddMessage("RealmDeck rares: " .. (settings.enabled and "on" or "off") .. ", sonido " .. (settings.sound and "on" or "off"))
@@ -234,7 +244,7 @@ local function command(message)
 		end
 		DEFAULT_CHAT_FRAME:AddMessage(found and ("RealmDeck: rare encontrado: " .. found) or "RealmDeck: no se encontró ningún rare cercano")
 	else
-		DEFAULT_CHAT_FRAME:AddMessage("/rdrare on|off, sound on|off, test, status, scan")
+		DEFAULT_CHAT_FRAME:AddMessage("/rdrare on|off, sound on|off, timeout off|<segundos>, test, status, scan")
 	end
 end
 
@@ -266,7 +276,9 @@ end)
 local ticker = CreateFrame("Frame")
 ticker:SetScript("OnUpdate", function(self, elapsed)
 	elapsed = elapsed or 0
-	if card and card:IsShown() and GetTime() >= card.expires then card:Hide() end
+	if card and card:IsShown() and settings.timeout > 0 and GetTime() - card.shownAt >= settings.timeout then
+		card:Hide()
+	end
 	if not settings or not settings.enabled or combat or attacking or autoRepeat then return end
 	scanElapsed = scanElapsed + elapsed
 	if scanElapsed >= 1.25 then

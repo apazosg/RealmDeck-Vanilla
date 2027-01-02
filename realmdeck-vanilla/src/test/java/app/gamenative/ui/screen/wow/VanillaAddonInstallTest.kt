@@ -44,6 +44,8 @@ class VanillaAddonInstallTest {
         assertEquals(1, toc.count { it == "RealmDeckRares.lua" })
         val rares = File(addon, "RealmDeckRares.lua").readText()
         assertTrue(!rares.contains("TargetNearestEnemy"))
+        assertTrue(rares.contains("if settings.timeout == nil then settings.timeout = 0 end"))
+        assertTrue(rares.contains("settings.timeout > 0 and GetTime() - card.shownAt >= settings.timeout"))
         for (api in listOf(
             "QuestieOcto.DatabaseAPI", "GetTrackingMeta(\"rares\")", "GetMapIDByName", "GetCreatureMapIDs", "GetCreatureName",
             "TargetByName(candidate, true)", "UnitClassification", "SetPortraitTexture", "/rdrare",
