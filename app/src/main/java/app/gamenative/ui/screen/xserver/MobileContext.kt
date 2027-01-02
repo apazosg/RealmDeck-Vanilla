@@ -186,7 +186,9 @@ internal fun decodeMobileHudPixels(
     val bufferScaleY = height.toDouble() / regionHeight
     val stepX = (4 * projection.scaleX * bufferScaleX).toFloat()
     val stepY = (4 * projection.scaleY * bufferScaleY).toFloat()
-    val projectedY = ((projection.top + projection.scaleY - projection.regionTop) * bufferScaleY).toFloat()
+    // TouchHUD starts one guest pixel down. Sample the center of the 4px cell, not its top edge.
+    val projectedY = ((projection.top + projection.scaleY - projection.regionTop) * bufferScaleY).toFloat() +
+        if (vanilla) stepY / 2 else 0f
     fun tryProjectedGrid(horizontalScale: Float): MobileHudPixelResult? {
         val pitchX = stepX * horizontalScale
         val projectedX = ((projection.edge - 66 * projection.scaleX * horizontalScale - projection.left) * bufferScaleX).toFloat()
@@ -238,6 +240,7 @@ private fun calibrateVanillaHud(
             invalid[i] = sum in 180..585
             on[i] = sum > 585
         }
+        // TouchHUD.lua writes panel, bags and typing into columns 9..11. Only parity constrains them.
         val marker = booleanArrayOf(true, true, false, false, true, false, true, true, true, false, false, false, true)
         val sat = IntArray((width + 1) * (height + 1))
         val validSat = IntArray(sat.size)
@@ -309,18 +312,18 @@ private fun calibrateVanillaHud(
                             var rowMatches = true
                             for (col in 0..12) {
                                 val index = rowY * width + (candidateX + col * pitchX).roundToInt()
-                                if (invalid[index] || (col != 9 && col != 10 && on[index] != marker[col])) { rowMatches = false; break }
+                                if (invalid[index] || (col !in 9..11 && on[index] != marker[col])) { rowMatches = false; break }
                             }
                             if (!rowMatches) continue
                             var bandTop = rowY
                             while (bandTop > 0 && (0..12).all { col ->
                                 val index = (bandTop - 1) * width + (candidateX + col * pitchX).roundToInt()
-                                !invalid[index] && (col == 9 || col == 10 || on[index] == marker[col])
+                                !invalid[index] && (col in 9..11 || on[index] == marker[col])
                             }) bandTop--
                             var bandBottom = rowY
                             while (bandBottom + 1 < height && (0..12).all { col ->
                                 val index = (bandBottom + 1) * width + (candidateX + col * pitchX).roundToInt()
-                                !invalid[index] && (col == 9 || col == 10 || on[index] == marker[col])
+                                !invalid[index] && (col in 9..11 || on[index] == marker[col])
                             }) bandBottom++
                             if (rowY != bandTop) continue
                             // Search Y independently: a blurred, clipped, or repeated marker row
@@ -379,7 +382,7 @@ private fun calibrateVanillaHud(
                     val white = whiteArea(left[col], top, right[col], bottom)
                     val valid = whiteArea(left[col], top, right[col], bottom, validSat)
                     if (valid == 0 || (row == 4 && col == 6 && white == 0) ||
-                        (row == 0 && col != 9 && col != 10 && if (marker[col]) white == 0 else valid == white)) continue@seeds
+                        (row == 0 && col !in 9..11 && if (marker[col]) white == 0 else valid == white)) continue@seeds
                 }
             }
             // Each axis is reused across every combination on the other axis.
@@ -420,7 +423,7 @@ private fun calibrateVanillaHud(
                         for (i in 0..64) {
                             val pixel = index(i % 13, i / 13)
                             val bit = on[pixel]
-                            if (invalid[pixel] || (i < 13 && i != 9 && i != 10 && bit != marker[i]) ||
+                            if (invalid[pixel] || (i < 13 && i !in 9..11 && bit != marker[i]) ||
                                 (i == 64 && bit != (bits.countOneBits() % 2 == 1))) {
                                 headerValid = false
                                 break

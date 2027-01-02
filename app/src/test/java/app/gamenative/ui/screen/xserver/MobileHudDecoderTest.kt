@@ -41,6 +41,41 @@ class MobileHudDecoderTest {
         }
     }
 
+    @Test fun decodesScaledPixelCopyRegionsForReportedDisplaySizes() {
+        for ((w, h) in listOf(2400 to 1080, 2712 to 1220, 1432 to 644)) {
+            val sh = if (h == 1080) 966 else h
+            val sw = w * sh / h
+            val projection = checkNotNull(projectHudCapture(sw, sh, w, h))
+            if (h == 1080) {
+                assertEquals(1.1180124223602483, projection.scaleY, 1e-9)
+                assertEquals(listOf(2226, 0, 2400, 420), listOf(projection.left, projection.regionTop,
+                    projection.right, projection.bottom))
+            }
+            val cells = vanillaCells(4, true)
+            setControl(cells, 5, 91, 173, 54)
+            setControl(cells, 7, 27, 202, 68)
+            setControl(cells, 9, 143, 82, 36)
+            for (i in 8..10) cells[0][i] = true
+            cells[0][12] = true
+            for (shift in listOf(0, 6)) {
+                cells[0][11] = shift != 0 // Live typing flag in TouchHUD.lua.
+                cells[4][12] = (0..63).count { cells[it / 13][it % 13] } % 2 == 1
+                // Map destination pixel centers back to the Lua strip, independently of reader sampling.
+                val pixels = IntArray(156 * 376) { i ->
+                    val x = projection.left + (i % 156 + .5) * (projection.right - projection.left) / 156
+                    val y = projection.regionTop + (i / 156 + .5) * (projection.bottom - projection.regionTop) / 376
+                    val col = kotlin.math.floor((68 - (w - shift - x) * sh / h) / 4).toInt()
+                    val row = kotlin.math.floor((y * sh / h - 1) / 4).toInt()
+                    if (row !in 0..12 || col !in 0..12) 0x777777 else if (cells[row][col]) -1 else 0
+                }
+                val result = decodeMobileHudPixels(pixels, 156, 376, true, sw, sh, projection)
+                assertEquals("$w x $h shift=$shift", MobileHudDecodeFailure.none, result.failure)
+                assertTrue(checkNotNull(result.decoded).enabled)
+                assertEquals(shift != 0, result.decoded.typing)
+            }
+        }
+    }
+
     @Test fun squareFallbackFindsOffsetsOutsideLocalSearchAndRejectsStaleFrameCache() {
         val projection = checkNotNull(projectHudCapture(2004, 1034, 2208, 1138))
         val cells = vanillaCells(profile = 4, withControls = true)
