@@ -504,6 +504,7 @@ local function updateAutoLabels()
 	autoLabels.AutoLoot:SetText("AutoLoot\n" .. (RealmDeckTouchLayout.autoLoot and on or off))
 	autoLabels.AutoSell:SetText("AutoSell\n" .. (RealmDeckTouchLayout.autoSell and on or off))
 	autoLabels.AutoRepair:SetText("AutoRepair\n" .. (RealmDeckTouchLayout.autoRepair and on or off))
+	autoLabels.Rares:SetText("Rares\n" .. (RealmDeckRares and RealmDeckRares:IsEnabled() and on or off))
 end
 
 local function sellGreyItems()
@@ -639,6 +640,8 @@ addShortcutGroup("Mundo", {
 	{ "Quests", "Interface\\Icons\\INV_Letter_15", function() if ToggleQuestLog then ToggleQuestLog() end end, "Misiones" },
 	{ "Social", "Interface\\Icons\\Spell_Holy_PrayerOfHealing", function() ToggleFriendsFrame() end, "Social" },
 })
+-- Keep the original five-cell width for the six settings shortcuts.
+cell = cell * 5 / 6
 addShortcutGroup("Ajustes", {
 	{ "Menu", "Interface\\Icons\\INV_Misc_Note_01", function()
 		if ToggleGameMenu then ToggleGameMenu()
@@ -658,8 +661,13 @@ addShortcutGroup("Ajustes", {
 	{ "AutoRepair", "Interface\\Icons\\Trade_BlackSmithing", function()
 		RealmDeckTouchLayout.autoRepair = not RealmDeckTouchLayout.autoRepair
 		updateAutoLabels()
+	end },
+	{ "Rares", "Interface\\Icons\\Ability_Hunter_SniperShot", function()
+		RealmDeckRares:SetEnabled(not RealmDeckRares:IsEnabled())
+		updateAutoLabels()
 	end }
 })
+shortcutMenu:SetScript("OnShow", updateAutoLabels)
 updateAutoLabels()
 end
 

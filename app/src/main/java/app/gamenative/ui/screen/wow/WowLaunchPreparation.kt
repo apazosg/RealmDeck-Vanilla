@@ -441,7 +441,7 @@ private fun installRealmDeckVanillaAddon(context: Context, gameRoot: File, heigh
     context.assets.open("assistant/AssistantChatWorldBindings.xml").use { input ->
         File(addon, "Bindings.xml").outputStream().use(input::copyTo)
     }
-    File(addon, "RealmDeckVanilla.toc").writeText("## Title: RealmDeck Vanilla\n## Interface: 11200\n## SavedVariablesPerCharacter: RealmDeckTouchLayout\nMobileUI.lua\nRealmDeckVanilla.lua\nTouchHUD.lua\nRound.lua\nTouch.lua\nRealmDeckAux.lua\nAssistantChatWorldVanilla.lua\nBindings.xml\n")
+    File(addon, "RealmDeckVanilla.toc").writeText("## Title: RealmDeck Vanilla\n## Interface: 11200\n## SavedVariablesPerCharacter: RealmDeckTouchLayout, RealmDeckRareAlerts\nMobileUI.lua\nRealmDeckVanilla.lua\nTouchHUD.lua\nRound.lua\nTouch.lua\nRealmDeckAux.lua\nRealmDeckRares.lua\nAssistantChatWorldVanilla.lua\nBindings.xml\n")
     File(addon, "RealmDeckVanilla.lua").writeText(
         """-- Turtle Smallfolk uses a plain quote search in applyChar. Scan bytes instead,
 -- only during decoding, and leave escaped quotes and validation to the parser.

@@ -19,7 +19,7 @@ class VanillaAddonInstallTest {
     @get:Rule val gameRoot = TemporaryFolder()
 
     @Test
-    fun installsAuxBarAssetAndLoadsItAfterTouch() {
+    fun installsAuxBarAndRareAlertsAfterTouch() {
         val context = RuntimeEnvironment.getApplication()
         val install = Class.forName("app.gamenative.ui.screen.wow.WowLaunchPreparationKt").getDeclaredMethod(
             "installRealmDeckVanillaAddon",
@@ -38,5 +38,16 @@ class VanillaAddonInstallTest {
         val asset = context.assets.open("touch/RealmDeckAux.lua").use { it.readBytes() }
         assertTrue(asset.isNotEmpty())
         assertArrayEquals(asset, File(addon, "RealmDeckAux.lua").readBytes())
+
+        assertTrue(toc.contains("## SavedVariablesPerCharacter: RealmDeckTouchLayout, RealmDeckRareAlerts"))
+        assertTrue(toc.indexOf("RealmDeckRares.lua") > touch)
+        assertEquals(1, toc.count { it == "RealmDeckRares.lua" })
+        val rares = File(addon, "RealmDeckRares.lua").readText()
+        for (api in listOf("TargetNearestEnemy", "UnitClassification", "SetPortraitTexture", "TargetByName", "/rdrare")) {
+            assertTrue("Missing rare alert API: $api", rares.contains(api))
+        }
+        val shortcuts = File(addon, "Touch.lua").readText()
+        assertTrue(shortcuts.contains("autoLabels.Rares:SetText"))
+        assertTrue(shortcuts.contains("RealmDeckRares:SetEnabled(not RealmDeckRares:IsEnabled())"))
     }
 }
