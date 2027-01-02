@@ -5,7 +5,9 @@ hud:Hide()
 if RealmDeckForeverTouch then RealmDeckMobile.touchHUD = hud end
 local height = RealmDeckTouchHeight
 if RealmDeckForeverTouch then height = select(2, GetPhysicalScreenSize()) end
-local px = UIParent:GetHeight() / height
+local initialHeight = UIParent:GetHeight()
+local layoutHeight = initialHeight
+local px = initialHeight / height
 local floor = math.floor
 local mod = math.mod or math.fmod
 local function color(texture, value)
@@ -96,6 +98,12 @@ local function writePointerSample()
   setCell(cells[168], true)
 end
 hud:SetScript("OnUpdate", function()
+  -- Keep the frame, its offsets and all child textures in guest pixels after UI scaling.
+  local currentHeight = UIParent:GetHeight()
+  if not RealmDeckForeverTouch and currentHeight > 0 and currentHeight ~= layoutHeight then
+    hud:SetScale(currentHeight / initialHeight)
+    layoutHeight = currentHeight
+  end
   if not RealmDeckTouchLayout then return end
   local _, _, right = RealmDeckMobile.Panel(true)
   local parentWidth = UIParent:GetWidth()
