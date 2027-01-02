@@ -107,12 +107,18 @@ internal fun hasVanillaWorldMarker(pixels: IntArray, width: Int): Boolean {
     return false
 }
 
-private class MobileReader {
-    private val width = HUD_WIDTH
-    private val height = HUD_HEIGHT
+private class HudBuffer(val width: Int, val height: Int) {
     val buffer = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    private val pixels = IntArray(width * height)
+    val pixels = IntArray(width * height)
+}
+
+private class MobileReader {
+    val normal = HudBuffer(HUD_WIDTH, HUD_HEIGHT)
+    val band by lazy { HudBuffer(BAND_WIDTH, BAND_HEIGHT) }
+    var preferBand = false
+    var evidence: String? = null
     private var lastCalibration: MobileHudGrid? = null
+    private var lastSource: HudCaptureRegion? = null
     private var captureKey: MobileHudCaptureKey? = null
     var lastDecodeFailure = MobileHudDecodeFailure.none
         private set
@@ -128,6 +134,10 @@ private class MobileReader {
     var projectedSignature = false
 
     fun resetCapture() {
+        evidence = null
+        pixelCopyMs = 0
+        decodeMs = 0
+        calibrateMs = 0
         lastDecodeFailure = MobileHudDecodeFailure.none
         pixelCopyResult = null
         projection = null
@@ -140,27 +150,55 @@ private class MobileReader {
 
     fun invalidateCalibration() { lastCalibration = null }
 
-    fun read(vanilla: Boolean, sw: Int, sh: Int, projection: HudCaptureRegion, newCaptureKey: MobileHudCaptureKey): MobileContext? {
+    fun read(source: HudBuffer, vanilla: Boolean, sw: Int, sh: Int, candidates: List<HudCaptureRegion>, newCaptureKey: MobileHudCaptureKey): MobileContext? = with(source) {
         buffer.getPixels(pixels, 0, width, 0, 0, width, height)
         if (captureKey != newCaptureKey) {
             lastCalibration = null
             captureKey = newCaptureKey
         }
-        val result = decodeMobileHudPixels(pixels, width, height, vanilla, sw, sh, projection, lastCalibration,
-            allowCalibration = false)
-        projectedSignature = result.signatureFound
-        return accept(result)
+        if (vanilla && lastCalibration != null && lastSource != null) {
+            val cached = sampleVanillaHud(pixels, width, height, lastCalibration!!)
+            if (cached.decoded != null) {
+                projection = lastSource
+                return accept(cached)
+            }
+        }
+        var best: MobileHudPixelResult? = null
+        var bestScore = Int.MIN_VALUE
+        for (candidate in candidates) {
+            val result = decodeMobileHudPixels(pixels, width, height, vanilla, sw, sh, candidate, lastCalibration.takeUnless { vanilla },
+                allowCalibration = false)
+            projectedSignature = projectedSignature || result.signatureFound
+            if (result.decoded != null) {
+                if (candidates.size == 1) return accept(result)
+                val score = signatureContrast(pixels, width, result.grid!!)
+                if (score > bestScore) {
+                    best = result
+                    bestScore = score
+                    projection = candidate
+                }
+            }
+            lastDecodeFailure = maxOf(lastDecodeFailure, result.failure)
+        }
+        best?.let { accept(it) }
     }
 
-    fun calibrate(): MobileContext? {
+    fun calibrate(source: HudBuffer, candidates: List<HudCaptureRegion>): MobileContext? = with(source) {
         val result = accept(calibrateVanillaHud(pixels, width, height, lastDecodeFailure))
-        if (result == null) worldMarker = hasVanillaWorldMarker(pixels, width)
-        return result
+        if (result == null) {
+            worldMarker = worldMarker || hasVanillaWorldMarker(pixels, width)
+            evidence = evidence.orEmpty() + candidates.joinToString("", prefix = "$width:") { hudEvidence(pixels, width, height, it) }
+        } else if (source !== normal) {
+            projection = candidates.first().copy(viewportSource = "wide_band")
+            lastSource = projection
+        }
+        result
     }
 
     private fun accept(result: MobileHudPixelResult): MobileContext? {
         lastDecodeFailure = result.failure
         lastCalibration = result.grid
+        lastSource = projection
         return result.decoded?.toMobileContext()
     }
 }
@@ -198,6 +236,13 @@ internal fun decodeMobileHudPixels(
         return bits == 0xD3
     }
     fun sample(centerX: Float, centerY: Float, stepX: Float, stepY: Float): MobileHudPixelResult? {
+        if (vanilla) {
+            val result = sampleVanillaHud(pixels, width, height, MobileHudGrid(centerX, centerY, stepX, stepY))
+            // A damaged strip may retain D3 only at the centers. Report it, never accept it alone.
+            signatureFound = signatureFound || result.signatureFound || signature(centerX, centerY, stepX, stepY)
+            failure = maxOf(failure, result.failure)
+            return result.takeIf { it.decoded != null }
+        }
         if (!signature(centerX, centerY, stepX, stepY)) {
             if (failure == MobileHudDecodeFailure.none) failure = MobileHudDecodeFailure.signature
             return null
@@ -484,11 +529,7 @@ private fun calibrateVanillaHud(
                         val cy0 = bestY + dyStep * originStep
                         val score = rasterError(cx0, cy0, pitchX, pitchY, refinedScore)
                         if (score >= refinedScore) continue
-                        val result = MobileHudDecoder.decodeDetailed { col, row ->
-                            val x = (cx0 + col * pitchX).roundToInt()
-                            val y = (cy0 + row * pitchY).roundToInt()
-                            if (x in 0 until width && y in 0 until height) pixels[y * width + x] else 0
-                        }
+                        val result = sampleVanillaHud(pixels, width, height, MobileHudGrid(cx0, cy0, pitchX, pitchY))
                         if (result.decoded != null) {
                             refinedScore = score
                             bestValid = MobileHudPixelResult(result.decoded, result.failure, MobileHudGrid(cx0, cy0, pitchX, pitchY))
@@ -548,7 +589,7 @@ internal fun rememberMobileContext(server: XServer?, diagnostics: VanillaTouchDi
                             reader.lastDecodeFailure != MobileHudDecodeFailure.none -> "decode_${reader.lastDecodeFailure.name}"
                             else -> "decode_unclassified"
                         }, reader.pixelCopyExecuted, reader.decodeExecuted, reader.calibrationExecuted,
-                        reader.worldMarker, reader.projectedSignature), sample, previousHud, now)
+                        reader.worldMarker, reader.projectedSignature, reader.evidence.takeIf { sample == null }), sample, previousHud, now)
                     previousSampleAt = now
                     if (sample != null) {
                         AssistantWorldState.observeMobileHud(server)
@@ -593,6 +634,7 @@ private fun SurfaceView.hudProjection(sw: Int, sh: Int, w: Int, h: Int, vanilla:
 internal data class HudCaptureRegion(
     val scaleX: Double, val scaleY: Double, val top: Double, val edge: Double,
     val left: Int, val regionTop: Int, val right: Int, val bottom: Int, val rendererViewport: Boolean,
+    val viewportSource: String = if (rendererViewport) "renderer_gl" else "centered_surface",
 )
 
 internal fun projectHudCapture(
@@ -611,6 +653,54 @@ internal fun projectHudCapture(
     return HudCaptureRegion(sx, sy, top, edge, left, regionTop, left + regionWidth, regionTop + regionHeight, viewport != null)
 }
 
+// Cover three crop widths without shrinking the cells or copying the entire screen.
+internal const val BAND_WIDTH = 468
+internal const val BAND_HEIGHT = 128
+
+internal fun hudBandCandidates(primary: HudCaptureRegion, w: Int, h: Int, contentRight: Int, contentTop: Int, contentWidth: Int = contentRight): List<HudCaptureRegion> {
+    val left = (w - BAND_WIDTH * primary.scaleX).roundToInt().coerceIn(0, w - 1)
+    val bottom = (BAND_HEIGHT * primary.scaleY).roundToInt().coerceIn(1, h)
+    val band = primary.copy(left = left, regionTop = 0, right = w, bottom = bottom)
+    fun corner(edge: Int, name: String, top: Int = contentTop) = band.copy(edge = edge.toDouble(),
+        top = top.toDouble(), rendererViewport = false, viewportSource = name)
+    return listOf(band, corner(w, "surface_right", 0), corner(contentRight, "window_insets"),
+        corner(contentWidth, "window_left"), corner((w + contentWidth) / 2, "window_center"),
+        corner(w, "window_right")).distinctBy { it.edge to it.top }
+}
+
+@Suppress("DEPRECATION") // API 29 system insets, including the cutout even in immersive mode.
+private fun SurfaceView.bandCandidates(primary: HudCaptureRegion, w: Int, h: Int): List<HudCaptureRegion> {
+    val location = IntArray(2)
+    getLocationInWindow(location)
+    val insets = rootWindowInsets
+    val right = maxOf(insets?.systemWindowInsetRight ?: 0, insets?.displayCutout?.safeInsetRight ?: 0)
+    val top = maxOf(insets?.systemWindowInsetTop ?: 0, insets?.displayCutout?.safeInsetTop ?: 0)
+    val edge = (rootView.width - right - location[0]).coerceIn(0, width)
+    val left = (maxOf(insets?.systemWindowInsetLeft ?: 0, insets?.displayCutout?.safeInsetLeft ?: 0) - location[0]).coerceIn(0, edge)
+    val contentWidth = minOf(edge - left, resources.displayMetrics.widthPixels)
+    return hudBandCandidates(primary, w, h, (edge * w.toDouble() / width).roundToInt(),
+        ((top - location[1]).coerceIn(0, height) * h.toDouble() / height).roundToInt(),
+        (contentWidth * w.toDouble() / width).roundToInt())
+}
+
+private fun signatureContrast(pixels: IntArray, width: Int, grid: MobileHudGrid): Int = (0..7).sumOf { col ->
+    val c = pixels[grid.y.roundToInt() * width + (grid.x + grid.stepX * col).roundToInt()]
+    val value = (c and 255) + (c shr 8 and 255) + (c shr 16 and 255)
+    if (0xD3 and (1 shl col) != 0) value else -value
+}
+
+// D3 is sent least significant bit first. Preserve luminance, not just thresholded bits.
+internal fun hudEvidence(pixels: IntArray, width: Int, height: Int, p: HudCaptureRegion): String {
+    val values = IntArray(8) { col ->
+        val x = ((p.edge - (66 - col * 4) * p.scaleX - p.left) * width / (p.right - p.left)).roundToInt()
+        val y = ((p.top + 3 * p.scaleY - p.regionTop) * height / (p.bottom - p.regionTop)).roundToInt()
+        if (x !in 0 until width || y !in 0 until height) return "${p.viewportSource}=outside;"
+        val c = pixels[y * width + x]
+        ((c and 255) + (c shr 8 and 255) + (c shr 16 and 255)) / 3
+    }
+    return "${p.viewportSource}@${p.edge.roundToInt()},${p.top.roundToInt()},11001011=${values.joinToString(",")},contrast=${values.max() - values.min()};"
+}
+
 private suspend fun SurfaceView.readMobile(
     server: XServer, reader: MobileReader, handler: Handler, size: VanillaTouchDiagnostics.SurfaceSize, vanilla: Boolean,
 ): MobileContext? {
@@ -619,19 +709,45 @@ private suspend fun SurfaceView.readMobile(
     val h = if (useFrame) size.frameH else size.viewH
     val sw = server.screenInfo.width.toInt()
     val sh = server.screenInfo.height.toInt()
-    val projection = hudProjection(sw, sh, w, h, vanilla) ?: return null
-    reader.projection = projection
-    if (!isAttachedToWindow || !holder.surface.isValid) {
+    val primary = hudProjection(sw, sh, w, h, vanilla) ?: return null
+    reader.projection = primary
+    if (!isAttachedToWindow || !holder.surface.isValid || width <= 0 || height <= 0) {
         reader.invalidateCalibration()
         return null
     }
     val surface = holder.surface
+    val firstBand = vanilla && reader.preferBand
+    for (pass in 0..(if (vanilla) 1 else 0)) {
+        val useBand = if (pass == 0) firstBand else !firstBand
+        val candidates = if (useBand) bandCandidates(primary, w, h) else listOf(primary)
+        val source = if (useBand) reader.band else reader.normal
+        reader.projection = candidates.first()
+        val decoded = copyAndRead(reader, handler, size, server, surface, source, candidates, vanilla, sw, sh)
+        if (captureSize() != size || holder.surface !== surface || !surface.isValid ||
+            PluviaApp.xServerView !== this || PluviaApp.xServerView?.getxServer() !== server ||
+            server.screenInfo.width.toInt() != sw || server.screenInfo.height.toInt() != sh ||
+            hudProjection(sw, sh, w, h, vanilla) != primary) {
+            reader.invalidateCalibration()
+            return null
+        }
+        if (reader.pixelCopyResult != PixelCopy.SUCCESS) return null
+        reader.preferBand = useBand && decoded != null
+        if (decoded != null) return decoded
+    }
+    return null
+}
+
+private suspend fun SurfaceView.copyAndRead(
+    reader: MobileReader, handler: Handler, size: VanillaTouchDiagnostics.SurfaceSize, server: XServer,
+    surface: Surface, source: HudBuffer, candidates: List<HudCaptureRegion>, vanilla: Boolean, sw: Int, sh: Int,
+): MobileContext? {
+    val projection = candidates.first()
     val region = Rect(projection.left, projection.regionTop, projection.right, projection.bottom)
     val copyStartedAt = SystemClock.uptimeMillis()
     reader.pixelCopyExecuted = true
-    val copied = suspendCancellableCoroutine { continuation ->
+    suspend fun copy() = suspendCancellableCoroutine<Boolean> { continuation ->
         try {
-            PixelCopy.request(this, region, reader.buffer, { result ->
+            PixelCopy.request(this, region, source.buffer, { result ->
                 if (!continuation.isActive) return@request
                 reader.pixelCopyResult = result
                 continuation.resume(result == PixelCopy.SUCCESS && size.viewW == width && size.viewH == height &&
@@ -644,7 +760,13 @@ private suspend fun SurfaceView.readMobile(
             continuation.resume(false)
         }
     }
-    reader.pixelCopyMs = SystemClock.uptimeMillis() - copyStartedAt
+    var copied = copy()
+    if (vanilla && reader.pixelCopyResult == PixelCopy.ERROR_SOURCE_NO_DATA) {
+        reader.evidence = reader.evidence.orEmpty() + "retry=3;"
+        delay(16L)
+        if (isAttachedToWindow && holder.surface === surface && surface.isValid && captureSize() == size) copied = copy()
+    }
+    reader.pixelCopyMs += SystemClock.uptimeMillis() - copyStartedAt
     if (!copied) {
         reader.invalidateCalibration()
         return null
@@ -652,27 +774,15 @@ private suspend fun SurfaceView.readMobile(
     val key = MobileHudCaptureKey(this, surface, size, sw, sh, projection)
     val decodeStartedAt = SystemClock.uptimeMillis()
     reader.decodeExecuted = true
-    var decoded = withContext(Dispatchers.Default) { reader.read(vanilla, sw, sh, projection, key) }
-    reader.decodeMs = SystemClock.uptimeMillis() - decodeStartedAt
+    var decoded = withContext(Dispatchers.Default) { reader.read(source, vanilla, sw, sh, candidates, key) }
+    reader.decodeMs += SystemClock.uptimeMillis() - decodeStartedAt
     if (decoded == null && vanilla) {
         // Keep the last HUD visible while this capture is calibrated.
         // The worker is awaited before any further PixelCopy can reuse the reader's pixels.
         reader.calibrationExecuted = true
         val calibrationStartedAt = SystemClock.uptimeMillis()
-        decoded = withContext(Dispatchers.Default) { reader.calibrate() }
-        reader.calibrateMs = SystemClock.uptimeMillis() - calibrationStartedAt
-    } else {
-        reader.calibrateMs = 0L
-    }
-    val currentSize = captureSize()
-    val currentProjection = hudProjection(server.screenInfo.width.toInt(), server.screenInfo.height.toInt(),
-        if (vanilla && currentSize.frameW > 0 && currentSize.frameH > 0) currentSize.frameW else currentSize.viewW,
-        if (vanilla && currentSize.frameW > 0 && currentSize.frameH > 0) currentSize.frameH else currentSize.viewH, vanilla)
-    if (currentSize != size || holder.surface !== surface || !holder.surface.isValid ||
-        PluviaApp.xServerView !== this || PluviaApp.xServerView?.getxServer() !== server ||
-        server.screenInfo.width.toInt() != sw || server.screenInfo.height.toInt() != sh || currentProjection != projection) {
-        reader.invalidateCalibration()
-        return null
+        decoded = withContext(Dispatchers.Default) { reader.calibrate(source, candidates) }
+        reader.calibrateMs += SystemClock.uptimeMillis() - calibrationStartedAt
     }
     return decoded
 }

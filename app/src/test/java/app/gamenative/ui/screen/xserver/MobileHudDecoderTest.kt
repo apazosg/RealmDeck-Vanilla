@@ -9,6 +9,45 @@ import org.junit.Test
 import kotlin.math.roundToInt
 
 class MobileHudDecoderTest {
+    @Test fun vanillaSamplingSurvivesScaledBicubicBlurAndGlitchBands() {
+        val cells = vanillaCells(profile = 4, withControls = true)
+        val primary = checkNotNull(projectHudCapture(2146, 966, 2400, 1080))
+        val candidates = hudBandCandidates(primary, 2400, 1080, 2190, 0)
+        val band = candidates.single { it.edge == 2190.0 }
+        assertTrue(candidates.any { it.edge == 2295.0 } && candidates.any { it.edge == 2400.0 })
+        val grid = MobileHudGrid(2190 - 66 * 1.118f, 3 * 1.118f, 4f * 1.118f, 4f * 1.118f)
+        assertTrue(grid.x + 13 * grid.stepX < primary.left)
+        val sourceWidth = 1432
+        val sourceHeight = 644
+        val source = IntArray(sourceWidth * sourceHeight) { 0x777777 }
+        val sourceGrid = MobileHudGrid(grid.x * sourceWidth / 2400f, grid.y * sourceHeight / 1080f,
+            grid.stepX * sourceWidth / 2400f, grid.stepY * sourceHeight / 1080f)
+        for (row in 0..12) for (col in 0..12) {
+            val color = if (cells[row][col]) WHITE else BLACK
+            val left = (sourceGrid.x + col * sourceGrid.stepX - sourceGrid.stepX / 2).toInt()
+            val top = (sourceGrid.y + row * sourceGrid.stepY - sourceGrid.stepY / 2).toInt()
+            for (y in top until (top + sourceGrid.stepY.toInt() + 1).coerceAtMost(sourceHeight))
+                for (x in left until (left + sourceGrid.stepX.toInt() + 1).coerceAtMost(sourceWidth)) {
+                    if (x in 0 until sourceWidth && y in 0 until sourceHeight) source[y * sourceWidth + x] = color
+                }
+        }
+        val pixels = bicubicCrop(source, sourceWidth, sourceHeight, band)
+        // Add deterministic isolated noise and horizontal/vertical renderer glitch bands.
+        for (i in 0 until 900) {
+            val x = (i * 7919) % BAND_WIDTH
+            val y = (i * 1543) % BAND_HEIGHT
+            pixels[y * BAND_WIDTH + x] = if (i % 2 == 0) WHITE else BLACK
+        }
+        for (x in 210..270) pixels[3 * BAND_WIDTH + x] = 0xff808080.toInt()
+        for (y in 5..60) pixels[y * BAND_WIDTH + 230] = 0xff808080.toInt()
+        val result = decodeMobileHudPixels(pixels, BAND_WIDTH, BAND_HEIGHT, true, 2146, 966, band)
+        assertEquals(MobileHudDecodeFailure.none, result.failure)
+        assertEquals(4, checkNotNull(result.decoded).profile)
+        assertTrue(hudEvidence(pixels, BAND_WIDTH, BAND_HEIGHT, band).contains("contrast="))
+        pixels.fill(0x777777)
+        assertNull(decodeMobileHudPixels(pixels, BAND_WIDTH, BAND_HEIGHT, true, 2146, 966, band).decoded)
+    }
+
     @Test fun readerCalibratesAnisotropicAndSubpixelCaptureGrids() {
         val cases = listOf(
             (1578 to 1314) to (2208 to 1840),
@@ -316,6 +355,38 @@ class MobileHudDecoderTest {
         val stepY = 4 * sy * 376 / (projection.bottom - projection.regionTop)
         return filledFixture(vanillaCells(4, true), 156, 376,
             centerX.toFloat() + 0.7f, centerY.toFloat() - 0.35f, stepX.toFloat(), stepY.toFloat())
+    }
+
+    private fun bicubicCrop(source: IntArray, sourceWidth: Int, sourceHeight: Int, band: HudCaptureRegion): IntArray {
+        fun weight(distance: Double): Double {
+            val x = kotlin.math.abs(distance)
+            return when {
+                x < 1.0 -> 1.5 * x * x * x - 2.5 * x * x + 1.0
+                x < 2.0 -> -0.5 * x * x * x + 2.5 * x * x - 4.0 * x + 2.0
+                else -> 0.0
+            }
+        }
+        fun channel(x: Double, y: Double, shift: Int): Int {
+            val baseX = kotlin.math.floor(x).toInt()
+            val baseY = kotlin.math.floor(y).toInt()
+            var value = 0.0
+            var total = 0.0
+            for (dy in -1..2) for (dx in -1..2) {
+                val sx = (baseX + dx).coerceIn(0, sourceWidth - 1)
+                val sy = (baseY + dy).coerceIn(0, sourceHeight - 1)
+                val w = weight(x - (baseX + dx)) * weight(y - (baseY + dy))
+                value += (source[sy * sourceWidth + sx] shr shift and 255) * w
+                total += w
+            }
+            return (value / total).toInt().coerceIn(0, 255)
+        }
+        return IntArray(BAND_WIDTH * BAND_HEIGHT) { index ->
+            val x = band.left + (index % BAND_WIDTH + 0.5) * (band.right - band.left) / BAND_WIDTH
+            val y = (index / BAND_WIDTH + 0.5) * band.bottom / BAND_HEIGHT
+            val sx = x * sourceWidth / 2400.0 - 0.5
+            val sy = y * sourceHeight / 1080.0 - 0.5
+            (channel(sx, sy, 16) shl 16) or (channel(sx, sy, 8) shl 8) or channel(sx, sy, 0)
+        }
     }
 
     private fun filledFixture(cells: Array<BooleanArray>, width: Int, height: Int,

@@ -18,34 +18,20 @@ class VanillaTouchDiagnosticsTest {
         assertNull(result.decoded)
     }
 
-    @Test fun loginAndCharacterSelectionNeverArmFallbackAndWorldExitDisablesIt() {
+    @Test fun prolongedLoginOrCharacterSelectionNeverArmsBasicControls() {
         val fallback = VanillaTouchDiagnostics.HudFallback()
-        val pixels = IntArray(156 * 376) { 0x303030 }
-        fun sample(n: Int) = fallback.update(n * 310L, false, hasVanillaWorldMarker(pixels, 156))
-        for (n in 0..73) assertNull(sample(n))
-        assertFalse(fallback.active)
-        // The D3 area is unreadable, but the world-only blocks survived PixelCopy.
-        val colors = intArrayOf(0xff00ff, 0x00ffff, 0xffff00, 0xff00ff)
-        for (y in 55..60) for (x in 0..23) pixels[y * 156 + 88 + x] = colors[x / 6]
-        for (n in 74..106) assertNull(sample(n))
-        assertEquals(VanillaTouchDiagnostics.Type.FALLBACK, sample(107))
-        assertTrue(fallback.active)
-        pixels.fill(0)
-        assertNull(sample(108))
+        repeat(74) { assertNull(fallback.update(false)) }
         assertFalse(fallback.active)
     }
 
-    @Test fun fallbackRequiresPersistentDecodeMissesAndYieldsToAnyValidFrame() {
+    @Test fun fallbackRequiresManualToggleAndYieldsToAnyValidFrame() {
         val fallback = VanillaTouchDiagnostics.HudFallback()
-        assertNull(fallback.update(0, decoded = false, worldMarker = null))
-        assertNull(fallback.update(12_000, false, true))
-        assertNull(fallback.update(21_999, false, true))
+        assertNull(fallback.update(false))
         assertFalse(fallback.active)
-        assertEquals(VanillaTouchDiagnostics.Type.FALLBACK, fallback.update(22_000, false, true))
-        assertNull(fallback.update(22_300, false, null))
+        fallback.toggleManual()
         assertTrue(fallback.active)
-        assertEquals(VanillaTouchDiagnostics.Type.RECOVERED, fallback.update(22_600, true, true))
-        assertNull(fallback.update(22_900, false, true))
+        assertNull(fallback.update(false))
+        assertEquals(VanillaTouchDiagnostics.Type.RECOVERED, fallback.update(true))
         assertFalse(fallback.active)
     }
 
@@ -74,7 +60,7 @@ class VanillaTouchDiagnosticsTest {
         val surface = VanillaTouchDiagnostics.SurfaceSize(2004, 1034, 2208, 1840)
         val projection = checkNotNull(projectHudCapture(2004, 1034, 2208, 1840))
         val sample = VanillaTouchDiagnostics.Sample(surface, 2004, 1034,
-            projection, PixelCopy.SUCCESS, MobileHudDecodeFailure.missingControl)
+            projection, PixelCopy.SUCCESS, MobileHudDecodeFailure.missingControl, hudEvidence = "tested candidates")
         val hud = MobileContext.classic.copy(profile = 4, panel = true, panelRight = 0.2f, stickX = 0.05f)
         val fields = VanillaTouchDiagnostics.snapshot(display, sample, 9, 251L, hud, true)
         assertEquals(mapOf(
@@ -91,6 +77,9 @@ class VanillaTouchDiagnosticsTest {
             "stickX" to 0.05f, "stickY" to hud.stickY, "stickSize" to hud.stickSize,
             "visibleRadius" to 0.05f * 2004f, "panelCovers" to true, "drawStick" to false,
         ), fields)
+        assertFalse(fields.containsKey("hudEvidence"))
+        assertEquals("tested candidates", VanillaTouchDiagnostics.snapshot(display, sample, 9, 251L, hud, true,
+            includeHudEvidence = true)["hudEvidence"])
     }
 
     @Test fun rateLimitsPerTypeAndDisablesForever() {
@@ -103,6 +92,33 @@ class VanillaTouchDiagnosticsTest {
         assertTrue(vanilla.allow(lost, 10_000))
         val forever = VanillaTouchDiagnostics.RateLimiter(false)
         for (type in VanillaTouchDiagnostics.Type.entries) assertFalse(forever.allow(type, 10_000))
+    }
+
+    @Test fun repeatedManualTogglesOnlySendEvidenceOnceUntilRecovery() {
+        val limiter = VanillaTouchDiagnostics.RateLimiter(true)
+        val fallback = VanillaTouchDiagnostics.Type.FALLBACK
+        assertTrue(limiter.allow(fallback, 0))
+        assertFalse(limiter.allow(fallback, 30_000))
+        assertTrue(limiter.allow(VanillaTouchDiagnostics.Type.HUD_ACQUIRED, 31_000))
+        assertTrue(limiter.allow(fallback, 32_000))
+    }
+
+    @Test fun wideBandReportsExpectedSignatureValuesAndFindsAnUnprojectedGrid() {
+        val primary = checkNotNull(projectHudCapture(2146, 966, 2400, 1080))
+        val band = hudBandCandidates(primary, 2400, 1080, 2190, 0).first()
+        val pixels = IntArray(BAND_WIDTH * BAND_HEIGHT) { 0x777777 }
+        assertTrue(hudEvidence(pixels, BAND_WIDTH, BAND_HEIGHT, band).endsWith("contrast=0;"))
+        val rows = listOf(
+            "1100101110001", "0000000000001", "0101111111100", "1001001101111",
+            "1111001000000", "0110101100100", "1110100010010", "1101100001010",
+            "0110010001011", "1001111110100", "0100001100010", "0000000001111", "1111100000101",
+        )
+        for (y in 0 until 52) for (x in 0 until 52) {
+            pixels[(y + 23) * BAND_WIDTH + x + 156] = if (rows[y / 4][x / 4] == '1') 0xffffff else 0
+        }
+        val result = decodeMobileHudPixels(pixels, BAND_WIDTH, BAND_HEIGHT, true, 2146, 966, band)
+        assertEquals(4, result.decoded?.profile)
+        assertTrue(result.grid!!.x in 156f..160f)
     }
 
     @Test fun acquireUsesThirtySecondQuotaWhileOtherEventsUseTenSeconds() {

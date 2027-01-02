@@ -18,11 +18,10 @@ class WowTouchRouterTest {
     @Test
     fun `manual recovery without HUD or marker moves and jumps and keeps other taps clickable`() {
         val fallback = VanillaTouchDiagnostics.HudFallback()
-        repeat(73) { fallback.update(it * 310L, false, false) }
+        repeat(73) { fallback.update(false) }
         assertTrue(!fallback.active)
         fallback.toggleManual()
-        fallback.update(23_000, false, null, firstSample = true)
-        fallback.update(24_000, false, false)
+        fallback.update(false)
         assertTrue(fallback.active)
         val server = server()
         val router = WowTouchRouter()
@@ -42,7 +41,7 @@ class WowTouchRouterTest {
         fallback.toggleManual()
         assertTrue(!fallback.active)
         fallback.toggleManual()
-        fallback.update(25_000, true, false)
+        fallback.update(true)
         assertTrue(!fallback.active)
     }
 

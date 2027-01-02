@@ -28,6 +28,7 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
         val calibrationExecuted: Boolean = false,
         val worldMarker: Boolean = false,
         val projectedSignature: Boolean = false,
+        val hudEvidence: String? = null,
     )
     data class Display(val windowW: Int, val windowH: Int, val screenW: Int, val screenH: Int, val orientation: Int)
 
@@ -35,33 +36,17 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
     val fallback = HudFallback()
 
     class HudFallback {
-        private var missingSince: Long? = null
         private val enabled = mutableStateOf(false)
-        private var manual = false
         val active get() = enabled.value
 
         fun toggleManual() {
-            missingSince = null
-            manual = !active
-            enabled.value = manual
+            enabled.value = !active
         }
 
-        fun update(now: Long, decoded: Boolean, worldMarker: Boolean?, firstSample: Boolean = false): Type? {
-            // A missing strip cannot distinguish logout from an absent addon.
-            if (manual && !decoded) return null
-            manual = false
-            // A failed copy gives no evidence either way. Login and character selection have no marker.
-            if (decoded || firstSample || worldMarker == false) {
-                missingSince = null
-                val recovered = decoded && active
-                enabled.value = false
-                if (recovered) return Type.RECOVERED
-            }
-            if (decoded || active || worldMarker != true) return null
-            val start = missingSince ?: now.also { missingSince = it }
-            if (now - start < 10_000L) return null
-            enabled.value = true
-            return Type.FALLBACK
+        fun update(decoded: Boolean): Type? {
+            if (!decoded || !active) return null
+            enabled.value = false
+            return Type.RECOVERED
         }
     }
     private var latest: Sample? = null
@@ -86,7 +71,7 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
             if (previousSurface != null && previousSurface != surface) emit(Type.SURFACE_CHANGED, now, hud ?: previousHud)
             previousSurface = surface
         }
-        fallback.update(now, hud != null, sample.worldMarker.takeIf { sample.decodeExecuted }, sample.sampleIntervalMs == null)?.let {
+        fallback.update(hud != null)?.let {
             emit(it, now, hud, active = hud?.enabled ?: fallback.active)
         }
         if (hud != null && previousHud == null) {
@@ -99,7 +84,8 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
 
     fun toggleFallback() {
         fallback.toggleManual()
-        emit(Type.MANUAL_FALLBACK, SystemClock.uptimeMillis(), active = fallback.active)
+        emit(if (fallback.active) Type.FALLBACK else Type.MANUAL_FALLBACK,
+            SystemClock.uptimeMillis(), active = fallback.active)
     }
 
     fun firstTouchWithoutHud() {
@@ -118,7 +104,8 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
         val metrics = DisplayMetrics().also { window?.windowManager?.defaultDisplay?.getRealMetrics(it) }
         val display = Display(decor?.width ?: 0, decor?.height ?: 0, metrics.widthPixels, metrics.heightPixels,
             decor?.resources?.configuration?.orientation ?: 0)
-        val data = snapshot(display, latest, consecutiveMisses, lastSampleAt?.let { now - it }, hud, active)
+        val data = snapshot(display, latest, consecutiveMisses, lastSampleAt?.let { now - it }, hud, active,
+            includeHudEvidence = type == Type.FIRST_TOUCH || type == Type.FALLBACK)
         send(type, data + ("launch_id" to launchId))
     }
 
@@ -133,17 +120,19 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
             if (!vanillaClient) return false
             if (currentLaunch != launchId) {
                 currentLaunch = launchId
+                lastReported.remove(Type.FALLBACK)
                 acquireAt = null
                 lostReported = false
             }
             if (type == Type.HUD_ACQUIRED) {
+                lastReported.remove(Type.FALLBACK)
                 val previous = acquireAt
                 if (previous != null && !lostReported && now - previous <= 30_000L) return false
                 acquireAt = now
                 lostReported = false
                 return true
             }
-            if (lastReported[type]?.let { now - it < 10_000L } == true) return false
+            if (lastReported[type]?.let { type == Type.FALLBACK || now - it < 10_000L } == true) return false
             lastReported[type] = now
             if (type == Type.HUD_LOST) lostReported = true
             return true
@@ -154,7 +143,15 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
         private val limiter = RateLimiter(BuildConfig.VANILLA_CLIENT)
         var reporter: ((Type, Map<String, Any>) -> Unit)? = null
 
-        fun snapshot(display: Display, sample: Sample?, misses: Int, ageMs: Long?, hud: MobileContext?, active: Boolean): Map<String, Any> = buildMap {
+        fun snapshot(
+            display: Display,
+            sample: Sample?,
+            misses: Int,
+            ageMs: Long?,
+            hud: MobileContext?,
+            active: Boolean,
+            includeHudEvidence: Boolean = false,
+        ): Map<String, Any> = buildMap {
             put("windowW", display.windowW); put("windowH", display.windowH)
             put("deviceScreenW", display.screenW); put("deviceScreenH", display.screenH); put("orientation", display.orientation)
             put("surfaceViewW", sample?.surface?.viewW ?: 0); put("surfaceViewH", sample?.surface?.viewH ?: 0)
@@ -165,6 +162,7 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
             sample?.pixelCopyResult?.let { put("pixelCopyResult", it) }
             put("decodeFailure", (sample?.decodeFailure ?: MobileHudDecodeFailure.none).name)
             sample?.failureReason?.let { put("failureReason", it) }
+            if (includeHudEvidence) sample?.hudEvidence?.let { put("hudEvidence", it) }
             put("pixelCopyMs", sample?.pixelCopyMs ?: 0L); put("decodeMs", sample?.decodeMs ?: 0L)
             put("calibrateMs", sample?.calibrateMs ?: 0L); put("sampleIntervalMs", sample?.sampleIntervalMs ?: 0L)
             put("pixelCopyExecuted", sample?.pixelCopyExecuted ?: false)
@@ -176,7 +174,7 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
             }
             sample?.projection?.let {
                 put("scale", it.scaleX); put("scaleY", it.scaleY); put("viewportTop", it.top); put("edge", it.edge)
-                put("viewportSource", if (it.rendererViewport) "renderer_gl" else "centered_surface")
+                put("viewportSource", it.viewportSource)
                 put("regionL", it.left); put("regionT", it.regionTop); put("regionR", it.right); put("regionB", it.bottom)
             }
             put("mobileTouchActive", active)

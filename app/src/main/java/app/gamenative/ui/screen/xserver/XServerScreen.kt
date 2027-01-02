@@ -3091,7 +3091,12 @@ fun XServerScreen(
             onDismiss = dismissOverlayMenu,
             onItemSelected = onQuickMenuItemSelected,
             fallbackTouch = fallbackTouch,
-            onToggleFallbackTouch = if (vanillaHud == null) touchDiagnostics?.let { it::toggleFallback } else null,
+            onToggleFallbackTouch = if (vanillaHud == null) touchDiagnostics?.let { diagnostics ->
+                {
+                    xServerView?.getxServer()?.let(wowTouchRouter::reset)
+                    diagnostics.toggleFallback()
+                }
+            } else null,
             renderer = xServerView?.renderer as? VulkanRenderer,
             glRenderer = xServerView?.renderer as? GLRenderer,
             container = container,
