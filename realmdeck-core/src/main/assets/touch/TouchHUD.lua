@@ -15,27 +15,52 @@ local function color(texture, value)
   else texture:SetTexture(value, value, value) end
 end
 hud:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -16 * px, -px)
-hud:SetWidth(52 * px)
-hud:SetHeight(356 * px)
+local vanilla = not RealmDeckForeverTouch
+local cellSize = vanilla and 8 * px or 4 * px
+local gridWidth = vanilla and 128 * px or 52 * px
+local gridHeight = vanilla and 56 * px or 356 * px
+hud:SetWidth(gridWidth)
+hud:SetHeight(gridHeight)
 local bg = hud:CreateTexture(nil, "BACKGROUND")
-bg:SetPoint("TOPLEFT", hud, "TOPLEFT")
-bg:SetWidth(52 * px)
-bg:SetHeight(44 * px)
+bg:SetPoint("TOPLEFT", hud, "TOPLEFT", vanilla and -px or 0, vanilla and px or 0)
+bg:SetWidth(gridWidth + (vanilla and 2 * px or 0))
+bg:SetHeight(vanilla and gridHeight + 2 * px or 44 * px)
 color(bg, 0)
+local packetBytes = {}
 local function setCell(cell, on)
-  color(cell, on and 1 or 0)
-  cell:Show()
+  if vanilla then
+    local value = on and cell.mask or 0
+    if value ~= cell.value then
+      packetBytes[cell.byte] = packetBytes[cell.byte] + value - cell.value
+      cell.value = value
+    end
+  else
+    color(cell, on and 1 or 0)
+    cell:Show()
+  end
 end
-for _, i in ipairs({0, 1, 4, 6, 7, 8, 12, 58}) do
-  local cell = hud:CreateTexture(nil, "OVERLAY")
-  color(cell, 1)
-  cell:SetWidth(4 * px)
-  cell:SetHeight(4 * px)
-  cell:SetPoint("TOPLEFT", hud, "TOPLEFT", mod(i, 13) * 4 * px, -floor(i / 13) * 4 * px)
+if not vanilla then
+  for _, i in ipairs({0, 1, 4, 6, 7, 8, 12, 58}) do
+    local cell = hud:CreateTexture(nil, "OVERLAY")
+    color(cell, 1)
+    cell:SetWidth(4 * px)
+    cell:SetHeight(4 * px)
+    cell:SetPoint("TOPLEFT", hud, "TOPLEFT", mod(i, 13) * 4 * px, -floor(i / 13) * 4 * px)
+  end
 end
 -- Touch uses the spare stick bytes for the wheel centre and percentage.
 local cells = {}
+local centralCells = {}
+local renderPacket
+local sampleSequence = 0
+local frameSequence = 0
+if vanilla then
+  for i = 7, 28 do packetBytes[i] = 0 end
+  for i = 0, 168 do cells[i] = {byte = 7 + floor(i / 8), mask = 2 ^ mod(i, 8), value = 0} end
+  for _, i in ipairs({0, 1, 4, 6, 7, 8, 12, 58}) do setCell(cells[i], true) end
+end
 local function makeCell(i)
+  if vanilla then return end
   local cell = hud:CreateTexture(nil, "OVERLAY")
   cells[i] = cell
   color(cell, 1)
@@ -55,14 +80,53 @@ for i = 16, 55 do makeCell(i) end
 -- Each pair of rows carries x, y, diameter, presence and even parity.
 for i = 65, 142 do makeCell(i) end
 for i = 143, 168 do makeCell(i) end
--- A world-only marker below the 13 data rows, readable without D3 calibration.
-if not RealmDeckForeverTouch then
-  for i, rgb in ipairs({{1,0,1}, {0,1,1}, {1,1,0}, {1,0,1}}) do
-    local block = hud:CreateTexture(nil, "OVERLAY")
-    block:SetWidth(6 * px)
-    block:SetHeight(6 * px)
-    block:SetPoint("TOPLEFT", hud, "TOPLEFT", (i - 1) * 6 * px, -54 * px)
-    block:SetTexture(rgb[1], rgb[2], rgb[3], 1)
+-- Marker rows bracket 80 RGB symbols. Bytes and symbols are both LSB first.
+if vanilla then
+  local top = {5,6,3,1,4,2,7,0,5,6,3,1,4,2,7,6}
+  local bottom = {3,1,4,2,7,0,5,6,3,1,4,2,7,0,5,1}
+  local palette = {{0,0,0}, {1,0,0}, {0,1,0}, {1,1,0}, {0,0,1}, {1,0,1}, {0,1,1}, {1,1,1}}
+  local rendered = {}
+  for row = 0, 6 do
+    for column = 0, 15 do
+      local index = row * 16 + column
+      local value = row == 0 and top[column + 1] or (row == 6 and bottom[column + 1] or 0)
+      local cell = hud:CreateTexture(nil, "OVERLAY")
+      cell:SetWidth(cellSize)
+      cell:SetHeight(cellSize)
+      cell:SetPoint("TOPLEFT", hud, "TOPLEFT", column * cellSize, -row * cellSize)
+      local rgb = palette[value + 1]
+      if cell.SetColorTexture then cell:SetColorTexture(rgb[1], rgb[2], rgb[3], 1)
+      else cell:SetTexture(rgb[1], rgb[2], rgb[3], 1) end
+      rendered[index] = value
+      if row > 0 and row < 6 then centralCells[(row - 1) * 16 + column + 1] = cell end
+    end
+  end
+  packetBytes[1], packetBytes[2], packetBytes[3] = 82, 68, 84
+  packetBytes[4], packetBytes[6] = 2, 22
+  renderPacket = function()
+    packetBytes[5] = frameSequence
+    local a, b = 0, 0
+    for i = 1, 28 do
+      a = mod(a + packetBytes[i], 255)
+      b = mod(b + a, 255)
+    end
+    packetBytes[29], packetBytes[30] = a, b
+    local bits, count, nextByte = 0, 0, 1
+    for symbol = 0, 79 do
+      if count < 3 then
+        bits = bits + packetBytes[nextByte] * (2 ^ count)
+        nextByte, count = nextByte + 1, count + 8
+      end
+      local value = mod(bits, 8)
+      bits, count = floor(bits / 8), count - 3
+      if rendered[16 + symbol] ~= value then
+        local cell = centralCells[symbol + 1]
+        local rgb = palette[value + 1]
+        if cell.SetColorTexture then cell:SetColorTexture(rgb[1], rgb[2], rgb[3], 1)
+        else cell:SetTexture(rgb[1], rgb[2], rgb[3], 1) end
+        rendered[16 + symbol] = value
+      end
+    end
   end
 end
 local function writeControl(first, control)
@@ -79,7 +143,6 @@ end
 local lastTyping, lastDragging
 local lastStick, lastJump, lastSettings
 local lastX, lastY, lastSize, lastEdit, lastAutoLoot, lastBagLeft, lastPanelRight
-local sampleSequence = 0
 local function writePointerSample()
   local x, y = GetCursorPosition()
   local scale = UIParent:GetEffectiveScale()
@@ -97,7 +160,9 @@ local function writePointerSample()
   setCell(cells[167], parity == 1)
   setCell(cells[168], true)
 end
-hud:SetScript("OnUpdate", function()
+local bagNames = {}
+for i = 1, NUM_CONTAINER_FRAMES or 13 do bagNames[i] = "ContainerFrame" .. i end
+hud:SetScript("OnUpdate", function(self, elapsed)
   -- Keep the frame, its offsets and all child textures in guest pixels after UI scaling.
   local currentHeight = UIParent:GetHeight()
   if not RealmDeckForeverTouch and currentHeight > 0 and currentHeight ~= layoutHeight then
@@ -110,8 +175,8 @@ hud:SetScript("OnUpdate", function()
   local panelRight = math.max(0, math.min(255, math.ceil(right * 255)))
   -- Touch uses the spare opacity byte for the left edge of the right-hand bags.
   local bagLeft = 255
-  for i = 1, NUM_CONTAINER_FRAMES or 13 do
-    local name = "ContainerFrame" .. i
+  for i = 1, table.getn(bagNames) do
+    local name = bagNames[i]
     local frame = _G and _G[name] or (getglobal and getglobal(name))
     if frame and frame:IsVisible() and frame:GetLeft() then
       bagLeft = math.min(bagLeft, math.max(0, math.min(255, floor(255 * frame:GetLeft() * frame:GetEffectiveScale() / (parentWidth * UIParent:GetEffectiveScale())))))
@@ -143,6 +208,10 @@ hud:SetScript("OnUpdate", function()
       value = floor(value / 2)
     end
     setCell(cells[64], mod(parity, 2) == 1)
+  end
+  if renderPacket then
+    renderPacket()
+    frameSequence = mod(frameSequence + 1, 256)
   end
 end)
 hud:RegisterEvent("PLAYER_ENTERING_WORLD")

@@ -113,6 +113,7 @@ private class HudBuffer(val width: Int, val height: Int) {
 }
 
 private class MobileReader {
+    val relay = RelayCapture()
     val normal = HudBuffer(HUD_WIDTH, HUD_HEIGHT)
     val band by lazy { HudBuffer(BAND_WIDTH, BAND_HEIGHT) }
     var preferBand = false
@@ -592,10 +593,12 @@ internal fun rememberMobileContext(server: XServer?, diagnostics: VanillaTouchDi
                             reader.projection == null -> "projection_unavailable"
                             !view.isAttachedToWindow || !view.holder.surface.isValid -> "surface_invalid"
                             reader.pixelCopyResult != PixelCopy.SUCCESS -> "pixel_copy_failed"
+                            reader.projection?.viewportSource == "relay_lock" -> reader.relay.stats?.failure ?: "relay_lost"
                             reader.lastDecodeFailure != MobileHudDecodeFailure.none -> "decode_${reader.lastDecodeFailure.name}"
                             else -> "decode_unclassified"
                         }, reader.pixelCopyExecuted, reader.decodeExecuted, reader.calibrationExecuted,
-                        reader.worldMarker, reader.projectedSignature, reader.evidence.takeIf { sample == null }), sample, previousHud, now)
+                        reader.worldMarker, reader.projectedSignature, reader.evidence.takeIf { sample == null },
+                        reader.relay.stats), sample, previousHud, now)
                     previousSampleAt = now
                     if (sample != null) {
                         AssistantWorldState.observeMobileHud(server)
@@ -707,6 +710,69 @@ internal fun hudEvidence(pixels: IntArray, width: Int, height: Int, p: HudCaptur
     return "${p.viewportSource}@${p.edge.roundToInt()},${p.top.roundToInt()},11001011=${values.joinToString(",")},contrast=${values.max() - values.min()};"
 }
 
+private class RelayCapture {
+    var key: MobileHudCaptureKey? = null
+    val crop by lazy { HudBuffer(128, 56) }
+    var wide: HudBuffer? = null
+    var stats: VanillaTouchDiagnostics.RelayStats? = null
+    var misses = 0
+    var nextSearch = 0L
+}
+
+private suspend fun SurfaceView.readRelay(
+    reader: MobileReader, handler: Handler, server: XServer, key: MobileHudCaptureKey, w: Int, h: Int,
+): MobileContext? = with(reader.relay) {
+    if (this.key != key) {
+        this.key = key
+        stats = null
+        misses = 0
+        nextSearch = 0L
+    }
+    val start = SystemClock.uptimeMillis()
+    val lock = stats?.rect
+    if (lock == null && start < nextSearch) return null
+    val region = lock?.let { Rect(it.left, it.top, it.right, it.bottom) } ?: Rect(0, 0, w, h)
+    val source = if (lock != null) crop else {
+        val scale = minOf(1.0, 1920.0 / maxOf(w, h))
+        val bw = (w * scale).roundToInt().coerceAtLeast(1)
+        val bh = (h * scale).roundToInt().coerceAtLeast(1)
+        wide?.takeIf { it.width == bw && it.height == bh } ?: HudBuffer(bw, bh).also { wide = it }
+    }
+    reader.projection = key.projection.copy(left = region.left, regionTop = region.top,
+        right = region.right, bottom = region.bottom, viewportSource = if (lock == null) "relay_search" else "relay_lock")
+    val copied = copyHud(reader, handler, key.size, server, key.surface, source, region, true)
+    val result = if (copied) {
+        val before = SystemClock.uptimeMillis()
+        reader.decodeExecuted = true
+        withContext(Dispatchers.Default) {
+            with(source) {
+                buffer.getPixels(pixels, 0, width, 0, 0, width, height)
+                if (lock == null) HudRelay.search(pixels, width, height) else HudRelay.locked(pixels, width, height)
+            }
+        }.also { reader.decodeMs += SystemClock.uptimeMillis() - before }
+    } else null
+    val failure = if (!copied) "pixel_copy_${reader.pixelCopyResult}" else result?.failure
+    if (lock == null) {
+        val rect = result?.rect?.let {
+            val sx = w.toDouble() / source.width
+            val sy = h.toDouble() / source.height
+            HudRelay.Box((it.left * sx).roundToInt(), (it.top * sy).roundToInt(),
+                (it.right * sx).roundToInt(), (it.bottom * sy).roundToInt())
+        }
+        val now = SystemClock.uptimeMillis()
+        stats = VanillaTouchDiagnostics.RelayStats(rect, (stats?.attempts ?: 0) + 1, now - start, failure)
+        if (rect != null) wide = null else nextSearch = now + 800L
+    } else {
+        misses = if (result?.decoded != null) 0 else misses + 1
+        if (misses >= 2) {
+            stats = stats?.copy(rect = null, failure = failure)
+            nextSearch = 0L
+            misses = 0
+        } else if (stats?.failure != failure) stats = stats?.copy(failure = failure)
+    }
+    result?.decoded?.toMobileContext()
+}
+
 private suspend fun SurfaceView.readMobile(
     server: XServer, reader: MobileReader, handler: Handler, size: VanillaTouchDiagnostics.SurfaceSize, vanilla: Boolean,
 ): MobileContext? {
@@ -719,9 +785,22 @@ private suspend fun SurfaceView.readMobile(
     reader.projection = primary
     if (!isAttachedToWindow || !holder.surface.isValid || width <= 0 || height <= 0) {
         reader.invalidateCalibration()
+        reader.relay.key = null
         return null
     }
     val surface = holder.surface
+    fun stillCurrent() = captureSize() == size && holder.surface === surface && surface.isValid &&
+        PluviaApp.xServerView === this &&
+        PluviaApp.xServerView?.getxServer() === server && server.screenInfo.width.toInt() == sw &&
+        server.screenInfo.height.toInt() == sh && hudProjection(sw, sh, w, h, vanilla) == primary
+    if (vanilla) {
+        val key = MobileHudCaptureKey(this, surface, size, sw, sh, primary)
+        val locked = reader.relay.key == key && reader.relay.stats?.rect != null
+        val decoded = readRelay(reader, handler, server, key, w, h)
+        if (!stillCurrent()) return null
+        // A transient miss must not trigger expensive legacy calibration while locked.
+        if (decoded != null || locked) return decoded
+    }
     val firstBand = vanilla && reader.preferBand
     for (pass in 0..(if (vanilla) 1 else 0)) {
         val useBand = if (pass == 0) firstBand else !firstBand
@@ -729,26 +808,24 @@ private suspend fun SurfaceView.readMobile(
         val source = if (useBand) reader.band else reader.normal
         reader.projection = candidates.first()
         val decoded = copyAndRead(reader, handler, size, server, surface, source, candidates, vanilla, sw, sh)
-        if (captureSize() != size || holder.surface !== surface || !surface.isValid ||
-            PluviaApp.xServerView !== this || PluviaApp.xServerView?.getxServer() !== server ||
-            server.screenInfo.width.toInt() != sw || server.screenInfo.height.toInt() != sh ||
-            hudProjection(sw, sh, w, h, vanilla) != primary) {
+        if (!stillCurrent()) {
             reader.invalidateCalibration()
             return null
         }
         if (reader.pixelCopyResult != PixelCopy.SUCCESS) return null
         reader.preferBand = useBand && decoded != null
-        if (decoded != null) return decoded
+        if (decoded != null) {
+            if (vanilla) reader.relay.nextSearch = SystemClock.uptimeMillis() + 800L
+            return decoded
+        }
     }
     return null
 }
 
-private suspend fun SurfaceView.copyAndRead(
+private suspend fun SurfaceView.copyHud(
     reader: MobileReader, handler: Handler, size: VanillaTouchDiagnostics.SurfaceSize, server: XServer,
-    surface: Surface, source: HudBuffer, candidates: List<HudCaptureRegion>, vanilla: Boolean, sw: Int, sh: Int,
-): MobileContext? {
-    val projection = candidates.first()
-    val region = Rect(projection.left, projection.regionTop, projection.right, projection.bottom)
+    surface: Surface, source: HudBuffer, region: Rect, vanilla: Boolean,
+): Boolean {
     val copyStartedAt = SystemClock.uptimeMillis()
     reader.pixelCopyExecuted = true
     suspend fun copy() = suspendCancellableCoroutine<Boolean> { continuation ->
@@ -773,10 +850,17 @@ private suspend fun SurfaceView.copyAndRead(
         if (isAttachedToWindow && holder.surface === surface && surface.isValid && captureSize() == size) copied = copy()
     }
     reader.pixelCopyMs += SystemClock.uptimeMillis() - copyStartedAt
-    if (!copied) {
-        reader.invalidateCalibration()
-        return null
-    }
+    if (!copied) reader.invalidateCalibration()
+    return copied
+}
+
+private suspend fun SurfaceView.copyAndRead(
+    reader: MobileReader, handler: Handler, size: VanillaTouchDiagnostics.SurfaceSize, server: XServer,
+    surface: Surface, source: HudBuffer, candidates: List<HudCaptureRegion>, vanilla: Boolean, sw: Int, sh: Int,
+): MobileContext? {
+    val projection = candidates.first()
+    val region = Rect(projection.left, projection.regionTop, projection.right, projection.bottom)
+    if (!copyHud(reader, handler, size, server, surface, source, region, vanilla)) return null
     val key = MobileHudCaptureKey(this, surface, size, sw, sh, projection)
     val decodeStartedAt = SystemClock.uptimeMillis()
     reader.decodeExecuted = true

@@ -6,6 +6,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VanillaTouchDiagnosticsTest {
+    @Test fun reportsRelayLockAndSearchFailuresEvenWhenLastHudIsRetained() {
+        val display = VanillaTouchDiagnostics.Display(2400, 1080, 2400, 1080, 2)
+        val sample = VanillaTouchDiagnostics.Sample(null, 2146, 966, null, PixelCopy.SUCCESS,
+            MobileHudDecodeFailure.none, relay = VanillaTouchDiagnostics.RelayStats(
+                HudRelay.Box(2256, 1, 2384, 57), 2, 14L, null))
+        fun snapshot(s: VanillaTouchDiagnostics.Sample) = VanillaTouchDiagnostics.snapshot(
+            display, s, 0, 0L, MobileContext.classic, true)
+        val fields = snapshot(sample)
+        assertEquals("v2", fields["hudProtocol"])
+        assertEquals("2256,1,2384,57", fields["relayRect"])
+        assertEquals(8.0, fields["relayCellX"])
+        assertEquals(2, fields["relaySearchAttempts"])
+        assertEquals(14L, fields["relaySearchMs"])
+        val lost = snapshot(sample.copy(failureReason = "decode_signature",
+            relay = sample.relay!!.copy(rect = null, failure = "checksum")))
+        assertEquals("v2", lost["hudProtocol"])
+        assertEquals("checksum", lost["relayFailure"])
+        assertEquals(false, lost["relayAcquiredBySearch"])
+    }
+
     @Test fun distinguishesMissingStripFromAnUnreadableFrameWithD3() {
         val projection = checkNotNull(projectHudCapture(2146, 966, 2400, 1080))
         val pixels = IntArray(156 * 376) { 0x777777 }

@@ -9,6 +9,22 @@ import org.junit.Test
 import kotlin.math.roundToInt
 
 class MobileHudDecoderTest {
+    @Test fun vanillaLua503FirstFrameDecodesOnS21Surface() {
+        // Actual TouchHUD.lua texture indices with a centered world pointer, panel 20% and AutoLoot.
+        val symbols = "5631427056314276221240522000045032711641257711137732403612673444032352647140630700200306104717563142705631427051"
+        val palette = intArrayOf(0, 0xff0000, 0x00ff00, 0xffff00, 0x0000ff, 0xff00ff, 0x00ffff, 0xffffff)
+        val pixels = IntArray(2400 * 1080) { 0xeeeeee }
+        for (y in 0 until 56) for (x in 0 until 128) {
+            pixels[(y + 1) * 2400 + 2256 + x] = palette[symbols[y / 8 * 16 + x / 8].digitToInt()]
+        }
+        val result = HudRelay.search(pixels, 2400, 1080)
+        assertEquals(0, result.sequence)
+        val hud = checkNotNull(result.decoded)
+        assertEquals(4, hud.profile)
+        assertTrue(hud.autoLoot && hud.panel && hud.pointerWorld)
+        assertEquals(1, hud.pointerSequence)
+    }
+
     @Test fun s21SurfacePixelHudSurvivesBothPixelCopyResizes() {
         // Rows sampled from the 2400x1080 beta.6 screenshot, least significant column first.
         val rows = intArrayOf(0x11d3, 0x800, 0x143a, 0x1eb5, 0x144f, 0x7da, 0x917,

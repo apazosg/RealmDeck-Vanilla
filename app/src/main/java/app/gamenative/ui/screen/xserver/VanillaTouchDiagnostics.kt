@@ -17,6 +17,7 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
     }
 
     data class SurfaceSize(val viewW: Int, val viewH: Int, val frameW: Int, val frameH: Int)
+    data class RelayStats(val rect: HudRelay.Box?, val attempts: Int, val searchMs: Long, val failure: String?)
     data class Sample(
         val surface: SurfaceSize?, val xServerW: Int, val xServerH: Int,
         val projection: HudCaptureRegion?, val pixelCopyResult: Int?, val decodeFailure: MobileHudDecodeFailure,
@@ -29,6 +30,7 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
         val worldMarker: Boolean = false,
         val projectedSignature: Boolean = false,
         val hudEvidence: String? = null,
+        val relay: RelayStats? = null,
     )
     data class Display(val windowW: Int, val windowH: Int, val screenW: Int, val screenH: Int, val orientation: Int)
 
@@ -162,6 +164,18 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
             sample?.pixelCopyResult?.let { put("pixelCopyResult", it) }
             put("decodeFailure", (sample?.decodeFailure ?: MobileHudDecodeFailure.none).name)
             sample?.failureReason?.let { put("failureReason", it) }
+            sample?.relay?.let { relay ->
+                put("hudProtocol", if (relay.rect == null && sample.failureReason == null && hud != null) "legacy" else "v2")
+                put("relayAcquiredBySearch", relay.rect != null)
+                put("relaySearchAttempts", relay.attempts)
+                put("relaySearchMs", relay.searchMs)
+                relay.failure?.let { put("relayFailure", it) }
+                relay.rect?.let { box ->
+                    put("relayRect", "${box.left},${box.top},${box.right},${box.bottom}")
+                    put("relayCellX", (box.right - box.left) / 16.0)
+                    put("relayCellY", (box.bottom - box.top) / 7.0)
+                }
+            }
             if (includeHudEvidence) sample?.hudEvidence?.let { put("hudEvidence", it) }
             put("pixelCopyMs", sample?.pixelCopyMs ?: 0L); put("decodeMs", sample?.decodeMs ?: 0L)
             put("calibrateMs", sample?.calibrateMs ?: 0L); put("sampleIntervalMs", sample?.sampleIntervalMs ?: 0L)
