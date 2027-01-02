@@ -712,7 +712,7 @@ internal fun hudEvidence(pixels: IntArray, width: Int, height: Int, p: HudCaptur
 
 private class RelayCapture {
     var key: MobileHudCaptureKey? = null
-    val crop by lazy { HudBuffer(128, 56) }
+    val crop by lazy { HudBuffer(HudRelay.COLUMNS * 5, HudRelay.ROWS * 5) }
     var wide: HudBuffer? = null
     var stats: VanillaTouchDiagnostics.RelayStats? = null
     var misses = 0

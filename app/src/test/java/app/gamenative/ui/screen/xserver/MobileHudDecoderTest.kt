@@ -11,18 +11,29 @@ import kotlin.math.roundToInt
 class MobileHudDecoderTest {
     @Test fun vanillaLua503FirstFrameDecodesOnS21Surface() {
         // Actual TouchHUD.lua texture indices with a centered world pointer, panel 20% and AutoLoot.
-        val symbols = "5631427056314276221240522000045032711641257711137732403612673444032352647140630700200306104717563142705631427051"
+        val oldSymbols = "5631427056314276221240522000045032711641257711137732403612673444032352647140630700200306104717563142705631427051"
+        val symbols = "56314275632237620036056774445775170177144032352073014700040063555551643142705631"
         val palette = intArrayOf(0, 0xff0000, 0x00ff00, 0xffff00, 0x0000ff, 0xff00ff, 0x00ffff, 0xffffff)
         val pixels = IntArray(2400 * 1080) { 0xeeeeee }
-        for (y in 0 until 56) for (x in 0 until 128) {
-            pixels[(y + 1) * 2400 + 2256 + x] = palette[symbols[y / 8 * 16 + x / 8].digitToInt()]
+        fun draw(data: String, columns: Int, cell: Int, left: Int, top: Int) {
+            for (y in 0 until data.length / columns * cell) for (x in 0 until columns * cell) {
+                pixels[(y + top) * 2400 + left + x] = palette[data[y / cell * columns + x / cell].digitToInt()]
+            }
         }
+        draw(oldSymbols, 16, 8, 2256, 1)
+        assertNull(HudRelay.search(pixels, 2400, 1080).rect)
+        draw(symbols, 10, 5, 10, 1030)
         val result = HudRelay.search(pixels, 2400, 1080)
-        assertEquals(0, result.sequence)
+        assertEquals(HudRelay.Box(10, 1030, 60, 1070), result.rect)
+        assertEquals(1, result.sequence)
         val hud = checkNotNull(result.decoded)
         assertEquals(4, hud.profile)
         assertTrue(hud.autoLoot && hud.panel && hud.pointerWorld)
         assertEquals(1, hud.pointerSequence)
+        assertEquals(128 / 255f, hud.pointerX, 0f)
+        assertEquals(230 / 255f, hud.jumpX, 0f)
+        assertEquals(18 / 255f, hud.stickX, 0f)
+        assertEquals(51 / 255f, hud.panelRight, 0f)
     }
 
     @Test fun s21SurfacePixelHudSurvivesBothPixelCopyResizes() {

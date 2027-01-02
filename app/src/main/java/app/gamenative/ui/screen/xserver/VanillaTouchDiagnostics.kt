@@ -166,14 +166,15 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
             sample?.failureReason?.let { put("failureReason", it) }
             sample?.relay?.let { relay ->
                 put("hudProtocol", if (relay.rect == null && sample.failureReason == null && hud != null) "legacy" else "v2")
+                put("relayGrid", "${HudRelay.COLUMNS}x${HudRelay.ROWS}")
                 put("relayAcquiredBySearch", relay.rect != null)
                 put("relaySearchAttempts", relay.attempts)
                 put("relaySearchMs", relay.searchMs)
                 relay.failure?.let { put("relayFailure", it) }
                 relay.rect?.let { box ->
                     put("relayRect", "${box.left},${box.top},${box.right},${box.bottom}")
-                    put("relayCellX", (box.right - box.left) / 16.0)
-                    put("relayCellY", (box.bottom - box.top) / 7.0)
+                    put("relayCellX", (box.right - box.left).toDouble() / HudRelay.COLUMNS)
+                    put("relayCellY", (box.bottom - box.top).toDouble() / HudRelay.ROWS)
                 }
             }
             if (includeHudEvidence) sample?.hudEvidence?.let { put("hudEvidence", it) }

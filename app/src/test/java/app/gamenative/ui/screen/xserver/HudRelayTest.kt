@@ -6,84 +6,88 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class HudRelayTest {
-    @Test fun findsShiftedAnisotropicRelayAndDecodesLegacyState() {
-        val image = render(210, 135, 19, 17, 7, 9)
-        val result = HudRelay.search(image, 210, 135)
+    @Test fun findsFractionalAntialiasedRelayWithNoiseNearBottomLeft() {
+        val w = 260; val h = 210
+        val image = render(w, h, 7.5, 147.5, 5.25, 5.25, antialias = true)
+        image[199 * w + 35] = 0xff123456.toInt()
+        image[160 * w + 44] = 0xffffffff.toInt()
+        val result = HudRelay.search(image, w, h)
         assertNotNull(result.decoded)
-        assertEquals(173, result.sequence)
-        assertEquals(HudRelay.Box(19, 17, 131, 80), result.rect)
+        assertEquals(37, result.sequence)
         assertEquals(4, result.decoded?.profile)
-        assertNull(result.failure)
+        assertNotNull(result.rect)
     }
 
-    @Test fun lockedRejectsChecksumCorruption() {
-        val image = render(128, 56, 0, 0, 8, 8)
-        for (y in 16 until 24) for (x in 16 until 24) image[y * 128 + x] = 0xff000000.toInt()
-        val result = HudRelay.locked(image, 128, 56)
-        assertNull(result.decoded)
-        assertNull(result.rect)
-        assertEquals("checksum mismatch", result.failure)
-    }
-
-    @Test fun lockedRejectsWholeCellMagicCorruption() {
-        val image = render(128, 56, 0, 0, 8, 8)
-        for (y in 8 until 16) for (x in 0 until 8) image[y * 128 + x] = 0xff000000.toInt()
-        val result = HudRelay.locked(image, 128, 56)
-        assertNull(result.decoded)
-        assertEquals("header mismatch", result.failure)
-    }
-
-    @Test fun searchSkipsCorruptCandidateAndFindsFractionalGridOverMagentaBackground() {
-        val width = 300; val height = 150
-        val image = IntArray(width * height) { 0xffff00ff.toInt() }
-        drawRelay(image, width, 9.5, 12.5, 6.25, 8.5, corrupt = true)
-        drawRelay(image, width, 173.5, 20.5, 6.25, 8.5, corrupt = false)
-        image[36 * width + 210] = 0xff000000.toInt() // isolated pixel noise is outvoted by 3x3 sampling
-        val result = HudRelay.search(image, width, height)
+    @Test fun lockedReadsExactFiftyByFortyGrid() {
+        val result = HudRelay.locked(render(50, 40, 0.0, 0.0, 5.0, 5.0), 50, 40)
         assertNotNull(result.decoded)
-        assertEquals(173, result.sequence)
-        val rect = result.rect!!
-        assertEquals(173.0, rect.left.toDouble(), 1.0)
-        assertEquals(20.0, rect.top.toDouble(), 1.0)
-        assertEquals(273.0, rect.right.toDouble(), 1.0)
-        assertEquals(80.0, rect.bottom.toDouble(), 1.0)
+        assertEquals(37, result.sequence)
     }
 
-    private fun render(width: Int, height: Int, left: Int, top: Int, sx: Int, sy: Int): IntArray =
-        IntArray(width * height) { 0xff777777.toInt() }.also { drawRelay(it, width, left.toDouble(), top.toDouble(), sx.toDouble(), sy.toDouble(), false) }
+    @Test fun rejectsChecksumAndMagicCorruption() {
+        val checksum = render(50, 40, 0.0, 0.0, 5.0, 5.0)
+        for (y in 10 until 15) for (x in 10 until 15) checksum[y * 50 + x] = 0xff000000.toInt()
+        assertEquals("checksum mismatch", HudRelay.locked(checksum, 50, 40).failure)
+        val magic = render(50, 40, 0.0, 0.0, 5.0, 5.0)
+        for (y in 5 until 10) for (x in 0 until 5) magic[y * 50 + x] = 0xff000000.toInt()
+        assertEquals("header mismatch", HudRelay.locked(magic, 50, 40).failure)
+    }
 
-    private fun drawRelay(pixels: IntArray, width: Int, left: Double, top: Double, sx: Double, sy: Double, corrupt: Boolean) {
-        val cells = IntArray(112)
-        val upper = intArrayOf(5, 6, 3, 1, 4, 2, 7, 0, 5, 6, 3, 1, 4, 2, 7, 6)
-        val lower = intArrayOf(3, 1, 4, 2, 7, 0, 5, 6, 3, 1, 4, 2, 7, 0, 5, 1)
-        for (x in 0 until 16) { cells[x] = upper[x]; cells[96 + x] = lower[x] }
-        val bytes = ByteArray(30)
-        byteArrayOf(82, 68, 84, 2, 173.toByte(), 22).copyInto(bytes)
-        // Legacy payload: valid signature, profile 4 and valid nonzero control records.
-        fun set(bit: Int) { bytes[6 + bit / 8] = (bytes[6 + bit / 8].toInt() or (1 shl (bit % 8))).toByte() }
-        for (bit in listOf(0, 1, 4, 6, 7)) set(bit) // 0xD3 signature
-        for (bit in 56..63) if ((4 and (1 shl (bit - 56))) != 0) set(bit)
-        for (row in listOf(5, 7, 9)) {
-            set(row * 13 + 7)
-            set(row * 13 + 24)
+    @Test fun searchSupportsIndependentFractionalCellScales() {
+        val image = render(220, 180, 13.5, 65.5, 6.25, 8.5)
+        val result = HudRelay.search(image, 220, 180)
+        assertNotNull(result.decoded)
+        assertEquals(37, result.sequence)
+        assertNotNull(result.rect)
+    }
+
+    @Test fun skipsCorruptCandidateOnMagentaBackground() {
+        val image = render(220, 180, 12.0, 10.0, 5.0, 5.0, length = 13)
+        val valid = render(220, 180, 90.0, 100.0, 4.0, 4.0)
+        for (i in image.indices) if (image[i] == 0xff777777.toInt()) {
+            image[i] = if (valid[i] == 0xff777777.toInt()) 0xffff00ff.toInt() else valid[i]
         }
+        val result = HudRelay.search(image, 220, 180)
+        assertEquals(HudRelay.Box(90, 100, 130, 132), result.rect)
+        assertEquals(37, result.decoded?.pointerSequence)
+    }
+
+    @Test fun rejectsIncorrectGeometryLength() {
+        val result = HudRelay.locked(render(50, 40, 0.0, 0.0, 5.0, 5.0, length = 13), 50, 40)
+        assertNull(result.decoded)
+        assertEquals("length mismatch", result.failure)
+    }
+
+    private fun render(w: Int, h: Int, left: Double, top: Double, sx: Double, sy: Double, antialias: Boolean = false, length: Int = 14): IntArray {
+        val pixels = IntArray(w * h) { 0xff777777.toInt() }
+        val bytes = ByteArray(21)
+        bytes[0] = 0xD2.toByte(); bytes[1] = length.toByte(); bytes[2] = 37
+        for (i in 3..18) bytes[i] = (i * 11).toByte()
+        bytes[8] = 120; bytes[11] = 90; bytes[14] = 80; bytes[17] = 30
         var a = 0; var b = 0
-        for (i in 0 until 28) { a = (a + (bytes[i].toInt() and 255)) % 255; b = (b + a) % 255 }
-        bytes[28] = a.toByte(); bytes[29] = b.toByte()
+        for (i in 0 until 19) { a = (a + (bytes[i].toInt() and 255)) % 255; b = (b + a) % 255 }
+        bytes[19] = a.toByte(); bytes[20] = b.toByte()
+        val cells = IntArray(80)
+        val upper = intArrayOf(5, 6, 3, 1, 4, 2, 7, 5, 6, 3)
+        val lower = intArrayOf(3, 1, 4, 2, 7, 0, 5, 6, 3, 1)
+        for (x in 0 until 10) { cells[x] = upper[x]; cells[70 + x] = lower[x] }
         var bit = 0
-        for (row in 1..5) for (col in 0 until 16) {
-            var symbol = 0
-            repeat(3) { channel -> if (bytes[bit / 8].toInt() and (1 shl (bit % 8)) != 0) symbol = symbol or (1 shl channel); bit++ }
-            cells[row * 16 + col] = symbol
+        for (row in 1..6) for (col in 0 until 10) {
+            var value = 0
+            if (bit < 168) repeat(3) { channel -> if (bytes[bit / 8].toInt() and (1 shl (bit % 8)) != 0) value = value or (1 shl channel); bit++ }
+            cells[row * 10 + col] = value
         }
-        val colors = intArrayOf(0xff000000.toInt(), 0xffff0000.toInt(), 0xff00ff00.toInt(), 0xffffff00.toInt(),
+        intArrayOf(5, 1, 6, 4).forEachIndexed { index, value -> cells[66 + index] = value }
+        val palette = intArrayOf(0xff000000.toInt(), 0xffff0000.toInt(), 0xff00ff00.toInt(), 0xffffff00.toInt(),
             0xff0000ff.toInt(), 0xffff00ff.toInt(), 0xff00ffff.toInt(), 0xffffffff.toInt())
-        if (corrupt) cells[16 + 2] = 0
-        for (y in 0 until 7) for (x in 0 until 16) {
-            val x0 = (left + x * sx).toInt(); val x1 = (left + (x + 1) * sx).toInt()
-            val y0 = (top + y * sy).toInt(); val y1 = (top + (y + 1) * sy).toInt()
-            for (py in y0 until y1) for (px in x0 until x1) if (px in 0 until width && py in 0 until pixels.size / width)
-                pixels[py * width + px] = colors[cells[y * 16 + x]]
+        for (row in 0 until 8) for (col in 0 until 10) {
+            val x0 = (left + col * sx).toInt(); val x1 = (left + (col + 1) * sx).toInt()
+            val y0 = (top + row * sy).toInt(); val y1 = (top + (row + 1) * sy).toInt()
+            for (y in y0 until y1) for (x in x0 until x1) if (x in 0 until w && y in 0 until h) pixels[y * w + x] = palette[cells[row * 10 + col]]
         }
+        if (antialias) for (y in top.toInt() until (top + 40).toInt()) for (x in left.toInt() until (left + 52).toInt()) {
+            if (x in 0 until w && y in 0 until h && ((x + y) % 11 == 0)) pixels[y * w + x] = 0xffaaaaaa.toInt()
+        }
+        return pixels
     }
 }
