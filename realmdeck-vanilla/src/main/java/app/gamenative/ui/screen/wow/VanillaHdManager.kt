@@ -2,7 +2,11 @@ package app.gamenative.ui.screen.wow
 
 import java.io.File
 
-internal class HdManager(private val data: File, private val packs: (HdMode) -> List<HdPack> = ::hdPacks) {
+internal class HdManager(
+    private val data: File,
+    private val hdToggle: HdToggleInstaller = HdToggleInstaller(requireNotNull(data.parentFile) { "Missing game root for HD data" }),
+    private val packs: (HdMode) -> List<HdPack> = ::hdPacks,
+) {
     private val store = File(data, ".realmdeck-hd")
     private val backup = File(store, "backup")
     private fun staged(pack: HdPack) = File(store, "${pack.sha}.disabled")
@@ -48,17 +52,29 @@ internal class HdManager(private val data: File, private val packs: (HdMode) -> 
         }
         val patch = Regex("patch-(?![0-9]+\\.)[^/]+\\.mpq", RegexOption.IGNORE_CASE)
         names.filter { patch.matches(it) && it !in expected }.forEach { issues.add("Extra: $it") }
+        if (mode != HdMode.OFF) {
+            if (!hdToggle.file.isFile) issues.add("Missing: $HD_TOGGLE_FILE")
+            else if (!hdToggle.installed()) issues.add("Size or SHA-256 mismatch: $HD_TOGGLE_FILE")
+        }
         return if (issues.isEmpty()) "Exact set verified" else issues.joinToString("\n")
     }
 
-    fun apply(mode: HdMode, tick: () -> Unit = {}) {
+    suspend fun apply(mode: HdMode, tick: () -> Unit = {}, onStatus: (String) -> Unit = {}) {
         val old = active()
         val current = packs(old)
         val next = packs(mode)
-        if (old == HdMode.OFF && mode == old) return
+        if (old == HdMode.OFF && mode == old) {
+            hdToggle.remove()
+            return
+        }
         for (pack in next) {
             check(source(pack, current).matchesPack(pack, tick)) { "Download required: ${pack.name}" }
         }
+        val helperWasInstalled = if (mode != HdMode.OFF) {
+            val installed = hdToggle.installed()
+            if (!installed) hdToggle.ensure(tick, onStatus)
+            installed
+        } else true
         check(backup.isDirectory || backup.mkdirs()) { "Cannot create HD backup" }
         val undo = mutableListOf<Pair<File, File>>()
         fun move(from: File, to: File) {
@@ -98,12 +114,16 @@ internal class HdManager(private val data: File, private val packs: (HdMode) -> 
             for ((from, to) in undo.asReversed()) {
                 if (!from.renameTo(to)) failure.addSuppressed(IllegalStateException("Cannot restore $to"))
             }
+            if (mode != HdMode.OFF && !helperWasInstalled) {
+                runCatching { hdToggle.remove() }.onFailure { failure.addSuppressed(it) }
+            }
             throw failure
         }
         replaced.forEach { it.delete() }
+        if (mode == HdMode.OFF) hdToggle.remove()
     }
 
-    fun remove() {
+    suspend fun remove() {
         apply(HdMode.OFF)
         for (pack in packs(HdMode.STANDARD) + packs(HdMode.ULTRA)) {
             for (file in listOf(staged(pack), staged(pack).partial())) {

@@ -55,7 +55,7 @@ internal fun VanillaHdSettings(gamePath: String, enabled: Boolean) {
                 Text("Select or download the WoW client first.")
                 return@Column
             }
-            fun runAction(label: String, action: (() -> Unit) -> String) {
+            fun runAction(label: String, action: suspend (() -> Unit) -> String) {
                 if (job != null) return
                 message = label
                 job = scope.launch {
@@ -96,7 +96,10 @@ internal fun VanillaHdSettings(gamePath: String, enabled: Boolean) {
                         }
                     }, enabled = selected, modifier = Modifier.weight(1f)) { Text("Download") }
                     WowLauncherButton(onClick = {
-                        runAction("Verifying before apply…") { tick -> manager.apply(mode, tick); "Applied" }
+                        runAction("Verifying before apply…") { tick ->
+                            manager.apply(mode, tick) { message = it }
+                            "Applied"
+                        }
                     }, enabled = selected, modifier = Modifier.weight(1f)) { Text("Apply") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
