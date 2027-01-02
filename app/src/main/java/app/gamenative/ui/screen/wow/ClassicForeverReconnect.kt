@@ -50,7 +50,9 @@ internal object ClassicForeverReconnect {
                     it.sessionId == id && it.phase == ClassicForeverPatchDebug.Phase.PATCHED
                 }
                 val match = if (canSeeGame() && (attempt != 1 || patchVerified)) {
-                    withTimeoutOrNull(1_000L) { ClassicForeverLoginForm.inspect() }
+                    withTimeoutOrNull(ClassicForeverLoginForm.INSPECTION_TIMEOUT_MS + 500L) {
+                        ClassicForeverLoginForm.inspect()
+                    }
                 } else null
                 if (!isActive || AssistantWorldState.isInWorld()) return@launch
                 if (match == null || match.surface !== previous?.surface || match.window !== previous.window) {

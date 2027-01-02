@@ -2,6 +2,7 @@ package app.gamenative.ui.screen.wow
 
 import android.graphics.Bitmap
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -58,6 +59,48 @@ class ClassicForeverLoginFormHdTest {
         for (x in buttonLeft until buttonRight) for (y in (modal.height * .84).roundToInt() until (modal.height * .94).roundToInt())
             modal.setPixel(x, y, palette.button)
         assertFalse(ClassicForeverLoginForm.confirmsOctoCredentialForm(modal, footer))
+    }
+
+    @Test fun combinedObservationSplitsReportedSurfacesIntoCentralAndFooter() {
+        for ((viewWidth, viewHeight) in listOf(2048 to 946, 2400 to 1080)) for (palette in listOf(hd, standard)) {
+            val geometry = ClassicForeverLoginForm.observationGeometry(viewWidth, viewHeight, 1440, 664)
+            assertNotNull(geometry)
+            geometry!!
+            assertTrue(geometry.combined.bottom <= viewHeight - 1)
+            for (region in listOf(geometry.central, geometry.footer)) {
+                assertTrue(region.left >= geometry.combined.left)
+                assertTrue(region.top >= geometry.combined.top)
+                assertTrue(region.right <= geometry.combined.right)
+                assertTrue(region.bottom <= geometry.combined.bottom)
+            }
+            val combined = combinedLoginFrame(geometry.combined.width(), geometry.combined.height(), palette)
+            val crops = ClassicForeverLoginForm.cropObservation(combined, geometry)
+            assertNotNull(crops)
+            val (central, footer) = crops!!
+            assertTrue(ClassicForeverLoginForm.confirmsOctoCredentialForm(central, footer))
+            assertTrue(ClassicForeverLoginForm.confirmsLoginScreen(central, footer))
+            assertTrue(ClassicForeverLoginForm.confirmsCredentialForm(central, footer))
+        }
+    }
+
+    private fun combinedLoginFrame(width: Int, height: Int, palette: Palette): Bitmap {
+        val frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        frame.eraseColor(palette.background)
+        fun screenX(fraction: Double) = (fraction / .8 * width).roundToInt().coerceIn(0, width - 1)
+        fun screenY(fraction: Double) = ((fraction - .32) / .68 * height).roundToInt().coerceIn(0, height - 1)
+        fun fill(x0: Double, x1: Double, y0: Double, y1: Double, color: Int, bar: Int = 0, gap: Int = 0) {
+            val left = screenX(x0); val right = screenX(x1)
+            val top = screenY(y0); val bottom = screenY(y1)
+            for (x in left..right) if (bar == 0 || (x - left) % (bar + gap) < bar)
+                for (y in top..bottom) frame.setPixel(x, y, color)
+        }
+        fill(.42, .58, .72, .82, palette.button)
+        fill(.44, .56, .872, .932, palette.blue, bar = 5, gap = 3)
+        fill(.28, .72, .963, .971, palette.gold, bar = 5, gap = 4)
+        fill(.28, .72, .978, .986, palette.gold, bar = 5, gap = 4)
+        fill(.01, .15, .963, .971, palette.gold, bar = 4, gap = 5)
+        fill(.01, .15, .978, .986, palette.gold, bar = 4, gap = 5)
+        return frame
     }
 
     private fun usualForm(width: Int, height: Int, palette: Palette): Bitmap {
