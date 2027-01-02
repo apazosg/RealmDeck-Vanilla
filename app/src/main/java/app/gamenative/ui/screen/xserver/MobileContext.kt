@@ -268,15 +268,16 @@ internal fun decodeMobileHudPixels(
     val bufferScaleY = height.toDouble() / regionHeight
     val stepX = (4 * projection.scaleX * bufferScaleX).toFloat()
     val stepY = (4 * projection.scaleY * bufferScaleY).toFloat()
-    // TouchHUD starts one guest pixel down. Sample the center of the 4px cell, not its top edge.
-    val projectedY = ((projection.top + projection.scaleY - projection.regionTop) * bufferScaleY).toFloat() +
-        if (vanilla) stepY / 2 else 0f
-    fun tryProjectedGrid(horizontalScale: Float): MobileHudPixelResult? {
-        val pitchX = stepX * horizontalScale
-        val projectedX = ((projection.edge - 66 * projection.scaleX * horizontalScale - projection.left) * bufferScaleX).toFloat()
-        sample(projectedX, projectedY, pitchX, stepY)?.let { return it }
+    fun tryProjectedGrid(sx: Double, sy: Double, edge: Double = projection.edge): MobileHudPixelResult? {
+        val pitchX = (4 * sx * bufferScaleX).toFloat()
+        val pitchY = (4 * sy * bufferScaleY).toFloat()
+        // TouchHUD: 16px right margin + 52px grid - 2px to the first cell center.
+        val projectedX = ((edge - 66 * sx - projection.left) * bufferScaleX).toFloat()
+        val projectedY = ((projection.top + sy - projection.regionTop) * bufferScaleY).toFloat() +
+            if (vanilla) pitchY / 2 else 0f
+        sample(projectedX, projectedY, pitchX, pitchY)?.let { return it }
         for (dy in -2..2) for (dx in -2..2) {
-            sample(projectedX + dx, projectedY + dy, pitchX, stepY)?.let { return it }
+            sample(projectedX + dx, projectedY + dy, pitchX, pitchY)?.let { return it }
         }
         return null
     }
@@ -285,14 +286,19 @@ internal fun decodeMobileHudPixels(
         for (centerY in 0..4) for (centerX in 0..4) {
             sample(centerX.toFloat(), centerY.toFloat(), stepX * squeeze, stepY)?.let { return it }
         }
-        tryProjectedGrid(squeeze)?.let { return it }
+        tryProjectedGrid(projection.scaleX * squeeze, projection.scaleY)?.let { return it }
     }
     if (vanilla || (HUD_WIDTH * projection.scaleX).roundToInt() > regionWidth ||
         (HUD_HEIGHT * projection.scaleY).roundToInt() > regionHeight) {
-        tryProjectedGrid(1f)?.let { return it }
+        tryProjectedGrid(projection.scaleX, projection.scaleY)?.let { return it }
     }
 
     if (vanilla) {
+        // The addon can render in surface pixels even when the guest is scaled (S21).
+        // Keep the actual PixelCopy crop and resize; only the HUD units change.
+        if (projection.scaleX != 1.0 || projection.scaleY != 1.0) {
+            tryProjectedGrid(1.0, 1.0, projection.edge.roundToInt().toDouble())?.let { return it }
+        }
         return if (allowCalibration) calibrateVanillaHud(pixels, width, height, failure)
         else MobileHudPixelResult(null, failure, null, signatureFound)
     }

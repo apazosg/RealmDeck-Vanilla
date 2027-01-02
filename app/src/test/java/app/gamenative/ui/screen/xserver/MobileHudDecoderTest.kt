@@ -9,6 +9,26 @@ import org.junit.Test
 import kotlin.math.roundToInt
 
 class MobileHudDecoderTest {
+    @Test fun s21SurfacePixelHudSurvivesBothPixelCopyResizes() {
+        // Rows sampled from the 2400x1080 beta.6 screenshot, least significant column first.
+        val rows = intArrayOf(0x11d3, 0x800, 0x143a, 0x1eb5, 0x144f, 0x7da, 0x917,
+            0x92f, 0x1add, 0xcda, 0x8c0, 0x1761, 0x1eb7)
+        val cells = Array(13) { y -> BooleanArray(13) { x -> rows[y] and (1 shl x) != 0 } }
+        val primary = checkNotNull(projectHudCapture(2146, 966, 2400, 1080))
+        val band = hudBandCandidates(primary, 2400, 1080, 2190, 0).first()
+        for ((crop, w, h) in listOf(Triple(primary, 156, 376), Triple(band, BAND_WIDTH, BAND_HEIGHT))) {
+            val sx = w.toFloat() / (crop.right - crop.left)
+            val sy = h.toFloat() / (crop.bottom - crop.regionTop)
+            // 52x52 surface pixels, 16px from the right and 1px from the top.
+            val pixels = filledFixture(cells, w, h, (2334 - crop.left) * sx, 3 * sy, 4 * sx, 4 * sy)
+            val result = decodeMobileHudPixels(pixels, w, h, true, 2146, 966, crop, allowCalibration = false)
+            assertEquals("width=$w failure=${result.failure}", 4, result.decoded?.profile)
+            assertEquals(4 * sx, checkNotNull(result.grid).stepX, 0.001f)
+            pixels.fill(0)
+            assertNull(decodeMobileHudPixels(pixels, w, h, true, 2146, 966, crop).decoded)
+        }
+    }
+
     @Test fun vanillaSamplingSurvivesScaledBicubicBlurAndGlitchBands() {
         val cells = vanillaCells(profile = 4, withControls = true)
         val primary = checkNotNull(projectHudCapture(2146, 966, 2400, 1080))
