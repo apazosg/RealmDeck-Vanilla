@@ -51,7 +51,7 @@ class MobileHudDecoderTest {
             "1111100000101",
         )
         val sizes = listOf(2400 to 1080, 2712 to 1220, 1432 to 644)
-        for ((w, h) in sizes) {
+        for ((w, h) in sizes) for (ratio in if (w == 2400) listOf(1.0, 1 / .64) else listOf(1.0)) {
             val transform = com.winlator.renderer.ViewTransformation().apply { update(w, h, sw, sh) }
             val projection = checkNotNull(projectHudCapture(sw, sh, w, h))
             if (w == 2400) {
@@ -65,13 +65,15 @@ class MobileHudDecoderTest {
             for (y in 0 until h) for (x in 0 until w) {
                 val guestX = kotlin.math.floor((x + .5 - transform.viewOffsetX) / scaleX).toInt()
                 val guestY = kotlin.math.floor((y + .5 - transform.viewOffsetY) / scaleY).toInt()
-                val col = kotlin.math.floor((guestX - (sw - 68)) / 4.0).toInt()
-                val row = kotlin.math.floor((guestY - 1) / 4.0).toInt()
+                val localX = (guestX + .5 - sw) / ratio + 68
+                val localY = (guestY + .5) / ratio - 1
+                val col = kotlin.math.floor(localX / 4).toInt()
+                val row = kotlin.math.floor(localY / 4).toInt()
                 if (col in 0..12 && row in 0..12) surface[y * w + x] =
                     if (defaultRows[row][col] == '1') WHITE else BLACK
-                if (guestX in (sw - 68)..(sw - 45) && guestY in 55..60) {
+                if (localX >= 0 && localX < 24 && localY >= 54 && localY < 60) {
                     val marker = intArrayOf(0xFF00FF, 0x00FFFF, 0xFFFF00, 0xFF00FF)
-                    surface[y * w + x] = marker[(guestX - (sw - 68)) / 6]
+                    surface[y * w + x] = marker[(localX / 6).toInt()]
                 }
             }
             val pixels = IntArray(156 * 376) { i ->
@@ -83,6 +85,17 @@ class MobileHudDecoderTest {
             assertEquals("$w x $h", MobileHudDecodeFailure.none, result.failure)
             assertTrue(checkNotNull(result.decoded).enabled)
             assertEquals(false, result.decoded.typing)
+            if (w == 2400) {
+                val projected = decodeMobileHudPixels(pixels, 156, 376, true, sw, sh, projection, allowCalibration = false)
+                assertEquals(ratio == 1.0, projected.decoded != null)
+                assertEquals(4 * ratio, checkNotNull(result.grid).stepX.toDouble(), .1)
+                // Cover the 13 data rows but leave the independent world marker visible.
+                pixels.fill(0x777777, 0, (54 * ratio).roundToInt() * 156)
+                assertTrue(hasVanillaWorldMarker(pixels, 156))
+                val masked = decodeMobileHudPixels(pixels, 156, 376, true, sw, sh, projection)
+                assertEquals(MobileHudDecodeFailure.signature, masked.failure)
+                assertNull(masked.decoded)
+            }
         }
     }
 
