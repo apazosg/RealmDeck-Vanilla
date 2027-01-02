@@ -43,7 +43,12 @@ class VanillaAddonInstallTest {
         assertTrue(toc.indexOf("RealmDeckRares.lua") > touch)
         assertEquals(1, toc.count { it == "RealmDeckRares.lua" })
         val rares = File(addon, "RealmDeckRares.lua").readText()
-        for (api in listOf("TargetNearestEnemy", "UnitClassification", "SetPortraitTexture", "TargetByName", "/rdrare")) {
+        assertTrue(!rares.contains("TargetNearestEnemy"))
+        for (api in listOf(
+            "QuestieOcto.DatabaseAPI", "GetTrackingMeta(\"rares\")", "GetMapIDByName", "GetCreatureMapIDs", "GetCreatureName",
+            "TargetByName(candidate, true)", "UnitClassification", "SetPortraitTexture", "/rdrare",
+            "\"OnUpdate\", function(self, elapsed)", "scanElapsed = scanElapsed + elapsed",
+        )) {
             assertTrue("Missing rare alert API: $api", rares.contains(api))
         }
         val shortcuts = File(addon, "Touch.lua").readText()

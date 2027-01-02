@@ -20,10 +20,38 @@ local function isRare(classification)
 	return classification == "rare" or classification == "rareelite" or classification == "worldboss"
 end
 
-local function isValidTarget(expectedName)
+local cachedMap, cachedNames
+local function zoneNames()
+	local db = QuestieOcto and QuestieOcto.DatabaseAPI
+	local ids = db and db.GetTrackingMeta and db:GetTrackingMeta("rares")
+	if type(ids) ~= "table" then return nil end
+	local map = db:GetMapIDByName(GetZoneText()) or db:GetMapIDByName(GetRealZoneText())
+	if not map then return nil end
+	if map == cachedMap and cachedNames then return cachedNames end
+	local names = {}
+	-- Tracking metadata keys are creature IDs; values are levels.
+	for key in pairs(ids) do
+		local id = tonumber(key)
+		if id and id > 0 then
+			for _, area in ipairs(db:GetCreatureMapIDs(id) or {}) do
+				if area == map then
+					local name = db:GetCreatureName(id)
+					if type(name) == "string" and string.find(name, "%S") and name ~= "Creature " .. id then
+						names[name] = true
+					end
+					break
+				end
+			end
+		end
+	end
+	cachedMap, cachedNames = map, next(names) and names or nil
+	return cachedNames
+end
+
+local function isValidTarget(expectedName, listed)
 	if not UnitExists("target") or UnitIsDead("target") or not UnitCanAttack("target", "player") then return false end
 	if expectedName and UnitName("target") ~= expectedName then return false end
-	return isRare(UnitClassification("target"))
+	return listed or isRare(UnitClassification("target"))
 end
 
 local function restoreTarget(name)
@@ -79,7 +107,7 @@ local function makeCard()
 		local targetClass = card.rareClass
 		local original = UnitExists("target") and UnitName("target") or nil
 		TargetByName(targetName, true)
-		if isValidTarget(targetName) and UnitClassification("target") == targetClass then
+		if isValidTarget(targetName, card.listed) and UnitClassification("target") == targetClass then
 			card:Hide()
 		else
 			pcall(restoreTarget, original)
@@ -110,18 +138,20 @@ local function scan()
 		return nil, "Escaneo pausado durante el combate o ataque"
 	end
 	local original = UnitExists("target") and UnitName("target") or nil
+	local ready, names = pcall(zoneNames)
+	if not ready then names = nil end
+	local notice
+	if not names then notice = "Questie: sin lista de zona o cargando; solo objetivo actual" end
 	local oldErrors, oldSound = UIErrorsFrame_OnEvent, PlaySound
 	UIErrorsFrame_OnEvent = function() end
 	PlaySound = function() end
 	local foundName, foundClass, foundLevel
 	local detected
 	local ok = pcall(function()
-		for i = 1, 12 do
-			if not TargetNearestEnemy then break end
-			TargetNearestEnemy()
-			local candidate = UnitName("target")
-			if not candidate then break end
-			if isValidTarget(candidate) then
+		if not names and not original then return end
+		for candidate in pairs(names or { [original] = true }) do
+			if names then TargetByName(candidate, true) end
+			if isValidTarget(candidate, names ~= nil) then
 				detected = candidate
 				local previous = alerted[candidate]
 				if settings.enabled and (not previous or GetTime() - previous >= 60) then
@@ -136,14 +166,14 @@ local function scan()
 			end
 		end
 	end)
-	pcall(restoreTarget, original)
+	if names then pcall(restoreTarget, original) end
 	UIErrorsFrame_OnEvent = oldErrors
 	PlaySound = oldSound
 	if ok and foundName then
+		card.listed = names ~= nil
 		showAlert(foundName, foundClass, foundLevel, false)
-		return foundName
 	end
-	return detected
+	return detected, notice
 end
 
 function rares:IsEnabled()
@@ -197,8 +227,11 @@ local function command(message)
 		end
 		showAlert(name, UnitExists("target") and UnitClassification("target") or "Rare", UnitExists("target") and UnitLevel("target") or nil, true)
 	elseif action == "scan" then
-		local found, paused = scan()
-		if paused then DEFAULT_CHAT_FRAME:AddMessage(paused); return end
+		local found, notice = scan()
+		if notice then
+			DEFAULT_CHAT_FRAME:AddMessage(notice)
+			if not found then return end
+		end
 		DEFAULT_CHAT_FRAME:AddMessage(found and ("RealmDeck: rare encontrado: " .. found) or "RealmDeck: no se encontró ningún rare cercano")
 	else
 		DEFAULT_CHAT_FRAME:AddMessage("/rdrare on|off, sound on|off, test, status, scan")
@@ -216,7 +249,11 @@ events:RegisterEvent("PLAYER_ENTER_COMBAT")
 events:RegisterEvent("PLAYER_LEAVE_COMBAT")
 events:RegisterEvent("START_AUTOREPEAT_SPELL")
 events:RegisterEvent("STOP_AUTOREPEAT_SPELL")
-events:SetScript("OnEvent", function()
+local zoneEvents = { PLAYER_ENTERING_WORLD = true, ZONE_CHANGED = true, ZONE_CHANGED_NEW_AREA = true, MINIMAP_ZONE_CHANGED = true }
+for name in pairs(zoneEvents) do events:RegisterEvent(name) end
+events:SetScript("OnEvent", function(self, eventName)
+	local event = eventName or event
+	if zoneEvents[event] then cachedMap, cachedNames = nil, nil end
 	if event == "VARIABLES_LOADED" then loadSettings()
 	elseif event == "PLAYER_ENTER_COMBAT" then attacking = true
 	elseif event == "PLAYER_REGEN_DISABLED" then combat = true
@@ -227,10 +264,11 @@ events:SetScript("OnEvent", function()
 end)
 
 local ticker = CreateFrame("Frame")
-ticker:SetScript("OnUpdate", function()
+ticker:SetScript("OnUpdate", function(self, elapsed)
+	elapsed = elapsed or 0
 	if card and card:IsShown() and GetTime() >= card.expires then card:Hide() end
 	if not settings or not settings.enabled or combat or attacking or autoRepeat then return end
-	scanElapsed = scanElapsed + (arg1 or 0)
+	scanElapsed = scanElapsed + elapsed
 	if scanElapsed >= 1.25 then
 		scanElapsed = 0
 		scan()
