@@ -13,6 +13,7 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
         HUD_LOST("hud_lost", true), HUD_ACQUIRED("hud_acquired", false),
         SURFACE_CHANGED("surface_changed", false), FIRST_TOUCH("first_touch_without_hud", true),
         FALLBACK("hud_fallback", true), RECOVERED("hud_recovered", false),
+        MANUAL_FALLBACK("hud_manual_fallback", false),
     }
 
     data class SurfaceSize(val viewW: Int, val viewH: Int, val frameW: Int, val frameH: Int)
@@ -36,9 +37,19 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
     class HudFallback {
         private var missingSince: Long? = null
         private val enabled = mutableStateOf(false)
+        private var manual = false
         val active get() = enabled.value
 
+        fun toggleManual() {
+            missingSince = null
+            manual = !active
+            enabled.value = manual
+        }
+
         fun update(now: Long, decoded: Boolean, worldMarker: Boolean?, firstSample: Boolean = false): Type? {
+            // A missing strip cannot distinguish logout from an absent addon.
+            if (manual && !decoded) return null
+            manual = false
             // A failed copy gives no evidence either way. Login and character selection have no marker.
             if (decoded || firstSample || worldMarker == false) {
                 missingSince = null
@@ -84,6 +95,11 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
         } else if (hud == null && previousHud != null && vanillaHudExpired(lastSampleAt, now)) {
             emit(Type.HUD_LOST, now, previousHud, active = mobileTouchActive)
         }
+    }
+
+    fun toggleFallback() {
+        fallback.toggleManual()
+        emit(Type.MANUAL_FALLBACK, SystemClock.uptimeMillis(), active = fallback.active)
     }
 
     fun firstTouchWithoutHud() {

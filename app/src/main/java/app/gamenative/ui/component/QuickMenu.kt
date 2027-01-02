@@ -329,6 +329,8 @@ fun QuickMenu(
     isShooterModeActive: Boolean = false,
     onShooterModeSettingsClick: () -> Unit = {},
     activeToggleIds: Set<Int> = emptySet(),
+    fallbackTouch: Boolean = false,
+    onToggleFallbackTouch: (() -> Unit)? = null,
     lsfg: LsfgQuickMenuState = LsfgQuickMenuState(),
     onAnimationComplete: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -841,6 +843,15 @@ fun QuickMenu(
                                         ) {
                                             val gyroEnabled = gyroMenu?.settings?.mode
                                                 ?.let { it != GyroSettings.MODE_DISABLED } == true
+                                            if (onToggleFallbackTouch != null) {
+                                                QuickMenuToggleRow(
+                                                    title = stringResource(R.string.vanilla_basic_touch),
+                                                    enabled = fallbackTouch,
+                                                    onToggle = onToggleFallbackTouch,
+                                                    accentColor = PluviaTheme.colors.accentPurple,
+                                                    focusRequester = controllerItemFocusRequester,
+                                                )
+                                            }
                                             controllerItems.forEachIndexed { index, item ->
                                                 QuickMenuItemRow(
                                                     item = item,
@@ -856,7 +867,7 @@ fun QuickMenu(
                                                             onDismiss()
                                                         }
                                                     },
-                                                    focusRequester = if (index == 0) controllerItemFocusRequester else null,
+                                                    focusRequester = if (index == 0 && onToggleFallbackTouch == null) controllerItemFocusRequester else null,
                                                     secondaryIcon = if (item.id == QuickMenuAction.TOUCHSCREEN_MODE && isTouchscreenModeActive)
                                                         Icons.Default.Settings
                                                     else if (item.id == QuickMenuAction.SHOOTER_MODE && isShooterModeActive)

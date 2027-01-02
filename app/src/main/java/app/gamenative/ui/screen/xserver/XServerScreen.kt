@@ -3090,6 +3090,8 @@ fun XServerScreen(
             isVisible = showQuickMenu,
             onDismiss = dismissOverlayMenu,
             onItemSelected = onQuickMenuItemSelected,
+            fallbackTouch = fallbackTouch,
+            onToggleFallbackTouch = if (vanillaHud == null) touchDiagnostics?.let { it::toggleFallback } else null,
             renderer = xServerView?.renderer as? VulkanRenderer,
             glRenderer = xServerView?.renderer as? GLRenderer,
             container = container,

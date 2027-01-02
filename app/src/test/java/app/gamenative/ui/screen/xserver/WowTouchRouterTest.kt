@@ -16,11 +16,18 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class WowTouchRouterTest {
     @Test
-    fun `fallback moves and jumps but leaves the rest of the screen directly clickable`() {
+    fun `manual recovery without HUD or marker moves and jumps and keeps other taps clickable`() {
+        val fallback = VanillaTouchDiagnostics.HudFallback()
+        repeat(73) { fallback.update(it * 310L, false, false) }
+        assertTrue(!fallback.active)
+        fallback.toggleManual()
+        fallback.update(23_000, false, null, firstSample = true)
+        fallback.update(24_000, false, false)
+        assertTrue(fallback.active)
         val server = server()
         val router = WowTouchRouter()
         fun send(action: Int, x: Float, y: Float) =
-            touch(router, server, MobileContext.classic, action, 0, 0, x, y, fallback = true)
+            touch(router, server, MobileContext.classic, action, 0, 0, x, y, fallback = fallback.active)
         send(MotionEvent.ACTION_DOWN, 160f, 780f)
         send(MotionEvent.ACTION_MOVE, 160f, 660f)
         verify(server).injectKeyPress(XKeycode.KEY_W)
@@ -32,6 +39,11 @@ class WowTouchRouterTest {
         verify(server).injectKeyRelease(XKeycode.KEY_SPACE)
         send(MotionEvent.ACTION_DOWN, 400f, 780f)
         verify(server).injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
+        fallback.toggleManual()
+        assertTrue(!fallback.active)
+        fallback.toggleManual()
+        fallback.update(25_000, true, false)
+        assertTrue(!fallback.active)
     }
 
     @Test
