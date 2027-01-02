@@ -53,6 +53,16 @@ for i = 16, 55 do makeCell(i) end
 -- Each pair of rows carries x, y, diameter, presence and even parity.
 for i = 65, 142 do makeCell(i) end
 for i = 143, 168 do makeCell(i) end
+-- A world-only marker below the 13 data rows, readable without D3 calibration.
+if not RealmDeckForeverTouch then
+  for i, rgb in ipairs({{1,0,1}, {0,1,1}, {1,1,0}, {1,0,1}}) do
+    local block = hud:CreateTexture(nil, "OVERLAY")
+    block:SetWidth(6 * px)
+    block:SetHeight(6 * px)
+    block:SetPoint("TOPLEFT", hud, "TOPLEFT", (i - 1) * 6 * px, -54 * px)
+    block:SetTexture(rgb[1], rgb[2], rgb[3], 1)
+  end
+end
 local function writeControl(first, control)
   local value = floor(control[1] * 255 / 1440 + 0.5) + 256 * floor(control[2] * 255 / 664 + 0.5) + 65536 * floor(control[3] * 255 / 664 + 0.5)
   local parity = 1

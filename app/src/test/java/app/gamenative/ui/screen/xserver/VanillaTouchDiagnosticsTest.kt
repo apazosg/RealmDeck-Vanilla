@@ -6,14 +6,43 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VanillaTouchDiagnosticsTest {
+    @Test fun distinguishesMissingStripFromAnUnreadableFrameWithD3() {
+        val projection = checkNotNull(projectHudCapture(2146, 966, 2400, 1080))
+        val pixels = IntArray(156 * 376) { 0x777777 }
+        fun read() = decodeMobileHudPixels(pixels, 156, 376, true, 2146, 966, projection, allowCalibration = false)
+        assertFalse(read().signatureFound)
+        for (i in 0..7) pixels[3 * 156 + 90 + 4 * i] = if (0xD3 and (1 shl i) != 0) -1 else 0
+        val result = read()
+        assertTrue(result.signatureFound)
+        assertEquals(MobileHudDecodeFailure.signature, result.failure)
+        assertNull(result.decoded)
+    }
+
+    @Test fun loginAndCharacterSelectionNeverArmFallbackAndWorldExitDisablesIt() {
+        val fallback = VanillaTouchDiagnostics.HudFallback()
+        val pixels = IntArray(156 * 376) { 0x303030 }
+        fun sample(n: Int) = fallback.update(n * 310L, false, hasVanillaWorldMarker(pixels, 156))
+        for (n in 0..73) assertNull(sample(n))
+        assertFalse(fallback.active)
+        // The D3 area is unreadable, but the world-only blocks survived PixelCopy.
+        val colors = intArrayOf(0xff00ff, 0x00ffff, 0xffff00, 0xff00ff)
+        for (y in 55..60) for (x in 0..23) pixels[y * 156 + 88 + x] = colors[x / 6]
+        for (n in 74..106) assertNull(sample(n))
+        assertEquals(VanillaTouchDiagnostics.Type.FALLBACK, sample(107))
+        assertTrue(fallback.active)
+        pixels.fill(0)
+        assertNull(sample(108))
+        assertFalse(fallback.active)
+    }
+
     @Test fun fallbackRequiresPersistentDecodeMissesAndYieldsToAnyValidFrame() {
         val fallback = VanillaTouchDiagnostics.HudFallback()
-        assertNull(fallback.update(0, decoded = false, decodeExecuted = false))
+        assertNull(fallback.update(0, decoded = false, worldMarker = null))
         assertNull(fallback.update(12_000, false, true))
         assertNull(fallback.update(21_999, false, true))
         assertFalse(fallback.active)
         assertEquals(VanillaTouchDiagnostics.Type.FALLBACK, fallback.update(22_000, false, true))
-        assertNull(fallback.update(22_300, false, false))
+        assertNull(fallback.update(22_300, false, null))
         assertTrue(fallback.active)
         assertEquals(VanillaTouchDiagnostics.Type.RECOVERED, fallback.update(22_600, true, true))
         assertNull(fallback.update(22_900, false, true))

@@ -25,6 +25,8 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
         val pixelCopyExecuted: Boolean = false,
         val decodeExecuted: Boolean = false,
         val calibrationExecuted: Boolean = false,
+        val worldMarker: Boolean = false,
+        val projectedSignature: Boolean = false,
     )
     data class Display(val windowW: Int, val windowH: Int, val screenW: Int, val screenH: Int, val orientation: Int)
 
@@ -36,15 +38,15 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
         private val enabled = mutableStateOf(false)
         val active get() = enabled.value
 
-        fun update(now: Long, decoded: Boolean, decodeExecuted: Boolean, firstSample: Boolean = false): Type? {
-            if (firstSample) missingSince = null // Do not count time spent paused.
-            if (decoded) {
+        fun update(now: Long, decoded: Boolean, worldMarker: Boolean?, firstSample: Boolean = false): Type? {
+            // A failed copy gives no evidence either way. Login and character selection have no marker.
+            if (decoded || firstSample || worldMarker == false) {
                 missingSince = null
-                if (!active) return null
+                val recovered = decoded && active
                 enabled.value = false
-                return Type.RECOVERED
+                if (recovered) return Type.RECOVERED
             }
-            if (active || !decodeExecuted) return null
+            if (decoded || active || worldMarker != true) return null
             val start = missingSince ?: now.also { missingSince = it }
             if (now - start < 10_000L) return null
             enabled.value = true
@@ -73,7 +75,7 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
             if (previousSurface != null && previousSurface != surface) emit(Type.SURFACE_CHANGED, now, hud ?: previousHud)
             previousSurface = surface
         }
-        fallback.update(now, hud != null, sample.decodeExecuted, sample.sampleIntervalMs == null)?.let {
+        fallback.update(now, hud != null, sample.worldMarker.takeIf { sample.decodeExecuted }, sample.sampleIntervalMs == null)?.let {
             emit(it, now, hud, active = hud?.enabled ?: fallback.active)
         }
         if (hud != null && previousHud == null) {
@@ -152,6 +154,10 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
             put("pixelCopyExecuted", sample?.pixelCopyExecuted ?: false)
             put("decodeExecuted", sample?.decodeExecuted ?: false)
             put("calibrationExecuted", sample?.calibrationExecuted ?: false)
+            if (sample?.calibrationExecuted == true && hud == null) {
+                put("worldMarker", sample.worldMarker)
+                put("projectedSignature", sample.projectedSignature)
+            }
             sample?.projection?.let {
                 put("scale", it.scaleX); put("scaleY", it.scaleY); put("viewportTop", it.top); put("edge", it.edge)
                 put("viewportSource", if (it.rendererViewport) "renderer_gl" else "centered_surface")

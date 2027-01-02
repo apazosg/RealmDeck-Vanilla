@@ -83,6 +83,30 @@ internal const val HUD_EXPIRY_MS = 550L
 internal fun vanillaHudExpired(lastValidAt: Long?, now: Long): Boolean =
     lastValidAt == null || now - lastValidAt > HUD_EXPIRY_MS
 
+// Match the four saturated blocks below TouchHUD's data rows anywhere in the crop.
+internal fun hasVanillaWorldMarker(pixels: IntArray, width: Int): Boolean {
+    fun color(i: Int): Int {
+        val p = pixels[i]
+        val r = p shr 16 and 255
+        val g = p shr 8 and 255
+        val b = p and 255
+        return when {
+            r > 180 && g < 80 && b > 180 -> 1
+            r < 80 && g > 180 && b > 180 -> 2
+            r > 180 && g > 180 && b < 80 -> 3
+            else -> 0
+        }
+    }
+    for (i in pixels.indices) {
+        if (color(i) != 1) continue
+        for (pitch in 3..10) {
+            if (i % width + 3 * pitch >= width) break
+            if (color(i + pitch) == 2 && color(i + 2 * pitch) == 3 && color(i + 3 * pitch) == 1) return true
+        }
+    }
+    return false
+}
+
 private class MobileReader {
     private val width = HUD_WIDTH
     private val height = HUD_HEIGHT
@@ -100,6 +124,8 @@ private class MobileReader {
     var pixelCopyExecuted = false
     var decodeExecuted = false
     var calibrationExecuted = false
+    var worldMarker = false
+    var projectedSignature = false
 
     fun resetCapture() {
         lastDecodeFailure = MobileHudDecodeFailure.none
@@ -108,6 +134,8 @@ private class MobileReader {
         pixelCopyExecuted = false
         decodeExecuted = false
         calibrationExecuted = false
+        worldMarker = false
+        projectedSignature = false
     }
 
     fun invalidateCalibration() { lastCalibration = null }
@@ -118,11 +146,17 @@ private class MobileReader {
             lastCalibration = null
             captureKey = newCaptureKey
         }
-        return accept(decodeMobileHudPixels(pixels, width, height, vanilla, sw, sh, projection, lastCalibration,
-            allowCalibration = false))
+        val result = decodeMobileHudPixels(pixels, width, height, vanilla, sw, sh, projection, lastCalibration,
+            allowCalibration = false)
+        projectedSignature = result.signatureFound
+        return accept(result)
     }
 
-    fun calibrate(): MobileContext? = accept(calibrateVanillaHud(pixels, width, height, lastDecodeFailure))
+    fun calibrate(): MobileContext? {
+        val result = accept(calibrateVanillaHud(pixels, width, height, lastDecodeFailure))
+        if (result == null) worldMarker = hasVanillaWorldMarker(pixels, width)
+        return result
+    }
 
     private fun accept(result: MobileHudPixelResult): MobileContext? {
         lastDecodeFailure = result.failure
@@ -138,6 +172,7 @@ private data class MobileHudCaptureKey(
 )
 internal data class MobileHudPixelResult(
     val decoded: DecodedMobileHud?, val failure: MobileHudDecodeFailure, val grid: MobileHudGrid?,
+    val signatureFound: Boolean = decoded != null,
 )
 
 /** Android-free pixel reader used by PixelCopy and focused JVM coverage. */
@@ -148,6 +183,7 @@ internal fun decodeMobileHudPixels(
     allowCalibration: Boolean = true,
 ): MobileHudPixelResult {
     var failure = MobileHudDecodeFailure.none
+    var signatureFound = false
     fun signature(centerX: Float, centerY: Float, stepX: Float, stepY: Float): Boolean {
         var bits = 0
         for (i in 0..7) {
@@ -166,6 +202,7 @@ internal fun decodeMobileHudPixels(
             if (failure == MobileHudDecodeFailure.none) failure = MobileHudDecodeFailure.signature
             return null
         }
+        signatureFound = true
         val result = MobileHudDecoder.decodeDetailed { cx, cy ->
             val x = (centerX + cx * stepX).roundToInt()
             val y = (centerY + cy * stepY).roundToInt()
@@ -212,7 +249,7 @@ internal fun decodeMobileHudPixels(
 
     if (vanilla) {
         return if (allowCalibration) calibrateVanillaHud(pixels, width, height, failure)
-        else MobileHudPixelResult(null, failure, null)
+        else MobileHudPixelResult(null, failure, null, signatureFound)
     }
 
     // Preserve the original ordered square-pitch fallback for non-Vanilla captures.
@@ -510,7 +547,8 @@ internal fun rememberMobileContext(server: XServer?, diagnostics: VanillaTouchDi
                             reader.pixelCopyResult != PixelCopy.SUCCESS -> "pixel_copy_failed"
                             reader.lastDecodeFailure != MobileHudDecodeFailure.none -> "decode_${reader.lastDecodeFailure.name}"
                             else -> "decode_unclassified"
-                        }, reader.pixelCopyExecuted, reader.decodeExecuted, reader.calibrationExecuted), sample, previousHud, now)
+                        }, reader.pixelCopyExecuted, reader.decodeExecuted, reader.calibrationExecuted,
+                        reader.worldMarker, reader.projectedSignature), sample, previousHud, now)
                     previousSampleAt = now
                     if (sample != null) {
                         AssistantWorldState.observeMobileHud(server)

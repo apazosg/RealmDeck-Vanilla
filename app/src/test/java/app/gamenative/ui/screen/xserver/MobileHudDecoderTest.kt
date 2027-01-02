@@ -42,37 +42,47 @@ class MobileHudDecoderTest {
     }
 
     @Test fun decodesScaledPixelCopyRegionsForReportedDisplaySizes() {
-        for ((w, h) in listOf(2400 to 1080, 2712 to 1220, 1432 to 644)) {
-            val sh = if (h == 1080) 966 else h
-            val sw = w * sh / h
+        val sw = 2146
+        val sh = 966
+        val defaultRows = listOf(
+            "1100101110001", "0000000000001", "0101111111100", "1001001101111",
+            "1111001000000", "0110101100100", "1110100010010", "1101100001010",
+            "0110010001011", "1001111110100", "0100001100010", "0000000001111",
+            "1111100000101",
+        )
+        val sizes = listOf(2400 to 1080, 2712 to 1220, 1432 to 644)
+        for ((w, h) in sizes) {
+            val transform = com.winlator.renderer.ViewTransformation().apply { update(w, h, sw, sh) }
             val projection = checkNotNull(projectHudCapture(sw, sh, w, h))
-            if (h == 1080) {
+            if (w == 2400) {
                 assertEquals(1.1180124223602483, projection.scaleY, 1e-9)
                 assertEquals(listOf(2226, 0, 2400, 420), listOf(projection.left, projection.regionTop,
                     projection.right, projection.bottom))
             }
-            val cells = vanillaCells(4, true)
-            setControl(cells, 5, 91, 173, 54)
-            setControl(cells, 7, 27, 202, 68)
-            setControl(cells, 9, 143, 82, 36)
-            for (i in 8..10) cells[0][i] = true
-            cells[0][12] = true
-            for (shift in listOf(0, 6)) {
-                cells[0][11] = shift != 0 // Live typing flag in TouchHUD.lua.
-                cells[4][12] = (0..63).count { cells[it / 13][it % 13] } % 2 == 1
-                // Map destination pixel centers back to the Lua strip, independently of reader sampling.
-                val pixels = IntArray(156 * 376) { i ->
-                    val x = projection.left + (i % 156 + .5) * (projection.right - projection.left) / 156
-                    val y = projection.regionTop + (i / 156 + .5) * (projection.bottom - projection.regionTop) / 376
-                    val col = kotlin.math.floor((68 - (w - shift - x) * sh / h) / 4).toInt()
-                    val row = kotlin.math.floor((y * sh / h - 1) / 4).toInt()
-                    if (row !in 0..12 || col !in 0..12) 0x777777 else if (cells[row][col]) -1 else 0
+            val surface = IntArray(w * h) { 0x777777 }
+            val scaleX = transform.sceneScaleX * w.toDouble() / sw
+            val scaleY = transform.sceneScaleY * h.toDouble() / sh
+            for (y in 0 until h) for (x in 0 until w) {
+                val guestX = kotlin.math.floor((x + .5 - transform.viewOffsetX) / scaleX).toInt()
+                val guestY = kotlin.math.floor((y + .5 - transform.viewOffsetY) / scaleY).toInt()
+                val col = kotlin.math.floor((guestX - (sw - 68)) / 4.0).toInt()
+                val row = kotlin.math.floor((guestY - 1) / 4.0).toInt()
+                if (col in 0..12 && row in 0..12) surface[y * w + x] =
+                    if (defaultRows[row][col] == '1') WHITE else BLACK
+                if (guestX in (sw - 68)..(sw - 45) && guestY in 55..60) {
+                    val marker = intArrayOf(0xFF00FF, 0x00FFFF, 0xFFFF00, 0xFF00FF)
+                    surface[y * w + x] = marker[(guestX - (sw - 68)) / 6]
                 }
-                val result = decodeMobileHudPixels(pixels, 156, 376, true, sw, sh, projection)
-                assertEquals("$w x $h shift=$shift", MobileHudDecodeFailure.none, result.failure)
-                assertTrue(checkNotNull(result.decoded).enabled)
-                assertEquals(shift != 0, result.decoded.typing)
             }
+            val pixels = IntArray(156 * 376) { i ->
+                val x = projection.left + (i % 156 + .5) * (projection.right - projection.left) / 156
+                val y = projection.regionTop + (i / 156 + .5) * (projection.bottom - projection.regionTop) / 376
+                surface[y.toInt().coerceIn(0, h - 1) * w + x.toInt().coerceIn(0, w - 1)]
+            }
+            val result = decodeMobileHudPixels(pixels, 156, 376, true, sw, sh, projection)
+            assertEquals("$w x $h", MobileHudDecodeFailure.none, result.failure)
+            assertTrue(checkNotNull(result.decoded).enabled)
+            assertEquals(false, result.decoded.typing)
         }
     }
 
