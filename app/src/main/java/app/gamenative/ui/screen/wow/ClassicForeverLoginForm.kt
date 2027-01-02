@@ -2,12 +2,14 @@ package app.gamenative.ui.screen.wow
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.SurfaceView
 import app.gamenative.PluviaApp
 import app.gamenative.ui.screen.wow.assistant.AssistantWorldState
+import com.winlator.widget.XServerViewGL
 import com.winlator.xserver.Window
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -221,7 +223,10 @@ internal object ClassicForeverLoginForm {
         fun yAt(fraction: Double) = ((fraction - FOOTER_TOP) / (1.0 - FOOTER_TOP) * height).toInt().coerceIn(0, height - 1)
         fun gold(color: Int): Boolean {
             val r = color ushr 16 and 255; val g = color ushr 8 and 255; val b = color and 255
-            return r > 100 && g > 85 && b > 35 && b < r * .82 && g > r * .75 && r - b > 25
+            // Captures blend the gold with the background; PixelCopy keeps it almost blue-free.
+            val blended = r > 100 && g > 85 && b > 35 && b < r * .82 && g > r * .75 && r - b > 25
+            val unblended = r > 140 && g > 95 && g > r * .66 && g < r * .97 && b < r * .35 && g - b > 55
+            return blended || unblended
         }
         fun blue(color: Int): Boolean {
             val r = color ushr 16 and 255; val g = color ushr 8 and 255; val b = color and 255
@@ -344,17 +349,19 @@ internal object ClassicForeverLoginForm {
         !AssistantWorldState.isInWorld() && PluviaApp.xServerView === surface && surface.isAttachedToWindow &&
             surface.holder.surface.isValid && surface.width > 0 && surface.height > 0
 
-    internal fun observationGeometry(width: Int, height: Int, screenWidth: Int, screenHeight: Int): ObservationGeometry? {
+    internal fun observationGeometry(
+        width: Int, height: Int, screenWidth: Int, screenHeight: Int, viewport: RectF? = null,
+    ): ObservationGeometry? {
         val combined = viewRect(
-            width, height, screenWidth, screenHeight,
+            width, height, screenWidth, screenHeight, viewport,
             OBSERVATION_LEFT, OBSERVATION_TOP, OBSERVATION_RIGHT, OBSERVATION_BOTTOM,
         ) ?: return null
         val central = viewRect(
-            width, height, screenWidth, screenHeight,
+            width, height, screenWidth, screenHeight, viewport,
             CENTRAL_LEFT, CENTRAL_TOP, CENTRAL_RIGHT, CENTRAL_BOTTOM,
         ) ?: return null
         val footer = viewRect(
-            width, height, screenWidth, screenHeight,
+            width, height, screenWidth, screenHeight, viewport,
             FOOTER_LEFT, FOOTER_TOP, FOOTER_RIGHT, FOOTER_BOTTOM,
         ) ?: return null
         if (combined.width() < 40 || combined.height() < 30 ||
@@ -370,20 +377,36 @@ internal object ClassicForeverLoginForm {
     }
 
     private fun viewRect(
-        width: Int, height: Int, screenWidth: Int, screenHeight: Int,
+        width: Int, height: Int, screenWidth: Int, screenHeight: Int, viewport: RectF?,
         left: Double, top: Double, right: Double, bottom: Double,
     ): Rect? {
-        if (width < 3 || height < 3 || screenWidth <= 0 || screenHeight <= 0) return null
-        val scale = minOf(width.toDouble() / screenWidth, height.toDouble() / screenHeight)
-        val viewportWidth = screenWidth * scale
-        val viewportHeight = screenHeight * scale
-        val viewportLeft = (width - viewportWidth) * .5
-        val viewportTop = (height - viewportHeight) * .5
-        val l = floor(viewportLeft + viewportWidth * left).toInt().coerceIn(0, width - 1)
-        val t = floor(viewportTop + viewportHeight * top).toInt().coerceIn(0, height - 1 - BOTTOM_MARGIN_PX)
+        if (width < 3 || height < 3) return null
+        val contentLeft: Double
+        val contentTop: Double
+        val contentWidth: Double
+        val contentHeight: Double
+        val presented = viewport?.takeIf {
+            it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() &&
+                it.width() > 0f && it.height() > 0f
+        }
+        if (presented != null) {
+            contentLeft = presented.left.toDouble()
+            contentTop = presented.top.toDouble()
+            contentWidth = presented.width().toDouble()
+            contentHeight = presented.height().toDouble()
+        } else {
+            if (screenWidth <= 0 || screenHeight <= 0) return null
+            val scale = minOf(width.toDouble() / screenWidth, height.toDouble() / screenHeight)
+            contentWidth = screenWidth * scale
+            contentHeight = screenHeight * scale
+            contentLeft = (width - contentWidth) * .5
+            contentTop = (height - contentHeight) * .5
+        }
+        val l = floor(contentLeft + contentWidth * left).toInt().coerceIn(0, width - 1)
+        val t = floor(contentTop + contentHeight * top).toInt().coerceIn(0, height - 1 - BOTTOM_MARGIN_PX)
         if (l + 1 > width || t + 1 > height - BOTTOM_MARGIN_PX) return null
-        val r = ceil(viewportLeft + viewportWidth * right).toInt().coerceIn(l + 1, width)
-        val b = ceil(viewportTop + viewportHeight * bottom).toInt().coerceIn(t + 1, height - BOTTOM_MARGIN_PX)
+        val r = ceil(contentLeft + contentWidth * right).toInt().coerceIn(l + 1, width)
+        val b = ceil(contentTop + contentHeight * bottom).toInt().coerceIn(t + 1, height - BOTTOM_MARGIN_PX)
         return Rect(l, t, r, b)
     }
 
@@ -411,7 +434,8 @@ internal object ClassicForeverLoginForm {
     private suspend fun captureObservation(
         surface: SurfaceView, width: Int, height: Int, screenWidth: Int, screenHeight: Int,
     ): CapturedObservation? {
-        val geometry = observationGeometry(width, height, screenWidth, screenHeight) ?: return null
+        val viewport = (surface as? XServerViewGL)?.renderer?.getHudCaptureViewport(width, height)
+        val geometry = observationGeometry(width, height, screenWidth, screenHeight, viewport) ?: return null
         val combined = capture(surface, width, height, geometry.combined) ?: return null
         val regions = cropObservation(combined, geometry)
         if (regions == null) {

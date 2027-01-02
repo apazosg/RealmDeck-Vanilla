@@ -1,6 +1,9 @@
 package app.gamenative.ui.screen.wow
 
 import android.graphics.Bitmap
+import android.graphics.Rect
+import android.graphics.RectF
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -14,6 +17,7 @@ class ClassicForeverLoginFormHdTest {
     private data class Palette(val background: Int, val gold: Int, val blue: Int, val button: Int)
     private val hd = Palette(0xff120808.toInt(), 0xffb8af5e.toInt(), 0xff4d7681.toInt(), 0xff8a1d16.toInt())
     private val standard = Palette(0xff1c1410.toInt(), 0xff93874b.toInt(), 0xff3c64a9.toInt(), 0xff7a1910.toInt())
+    private val real = Palette(0xff120808.toInt(), 0xffaa8200.toInt(), 0xff1e5aa0.toInt(), 0xff8a1d16.toInt())
 
     @Test fun detectsHdAndStandardLoginFootersAtReportedSizes() {
         for ((width, height) in listOf(1440 to 664, 2400 to 1080)) for (palette in listOf(hd, standard)) {
@@ -83,6 +87,26 @@ class ClassicForeverLoginFormHdTest {
         }
     }
 
+    @Test fun viewportPillarboxGeometryAndUnblendedGoldDetectRealLoginFooter() {
+        val palette = real
+        val viewport = RectF(247f, 0f, 2523f, 1280f)
+        val geometry = ClassicForeverLoginForm.observationGeometry(2772, 1280, 1412, 652, viewport)
+        assertNotNull(geometry)
+        geometry!!
+        assertEquals(Rect(247, 409, 2068, 1279), geometry.combined)
+        assertEquals(Rect(816, 409, 1954, 1050), geometry.central)
+        assertEquals(Rect(247, 1075, 2068, 1279), geometry.footer)
+        val combined = combinedLoginFrame(geometry.combined.width(), geometry.combined.height(), palette)
+        val crops = ClassicForeverLoginForm.cropObservation(combined, geometry)
+        assertNotNull(crops)
+        val (central, footer) = crops!!
+        assertEquals(1821, footer.width)
+        assertEquals(204, footer.height)
+        assertTrue(ClassicForeverLoginForm.loginFooter(footer))
+        assertTrue(ClassicForeverLoginForm.confirmsOctoCredentialForm(central, footer))
+        assertTrue(ClassicForeverLoginForm.loginFooter(footerStrip(1821, 204, palette)))
+    }
+
     private fun combinedLoginFrame(width: Int, height: Int, palette: Palette): Bitmap {
         val frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         frame.eraseColor(palette.background)
@@ -116,8 +140,11 @@ class ClassicForeverLoginFormHdTest {
 
     // Mirrors PixelCopy's screen-normalized footer strip and the measured geometry
     // of the footer in both reference captures (2048x946).
-    private fun footer(width: Int, height: Int, palette: Palette, letterbox: Boolean = false): Bitmap {
-        val strip = Bitmap.createBitmap((width * .8).roundToInt(), (height * .16).roundToInt(), Bitmap.Config.ARGB_8888)
+    private fun footer(width: Int, height: Int, palette: Palette, letterbox: Boolean = false): Bitmap =
+        footerStrip((width * .8).roundToInt(), (height * .16).roundToInt(), palette, letterbox)
+
+    private fun footerStrip(width: Int, height: Int, palette: Palette, letterbox: Boolean = false): Bitmap {
+        val strip = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         fun screenX(fraction: Double) = (fraction / .8 * strip.width).roundToInt().coerceIn(0, strip.width - 1)
         fun screenY(fraction: Double) = ((fraction - .84) / .16 * strip.height).roundToInt().coerceIn(0, strip.height - 1)
         fun fill(x0: Double, x1: Double, y0: Double, y1: Double, color: Int, bar: Int = 0, gap: Int = 0) {
