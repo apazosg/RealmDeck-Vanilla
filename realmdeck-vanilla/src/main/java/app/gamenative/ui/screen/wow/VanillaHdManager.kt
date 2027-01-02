@@ -5,6 +5,7 @@ import java.io.File
 internal class HdManager(
     private val data: File,
     private val hdToggle: HdToggleInstaller = HdToggleInstaller(requireNotNull(data.parentFile) { "Missing game root for HD data" }),
+    private val retiredPacks: List<RetiredHdPack> = RETIRED_HD_PACKS,
     private val packs: (HdMode) -> List<HdPack> = ::hdPacks,
 ) {
     private val store = File(data, ".realmdeck-hd")
@@ -43,6 +44,7 @@ internal class HdManager(
     }
 
     fun checkSet(mode: HdMode, tick: () -> Unit = {}): String {
+        retireHdPacks(data, retiredPacks)
         val expected = packs(mode).associateBy { it.name }
         val names = checkNotNull(data.listFiles()) { "Cannot read Data" }.filter { it.isFile }.map { it.name }
         val issues = mutableListOf<String>()
@@ -60,6 +62,7 @@ internal class HdManager(
     }
 
     suspend fun apply(mode: HdMode, tick: () -> Unit = {}, onStatus: (String) -> Unit = {}) {
+        retireHdPacks(data, retiredPacks)
         val old = active()
         val current = packs(old)
         val next = packs(mode)

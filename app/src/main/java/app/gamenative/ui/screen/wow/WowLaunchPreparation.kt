@@ -213,7 +213,12 @@ internal suspend fun prepareVanillaLaunch(
     if (diagnostics) app.gamenative.VanillaLaunchDiagnostics.breadcrumb("client_check_complete")
     installBundledQuestie(context, gameRoot)
     installClassicApi(gameRoot, onStatus)
-    installActiveHdToggle(gameRoot, onStatus)
+    try {
+        retireHdPacks(File(gameRoot, "Data"))
+        installActiveHdToggle(gameRoot, onStatus)
+    } finally {
+        updateHdTelemetry(context, gameRoot)
+    }
     installVanillaD3d9(context, gameRoot)
     val renderer = com.winlator.core.GPUInformation.getRenderer(context)
     val adreno = WowGraphicsProfile.isAdrenoRenderer(renderer)

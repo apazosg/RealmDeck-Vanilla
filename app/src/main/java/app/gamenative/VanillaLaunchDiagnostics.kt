@@ -418,7 +418,7 @@ internal object VanillaLaunchDiagnostics {
             }.key * 10).roundToLong()
         }
         val contextKeys = setOf("model", "container_driver", "container_resolution", "display_renderer", "render_scale_percent",
-            "fps_limit_enabled", "display_refresh_hz")
+            "fps_limit_enabled", "display_refresh_hz", "hd_mode", "hd_helper")
         val data = LinkedHashMap<String, Any>()
         for (key in contextKeys) extras[key]?.let { data[key] = it }
         extras["screen_size"]?.takeUnless { it == data["container_resolution"] }?.let { data["screen_size"] = it }

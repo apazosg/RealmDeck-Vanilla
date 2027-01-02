@@ -26,7 +26,10 @@ class VanillaSentryInitializerTest {
     @Test
     fun beforeSendTagsEveryEventWithTheSameCachedInstallationId() {
         var loads = 0
-        val beforeSend = vanillaBeforeSend { "install-${++loads}" }
+        val beforeSend = vanillaBeforeSend(
+            loadInstallationId = { "install-${++loads}" },
+            loadHdTelemetry = { mapOf("hd_mode" to "standard", "hd_helper" to "ok") },
+        )
         val events = listOf(
             SentryEvent(IllegalStateException("test")),
             SentryEvent().apply { message = Message().apply { setMessage("test") } },
@@ -42,6 +45,8 @@ class VanillaSentryInitializerTest {
             val sent = beforeSend.execute(event, Hint())
             assertNotNull(sent)
             assertEquals("install-1", sent?.getTag("installation_id"))
+            assertEquals("standard", sent?.getTag("hd_mode"))
+            assertEquals("ok", sent?.getTag("hd_helper"))
             assertNull(sent?.user)
             assertEquals(listOf("existing-fingerprint"), sent?.fingerprints)
         }
@@ -49,8 +54,33 @@ class VanillaSentryInitializerTest {
     }
 
     @Test
+    fun perfBeforeSendKeepsHdFieldsAndTags() {
+        val beforeSend = vanillaBeforeSend(
+            loadInstallationId = { error("perf must not load the installation ID") },
+            loadHdTelemetry = { mapOf("hd_mode" to "ultra", "hd_helper" to "invalid") },
+        )
+        val event = SentryEvent().apply {
+            message = Message().apply { setMessage("vanilla_perf") }
+            setTag("installation_id", "scope-id")
+            contexts["vanilla_perf"] = mapOf(
+                "fps_avg_x10" to 530L,
+                "hd_mode" to "ultra",
+                "hd_helper" to "invalid",
+                "path" to "excluded",
+            )
+        }
+
+        val sent = beforeSend.execute(event, Hint())
+        assertNotNull(sent)
+        assertEquals(mapOf("fps_avg_x10" to 530L, "hd_mode" to "ultra", "hd_helper" to "invalid"), sent?.contexts?.get("vanilla_perf"))
+        assertEquals("ultra", sent?.getTag("hd_mode"))
+        assertEquals("invalid", sent?.getTag("hd_helper"))
+        assertNull(sent?.getTag("installation_id"))
+    }
+
+    @Test
     fun perfBeforeSendKeepsOnlyPerformanceContextAndDropsAttachmentsAndInstallationId() {
-        val beforeSend = vanillaBeforeSend { error("perf must not load the installation ID") }
+        val beforeSend = vanillaBeforeSend(loadInstallationId = { error("perf must not load the installation ID") })
         val event = SentryEvent().apply {
             message = Message().apply { setMessage("vanilla_perf") }
             level = SentryLevel.INFO
@@ -91,7 +121,7 @@ class VanillaSentryInitializerTest {
             dsn = "https://public@example.invalid/1"
             release = "test"
             distinctId = "installation-sentinel"
-            beforeSend = vanillaBeforeSend { error("perf must not load the installation ID") }
+            beforeSend = vanillaBeforeSend(loadInstallationId = { error("perf must not load the installation ID") })
             setTransportFactory { opts, _ ->
                 object : ITransport {
                     override fun send(envelope: SentryEnvelope, hint: Hint) { envelopes += envelope }

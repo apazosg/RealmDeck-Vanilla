@@ -35,21 +35,27 @@ class VanillaHdManagerTest {
     private fun createManager(
         data: File,
         downloader: HdToggleDownloader = FakeToggleDownloader(toggleBytes.toByteArray()),
+        retiredPacks: List<RetiredHdPack> = emptyList(),
         packs: (HdMode) -> List<HdPack>,
-    ) = HdManager(data, HdToggleInstaller(data, downloader, toggleSpec), packs)
+    ) = HdManager(data, HdToggleInstaller(data, downloader, toggleSpec), retiredPacks, packs)
 
     @Test fun officialManifestMatchesIndexAndExactHttpLengths() {
         val standard = hdPacks(HdMode.STANDARD)
         val ultra = hdPacks(HdMode.ULTRA)
-        assertEquals("ABCDEFGHIMPOSTZ".toSet(), standard.map { it.name[6] }.toSet())
-        assertEquals(15, standard.size)
-        assertEquals(17, ultra.size)
-        assertEquals(10091436208L, standard.sumOf { it.bytes })
-        assertEquals(11711385880L, ultra.sumOf { it.bytes })
+        assertEquals("ABCDEFGHMOPSTZ".toSet(), standard.map { it.name[6] }.toSet())
+        assertEquals(14, standard.size)
+        assertEquals(16, ultra.size)
+        assertEquals(9929344739L, standard.sumOf { it.bytes })
+        assertEquals(11549294411L, ultra.sumOf { it.bytes })
         assertTrue(standard.single { it.name == "patch-T.mpq" }.url.endsWith("/extras/patch-T.mpq"))
+        assertTrue((standard + ultra).none { it.name == "patch-I.mpq" })
         assertEquals(listOf("patch-T.mpq", "patch-U.mpq", "Patch-V.mpq"), (ultra - standard.toSet()).map { it.name })
         val snapshot = (standard + ultra).distinct().joinToString("\n") { "${it.url}:${it.bytes}:${it.sha}" }
-        assertEquals("4f5b2f1b05cbcf8f260b1c62bbe1b298763f71e49d5bb3c534b836d2257245af", snapshot.encodeUtf8().sha256().hex())
+        assertEquals("495647297443fd66ae5b09e10239ab3d71fd7ad3e128e55c997a03f505ee762f", snapshot.encodeUtf8().sha256().hex())
+        val retired = RETIRED_HD_PACKS.single()
+        assertEquals("patch-I.mpq", retired.name)
+        assertEquals(162091469L, retired.bytes)
+        assertEquals("16f7e45adbcff14dd635d30fc058ce4dca4ea832c66a41aeedc284506870bbd3", retired.sha256)
         val toggle = HdToggleSpec()
         assertEquals(
             "https://github.com/fmustafayaman/OctoWoW-HD-Switch/releases/download/v1.2.7/HDToggle.dll",
@@ -57,6 +63,32 @@ class VanillaHdManagerTest {
         )
         assertEquals("8fa2cb6375241dafb4c44988b21833fa7adb3480aff7ff3fb880185c539b8aa5", toggle.sha256)
         assertEquals(84_480L, toggle.bytes)
+    }
+
+    @Test fun retiredPatchIIsRemovedOnlyWhenDigestMatches() {
+        runBlocking {
+            val data = File(folder.root, "game/Data").apply { mkdirs() }
+            val content = "retired-patch-i".encodeUtf8()
+            val retired = RetiredHdPack("patch-I.mpq", content.size.toLong(), content.sha256().hex())
+            val file = File(data, "patch-I.mpq")
+            val other = File(data, "notes.txt").apply { writeText("keep") }
+            val packs: (HdMode) -> List<HdPack> = { emptyList() }
+
+            file.writeBytes(content.toByteArray())
+            val wrong = createManager(data, retiredPacks = listOf(retired.copy(sha256 = "0".repeat(64))), packs = packs)
+            assertEquals("Extra: patch-I.mpq", wrong.checkSet(HdMode.OFF))
+            wrong.apply(HdMode.OFF)
+            assertTrue(file.isFile)
+
+            val manager = createManager(data, retiredPacks = listOf(retired), packs = packs)
+            assertEquals("Exact set verified", manager.checkSet(HdMode.OFF))
+            assertFalse(file.exists())
+
+            file.writeBytes(content.toByteArray())
+            manager.apply(HdMode.OFF)
+            assertFalse(file.exists())
+            assertEquals("keep", other.readText())
+        }
     }
 
     private fun pack(name: String, text: String) = HdPack("https://example.org/$name", text.length.toLong(), text.encodeUtf8().sha256().hex())

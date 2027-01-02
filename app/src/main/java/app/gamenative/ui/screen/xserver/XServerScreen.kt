@@ -4193,6 +4193,7 @@ private fun setupXEnvironment(
         if (envVars.has("DXVK_LOG_LEVEL").not()) envVars.put("DXVK_LOG_LEVEL", "info")
         guestProgramLauncherComponent.setCaptureVanillaStartup(true)
         val dxConfig = DXVKHelper.parseConfig(container.dxWrapperConfig)
+        val hdTelemetry = app.gamenative.ui.screen.wow.readHdTelemetry(context)
         app.gamenative.VanillaLaunchDiagnostics.update(mapOf(
             "container_proton" to container.wineVersion,
             "container_box64" to container.box64Version,
@@ -4205,6 +4206,8 @@ private fun setupXEnvironment(
             "container_resolution" to xServer.screenInfo.toString(),
             "container_driver" to container.graphicsDriverVersion,
             "fps_limit_enabled" to if (initialFpsLimiterEnabled(container)) 1 else 0,
+            "hd_mode" to hdTelemetry.getValue("hd_mode"),
+            "hd_helper" to hdTelemetry.getValue("hd_helper"),
         ))
     }
     guestProgramLauncherComponent.envVars = EnvVars().apply { putAll(envVars) }

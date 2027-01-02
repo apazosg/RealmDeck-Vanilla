@@ -687,7 +687,13 @@ class VanillaLaunchDiagnosticsTest {
         VanillaLaunchDiagnostics.reporter = perfReporter(latch, reports)
         var clock = 1_000L
         VanillaLaunchDiagnostics.clockMillis = { clock }
-        VanillaLaunchDiagnostics.begin(mapOf("screen_size" to "1412x652", "container_resolution" to "1412x652", "fps_limit_enabled" to 0))
+        VanillaLaunchDiagnostics.begin(mapOf(
+            "screen_size" to "1412x652",
+            "container_resolution" to "1412x652",
+            "fps_limit_enabled" to 0,
+            "hd_mode" to "standard",
+            "hd_helper" to "ok",
+        ))
         VanillaLaunchDiagnostics.displayRefreshChanged(120)
         VanillaLaunchDiagnostics.gameWindowMapped(1)
         VanillaLaunchDiagnostics.rendererFrameUpdate()
@@ -703,7 +709,7 @@ class VanillaLaunchDiagnosticsTest {
         assertTrue(latch.await(5, TimeUnit.SECONDS))
         val data = synchronized(reports) { reports.single() }
         assertEquals(setOf(
-            "window_updates_avg_x10", "display_refresh_hz", "fps_limit_enabled",
+            "window_updates_avg_x10", "display_refresh_hz", "fps_limit_enabled", "hd_mode", "hd_helper",
             "container_resolution", "launch_id", "release", "build", "frames_source", "sample_count", "active_duration_ms",
             "fps_avg_x10", "fps_p10_x10", "fps_p50_x10", "fps_p90_x10", "intervals_below_30_fps", "fps_samples_x10",
             "hud_acquired", "hud_active_ms", "hud_missing_ms", "hud_last_sample_age_ms", "hud_advance", "hud_frozen_ms", "hud_frees",
@@ -712,12 +718,14 @@ class VanillaLaunchDiagnosticsTest {
         ), data.keys)
         assertEquals("renderer", data["frames_source"])
         assertEquals(0, data["fps_limit_enabled"])
+        assertEquals("standard", data["hd_mode"])
+        assertEquals("ok", data["hd_helper"])
         assertEquals(120, data["display_refresh_hz"])
         assertEquals(1499L, data["window_updates_avg_x10"])
         assertEquals(List(10) { 605L }, data["fps_samples_x10"])
         assertEquals(5_500L, data["pixelCopy_avg_us"])
         assertEquals(mapOf("pixel_copy_failed" to 1), data["touch_failure_dist"])
-        val metadata = setOf("container_resolution", "launch_id", "release", "frames_source", "hud_acquired", "fps_samples_x10", "touch_failure_dist")
+        val metadata = setOf("container_resolution", "launch_id", "release", "frames_source", "hd_mode", "hd_helper", "hud_acquired", "fps_samples_x10", "touch_failure_dist")
         assertTrue((data - metadata).values.all { it is Long || it is Int })
     }
 

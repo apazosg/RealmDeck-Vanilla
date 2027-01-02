@@ -94,6 +94,21 @@ internal suspend fun installActiveHdToggle(gameRoot: File, onStatus: (String) ->
     HdToggleInstaller(gameRoot).ensure(onStatus = onStatus)
 }
 
+internal data class RetiredHdPack(val name: String, val bytes: Long, val sha256: String)
+
+internal val RETIRED_HD_PACKS = listOf(
+    RetiredHdPack("patch-I.mpq", 162091469L, "16f7e45adbcff14dd635d30fc058ce4dca4ea832c66a41aeedc284506870bbd3"),
+)
+
+internal fun retireHdPacks(data: File, retired: List<RetiredHdPack> = RETIRED_HD_PACKS) {
+    for (pack in retired) {
+        val file = File(data, pack.name)
+        if (file.isFile && file.length() == pack.bytes && matches(file, pack.sha256)) {
+            if (!file.delete()) throw IOException("Cannot remove retired ${pack.name}")
+        }
+    }
+}
+
 private fun publish(source: File, destination: File) {
     Files.move(source.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
 }

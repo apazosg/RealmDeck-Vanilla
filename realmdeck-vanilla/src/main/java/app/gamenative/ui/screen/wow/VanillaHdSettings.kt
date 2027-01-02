@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.File
@@ -27,6 +28,7 @@ private val modes = mapOf("OFF" to "Off", "STANDARD" to "Standard ~10 GB", "ULTR
 
 @Composable
 internal fun VanillaHdSettings(gamePath: String, enabled: Boolean) {
+    val context = LocalContext.current
     val data = remember(gamePath, enabled) { File(gamePath, "Data").takeIf { gamePath.isNotBlank() && it.isDirectory } }
     val manager = remember(data) { data?.let { HdManager(it) } }
     val scope = rememberCoroutineScope()
@@ -68,6 +70,7 @@ internal fun VanillaHdSettings(gamePath: String, enabled: Boolean) {
                     } finally {
                         percent = null
                         active = manager.active()
+                        data.parentFile?.let { updateHdTelemetry(context, it) }
                         job = null
                     }
                 }

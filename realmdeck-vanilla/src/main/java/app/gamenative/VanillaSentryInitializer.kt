@@ -14,6 +14,7 @@ import io.sentry.SentryLevel
 import io.sentry.SentryOptions
 import io.sentry.android.core.SentryAndroid
 import io.sentry.android.timber.SentryTimberIntegration
+import app.gamenative.ui.screen.wow.readHdTelemetry
 import app.gamenative.ui.screen.wow.redactDownloadMessage
 import app.gamenative.ui.screen.xserver.VanillaTouchDiagnostics
 import io.sentry.SentryEvent
@@ -44,7 +45,10 @@ class VanillaSentryInitializer : ContentProvider() {
             options.beforeBreadcrumb = SentryOptions.BeforeBreadcrumbCallback { breadcrumb, _ ->
                 breadcrumb.takeIf { it.category == LAUNCH_CATEGORY }
             }
-            options.beforeSend = vanillaBeforeSend { Diagnostics.installationId(app) }
+            options.beforeSend = vanillaBeforeSend(
+                loadInstallationId = { Diagnostics.installationId(app) },
+                loadHdTelemetry = { readHdTelemetry(app) },
+            )
             options.beforeSendTransaction = SentryOptions.BeforeSendTransactionCallback { transaction, _ ->
                 transaction.apply { user = null }
             }
@@ -155,7 +159,7 @@ private val perfFields = setOf(
     "fps_limit_enabled", "display_refresh_hz", "window_updates_avg_x10",
     "sample_count", "active_duration_ms", "frames_source",
     "container_driver", "gpu_renderer", "display_renderer", "container_resolution", "screen_size",
-    "render_scale_percent", "model", "release", "build", "launch_id", "hud_acquired", "hud_active_ms", "hud_missing_ms",
+    "render_scale_percent", "model", "release", "build", "launch_id", "hd_mode", "hd_helper", "hud_acquired", "hud_active_ms", "hud_missing_ms",
     "hud_last_sample_age_ms", "hud_advance", "hud_frozen_ms", "hud_frees",
     "pixelCopy_avg_us", "pixelCopy_max_ms", "decode_avg_us", "decode_max_ms",
     "calibrate_avg_us", "calibrate_max_ms", "sampleInterval_avg_us", "sampleInterval_max_ms",
@@ -178,10 +182,14 @@ internal class VanillaPerfQuota(
     }
 }
 
-internal fun vanillaBeforeSend(loadInstallationId: () -> String): SentryOptions.BeforeSendCallback {
+internal fun vanillaBeforeSend(
+    loadInstallationId: () -> String,
+    loadHdTelemetry: () -> Map<String, String> = { emptyMap() },
+): SentryOptions.BeforeSendCallback {
     val installationId by lazy(LazyThreadSafetyMode.SYNCHRONIZED, loadInstallationId)
     return SentryOptions.BeforeSendCallback { event, hint ->
         event.user = null
+        val hdTelemetry = loadHdTelemetry()
         if (event.message?.message == VANILLA_PERF) {
             // Scope and SDK processors may have added data that is not part of this summary.
             val perf = event.contexts[VANILLA_PERF] as? Map<*, *>
@@ -189,7 +197,7 @@ internal fun vanillaBeforeSend(loadInstallationId: () -> String): SentryOptions.
             event.contexts[VANILLA_PERF] = perfFields.mapNotNull { key ->
                 perf?.get(key)?.let { key to it }
             }.toMap()
-            event.tags = emptyMap()
+            event.tags = hdTelemetry
             event.breadcrumbs = emptyList()
             event.extras = emptyMap()
             event.request = null
@@ -208,6 +216,7 @@ internal fun vanillaBeforeSend(loadInstallationId: () -> String): SentryOptions.
             return@BeforeSendCallback event
         }
         event.setTag("installation_id", installationId)
+        for ((key, value) in hdTelemetry) event.setTag(key, value)
         val isDownloadFailure = event.getTag("download.failure") == "download_failed"
         if (event.contexts.containsKey("vanilla_touch")) hint.clearAttachments()
         event.exceptions?.forEach { exception ->

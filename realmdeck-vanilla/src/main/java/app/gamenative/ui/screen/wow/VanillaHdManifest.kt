@@ -19,7 +19,6 @@ private val standard = listOf(
     HdPack(OCTO + "Patch-F.mpq", 55948859L, "6d63eee2f45794580be33b007d598abf8ae1acca4660eef5f98984db03a67cbd"),
     HdPack(REFORGED + "patch-G.mpq", 774538222L, "6100c54ac0e8729f76d3f276881789175c6cd2899107d6fa3a6e4d0d66937df4"),
     HdPack(OCTO + "Patch-H.mpq", 30430255L, "62ea1916602d9b87c9beb3ea1a35ff027193275ebde973a8ffa09694907cb224"),
-    HdPack(REFORGED + "patch-I.mpq", 162091469L, "16f7e45adbcff14dd635d30fc058ce4dca4ea832c66a41aeedc284506870bbd3"),
     HdPack(REFORGED + "patch-M.mpq", 438564005L, "088652f39568d9a891679f67c142f35186c483b3ed9984faaf78f8d59c40aabf"),
     HdPack(OCTO + "patch-O.mpq", 9315256L, "6f1f88d688247c1221af478a38651ffd6df8d66c4493ec82824e632f3ac64278"),
     HdPack(REFORGED + "patch-P.mpq", 7272085L, "7d0f4d22362bc0923f1802980f0c18e09964a2021c79ea604dbdc6d51b550399"),
