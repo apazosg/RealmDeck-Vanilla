@@ -14,6 +14,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -42,9 +43,9 @@ internal fun VanillaHdSettings(gamePath: String, enabled: Boolean) {
     }
     val title = "HD graphics (OctoWoW)"
     WowLauncherButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth(), enabled = enabled) {
-        Column {
-            Text(title)
-            Text("Optional · ~10 GB · $status")
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 12.sp)
+            Text("Optional · ~10 GB · $status", fontSize = 12.sp)
         }
     }
     if (!open) return
