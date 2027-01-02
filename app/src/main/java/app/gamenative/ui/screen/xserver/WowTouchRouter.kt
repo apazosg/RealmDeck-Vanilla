@@ -56,6 +56,7 @@ internal class WowTouchRouter {
         width: Float,
         height: Float,
         cameraSensitivityPercent: Int = 100,
+        fallbackTouch: Boolean = false,
     ): Boolean {
         val index = event.actionIndex
         when (event.actionMasked) {
@@ -89,7 +90,7 @@ internal class WowTouchRouter {
                 val inStick = !editing && !stickActive.value && !inWheel && radius > 0f &&
                     fingers.values.none { it.owner == Owner.PENDING && it.pendingStick } &&
                     (hypot(x - stickX, y - stickY) <= radius ||
-                        (x >= viewport.left && x <= viewport.left + viewport.width &&
+                        (!fallbackTouch && x >= viewport.left && x <= viewport.left + viewport.width &&
                             y >= viewport.top && y <= viewport.top + viewport.height &&
                             x < viewport.left + viewport.width * 0.46f && y > viewport.top + viewport.height * 0.48f))
                 val owner = when {
@@ -98,6 +99,7 @@ internal class WowTouchRouter {
                     inJump -> Owner.JUMP
                     inWheel && !context.rightClickInteract -> Owner.PANEL
                     inStick && (context.profile != 4 || cameraPointerId != null) -> Owner.STICK
+                    fallbackTouch -> Owner.PANEL // Preserve direct input outside the two visible controls.
                     cameraPointerId != null -> Owner.WORLD
                     context.profile == 4 -> Owner.PENDING
                     else -> Owner.WORLD

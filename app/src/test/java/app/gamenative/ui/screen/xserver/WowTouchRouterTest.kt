@@ -16,6 +16,25 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class WowTouchRouterTest {
     @Test
+    fun `fallback moves and jumps but leaves the rest of the screen directly clickable`() {
+        val server = server()
+        val router = WowTouchRouter()
+        fun send(action: Int, x: Float, y: Float) =
+            touch(router, server, MobileContext.classic, action, 0, 0, x, y, fallback = true)
+        send(MotionEvent.ACTION_DOWN, 160f, 780f)
+        send(MotionEvent.ACTION_MOVE, 160f, 660f)
+        verify(server).injectKeyPress(XKeycode.KEY_W)
+        send(MotionEvent.ACTION_UP, 160f, 660f)
+        verify(server).injectKeyRelease(XKeycode.KEY_W)
+        send(MotionEvent.ACTION_DOWN, 860f, 780f)
+        verify(server).injectKeyPress(XKeycode.KEY_SPACE)
+        router.reset(server)
+        verify(server).injectKeyRelease(XKeycode.KEY_SPACE)
+        send(MotionEvent.ACTION_DOWN, 400f, 780f)
+        verify(server).injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
+    }
+
+    @Test
     fun `editing drag forwards panel pointer without stick keys or camera`() {
         val server = server()
         val router = WowTouchRouter()
@@ -109,6 +128,7 @@ class WowTouchRouterTest {
         xs: FloatArray = floatArrayOf(x),
         ys: FloatArray = floatArrayOf(y),
         time: Long = 300L,
+        fallback: Boolean = false,
     ) {
         val count = xs.size
         val properties = Array(count) { index -> MotionEvent.PointerProperties().apply { id = index } }
@@ -119,7 +139,7 @@ class WowTouchRouterTest {
         val event = MotionEvent.obtain(1L, time, encodedAction, count, properties, coords,
             0, 0, 1f, 1f, 0, 0, 0, 0)
         try {
-            router.onTouchEvent(event, server, context, 1000f, 1000f)
+            router.onTouchEvent(event, server, context, 1000f, 1000f, fallbackTouch = fallback)
         } finally {
             event.recycle()
         }

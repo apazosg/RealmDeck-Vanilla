@@ -3,6 +3,7 @@ package app.gamenative.ui.screen.xserver
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Window
+import androidx.compose.runtime.mutableStateOf
 import app.gamenative.BuildConfig
 import app.gamenative.VanillaLaunchDiagnostics
 import app.realmdeck.core.xserver.MobileHudDecodeFailure
@@ -11,6 +12,7 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
     enum class Type(val id: String, val warning: Boolean) {
         HUD_LOST("hud_lost", true), HUD_ACQUIRED("hud_acquired", false),
         SURFACE_CHANGED("surface_changed", false), FIRST_TOUCH("first_touch_without_hud", true),
+        FALLBACK("hud_fallback", true), RECOVERED("hud_recovered", false),
     }
 
     data class SurfaceSize(val viewW: Int, val viewH: Int, val frameW: Int, val frameH: Int)
@@ -27,6 +29,28 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
     data class Display(val windowW: Int, val windowH: Int, val screenW: Int, val screenH: Int, val orientation: Int)
 
     var mobileTouchActive = false
+    val fallback = HudFallback()
+
+    class HudFallback {
+        private var missingSince: Long? = null
+        private val enabled = mutableStateOf(false)
+        val active get() = enabled.value
+
+        fun update(now: Long, decoded: Boolean, decodeExecuted: Boolean, firstSample: Boolean = false): Type? {
+            if (firstSample) missingSince = null // Do not count time spent paused.
+            if (decoded) {
+                missingSince = null
+                if (!active) return null
+                enabled.value = false
+                return Type.RECOVERED
+            }
+            if (active || !decodeExecuted) return null
+            val start = missingSince ?: now.also { missingSince = it }
+            if (now - start < 10_000L) return null
+            enabled.value = true
+            return Type.FALLBACK
+        }
+    }
     private var latest: Sample? = null
     private var previousSurface: SurfaceSize? = null
     private var consecutiveMisses = 0
@@ -48,6 +72,9 @@ internal class VanillaTouchDiagnostics(private val window: Window?) {
         sample.surface?.let { surface ->
             if (previousSurface != null && previousSurface != surface) emit(Type.SURFACE_CHANGED, now, hud ?: previousHud)
             previousSurface = surface
+        }
+        fallback.update(now, hud != null, sample.decodeExecuted, sample.sampleIntervalMs == null)?.let {
+            emit(it, now, hud, active = hud?.enabled ?: fallback.active)
         }
         if (hud != null && previousHud == null) {
             firstTouchReported = false

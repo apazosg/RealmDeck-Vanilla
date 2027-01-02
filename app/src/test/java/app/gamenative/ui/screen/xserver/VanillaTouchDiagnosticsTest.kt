@@ -6,6 +6,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VanillaTouchDiagnosticsTest {
+    @Test fun fallbackRequiresPersistentDecodeMissesAndYieldsToAnyValidFrame() {
+        val fallback = VanillaTouchDiagnostics.HudFallback()
+        assertNull(fallback.update(0, decoded = false, decodeExecuted = false))
+        assertNull(fallback.update(12_000, false, true))
+        assertNull(fallback.update(21_999, false, true))
+        assertFalse(fallback.active)
+        assertEquals(VanillaTouchDiagnostics.Type.FALLBACK, fallback.update(22_000, false, true))
+        assertNull(fallback.update(22_300, false, false))
+        assertTrue(fallback.active)
+        assertEquals(VanillaTouchDiagnostics.Type.RECOVERED, fallback.update(22_600, true, true))
+        assertNull(fallback.update(22_900, false, true))
+        assertFalse(fallback.active)
+    }
+
     @Test fun projectsFoldSurfaceForBothGuestSizes() {
         val wide = checkNotNull(projectHudCapture(2004, 1034, 2208, 1840))
         assertEquals(1.1018, wide.scaleX, 0.0001)

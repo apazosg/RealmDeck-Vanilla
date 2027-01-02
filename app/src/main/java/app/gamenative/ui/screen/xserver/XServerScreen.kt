@@ -1815,7 +1815,10 @@ fun XServerScreen(
     }
     val vanillaHud = if (appId == VANILLA_CONTAINER_ID) rememberMobileContext(xServerView?.getxServer(), touchDiagnostics) else null
     val classicTouchActive = vanillaHud?.enabled == true
+    // Missing HUD data is not evidence of world entry. Keep login and chat tied to the real HUD.
+    val fallbackTouch = vanillaHud == null && touchDiagnostics?.fallback?.active == true && !vanillaAutoLoginSending.value
     val classicHud = vanillaHud?.takeIf { it.enabled }
+        ?: MobileContext.classic.takeIf { fallbackTouch }
         ?: mobileContext?.takeIf { !BuildConfig.VANILLA_CLIENT && it.enabled && it.profile == 4 }
     val touchContext = classicHud?.let {
         MobileContext.classic.copy(
@@ -1892,7 +1895,7 @@ fun XServerScreen(
         }
     }
     val mobileTouchActive = (appId == WOW_CONTAINER_ID && mobileContext?.enabled == true &&
-        !mobileContext.pad && !hasPhysicalController) || classicTouchActive
+        !mobileContext.pad && !hasPhysicalController) || classicTouchActive || fallbackTouch
     SideEffect { touchDiagnostics?.mobileTouchActive = mobileTouchActive }
     val vanillaEnteredWorld = remember(appId, xServerView) { mutableStateOf(false) }
     val vanillaLoginRetry = remember(xServerView) { mutableStateOf(0) }
@@ -2017,7 +2020,7 @@ fun XServerScreen(
             mobileImeRequested = false
         }
     }
-    DisposableEffect(xServerView, mobileTouchActive) {
+    DisposableEffect(xServerView, mobileTouchActive, fallbackTouch) {
         val server = xServerView?.getxServer()
         onDispose { server?.let(wowTouchRouter::reset) }
     }
@@ -2125,7 +2128,7 @@ fun XServerScreen(
                     (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN)) {
                     touchDiagnostics?.firstTouchWithoutHud()
                 }
-                val inputContext = if (appId == VANILLA_CONTAINER_ID && !classicTouchActive) directTouch
+                val inputContext = if (appId == VANILLA_CONTAINER_ID && !mobileTouchActive) directTouch
                     else if (mobileTouchActive) touchContext else null
                 if (inputContext != null) {
                     val server = xServerView?.getxServer()
@@ -2137,6 +2140,7 @@ fun XServerScreen(
                             width = ((xServerView as? View)?.width ?: 1).coerceAtLeast(1).toFloat(),
                             height = ((xServerView as? View)?.height ?: 1).coerceAtLeast(1).toFloat(),
                             cameraSensitivityPercent = wowCameraSensitivityPercent,
+                            fallbackTouch = fallbackTouch,
                         )
                         if (handled) {
                             return@pointerInteropFilter true
